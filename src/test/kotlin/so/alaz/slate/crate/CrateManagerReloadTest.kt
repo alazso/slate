@@ -140,6 +140,11 @@ class CrateManagerReloadTest {
                   duration-ticks: 60
                   spin-speed-multiplier: 2.0
                   reveal-tail-ticks: 6
+                  sound-tick-volume: 0.5
+                  sound-tick-pitch: 0.8
+                  sound-tick-pitch-rise: 0.6
+                  sound-reveal-volume: 1.5
+                  sound-reveal-pitch: 3.0
                   skip-permission: slate.animation.skip
                   decoy-count: 10
                 preview:
@@ -165,6 +170,11 @@ class CrateManagerReloadTest {
         assertEquals(60, crate?.animation?.durationTicks)
         assertEquals(2.0, crate?.animation?.spinSpeedMultiplier)
         assertEquals(6, crate?.animation?.revealTailTicks)
+        assertEquals(0.5f, crate?.animation?.soundTickVolume)
+        assertEquals(0.8f, crate?.animation?.soundTickPitch)
+        assertEquals(0.6f, crate?.animation?.soundTickPitchRise)
+        assertEquals(1.5f, crate?.animation?.soundRevealVolume)
+        assertEquals(2.0f, crate?.animation?.soundRevealPitch)
         assertEquals(true, crate?.preview?.enabled)
         assertEquals(6, crate?.preview?.rows)
         assertEquals(14, crate?.preview?.contentSlots?.size)

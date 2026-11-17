@@ -16,6 +16,7 @@ class CsgoAnimation(
     private val fastEnd = totalTicks / 2
     private val revealTailEffective = revealTailTicks.coerceIn(1, (totalTicks / 2).coerceAtLeast(1))
     private val revealStart = (totalTicks - revealTailEffective).coerceAtLeast(0)
+    override val revealStartTick: Int get() = revealStart
     private val decelEnd = revealStart
     private val decelRenderTicks: Set<Int> = slowSpin(decelEnd - 1, 9).filter { it in fastEnd until decelEnd }.toSet()
 

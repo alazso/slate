@@ -31,6 +31,11 @@ animation:
   reveal-tail-ticks: 9
   sound-tick: UI_BUTTON_CLICK
   sound-reveal: ENTITY_EXPERIENCE_ORB_PICKUP
+  sound-tick-volume: 0.8
+  sound-tick-pitch: 0.8
+  sound-tick-pitch-rise: 0.8
+  sound-reveal-volume: 1.0
+  sound-reveal-pitch: 1.0
   skip-permission: slate.animation.skip
   decoy-count: 24
 

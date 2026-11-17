@@ -9,6 +9,7 @@ import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.Sound
 import so.alaz.slate.currency.service.CurrencyValidation
+import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.probability.SelectionMode
@@ -680,6 +681,31 @@ class ConfigValidator {
             }
             validateSound(file, config.getString("animation.sound-tick"), "animation.sound-tick", warnings)
             validateSound(file, config.getString("animation.sound-reveal"), "animation.sound-reveal", warnings)
+            val minPitch = CrateAnimationConfig.MIN_PITCH.toDouble()
+            val maxPitch = CrateAnimationConfig.MAX_PITCH.toDouble()
+            val soundRanges = listOf(
+                Triple("animation.sound-tick-volume", 0.0..Double.MAX_VALUE, 1.0),
+                Triple("animation.sound-reveal-volume", 0.0..Double.MAX_VALUE, 1.0),
+                Triple("animation.sound-tick-pitch", minPitch..maxPitch, 1.0),
+                Triple("animation.sound-reveal-pitch", minPitch..maxPitch, 1.0),
+                Triple("animation.sound-tick-pitch-rise", (minPitch - maxPitch)..(maxPitch - minPitch), 0.0),
+            )
+            soundRanges.forEach { (path, range, default) ->
+                if (!config.contains(path)) return@forEach
+                val value = config.get(path) as? Number
+                when {
+                    value == null ->
+                        warnings += ValidationWarning(file.path, path, "$path must be a number; using $default")
+                    value.toDouble() !in range -> {
+                        val limits = if (range.endInclusive == Double.MAX_VALUE) {
+                            "0 or more"
+                        } else {
+                            "between ${range.start} and ${range.endInclusive}"
+                        }
+                        warnings += ValidationWarning(file.path, path, "$path must be $limits; the nearest limit is used")
+                    }
+                }
+            }
         }
 
         if (config.contains("preview")) {

@@ -15,4 +15,8 @@ interface AnimationTemplate {
      * During fast spin, returns true every [tickInterval] ticks (or every tick when interval is 1).
      */
     fun shouldRenderOnTick(tick: Int): Boolean
+
+    /** The first tick of the reveal tail; ticks from here on play the reveal sound instead of the tick sound. */
+    val revealStartTick: Int
+        get() = (totalTicks - 5).coerceAtLeast(0)
 }

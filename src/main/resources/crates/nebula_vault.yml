@@ -32,6 +32,11 @@ animation:
   reveal-tail-ticks: 6
   sound-tick: BLOCK_END_PORTAL_FRAME_FILL
   sound-reveal: ENTITY_ENDERMAN_TELEPORT
+  sound-tick-volume: 0.8
+  sound-tick-pitch: 0.8
+  sound-tick-pitch-rise: 0.8
+  sound-reveal-volume: 1.0
+  sound-reveal-pitch: 1.0
   skip-permission: slate.animation.skip
   decoy-count: 18
 

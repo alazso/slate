@@ -351,6 +351,31 @@ class ConfigValidatorTest {
     }
 
     @Test
+    fun `animation warns about sound volume and pitch out of range`() {
+        val file = createTempFile(suffix = ".yml").toFile()
+        val yaml = YamlConfiguration()
+        yaml.set("name", "Demo")
+        yaml.set("key.material", "TRIPWIRE_HOOK")
+        yaml.set("prizes.p1.weight", 1)
+        yaml.set("prizes.p1.messages", listOf("ok"))
+        yaml.set("animation.enabled", true)
+        yaml.set("animation.template", "csgo")
+        yaml.set("animation.sound-tick-volume", -1.0)
+        yaml.set("animation.sound-tick-pitch", 1.2)
+        yaml.set("animation.sound-reveal-pitch", 2.5)
+        yaml.set("animation.sound-tick-pitch-rise", 4.0)
+        yaml.set("animation.sound-reveal-volume", "loud")
+
+        val result = validator.validate(file, yaml)
+        val warned = result.warnings.map { it.keyPath }.toSet()
+        assertTrue("animation.sound-tick-volume" in warned)
+        assertTrue("animation.sound-reveal-pitch" in warned)
+        assertTrue("animation.sound-tick-pitch-rise" in warned)
+        assertTrue("animation.sound-reveal-volume" in warned)
+        assertFalse("animation.sound-tick-pitch" in warned)
+    }
+
+    @Test
     fun `animation rejects non positive reveal tail ticks`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()

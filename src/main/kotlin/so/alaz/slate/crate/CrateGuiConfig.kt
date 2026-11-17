@@ -9,9 +9,21 @@ data class CrateAnimationConfig(
     val revealTailTicks: Int = 5,
     val soundTick: String? = null,
     val soundReveal: String? = null,
+    val soundTickVolume: Float = 1.0f,
+    val soundTickPitch: Float = 1.0f,
+    /** Pitch added to [soundTickPitch] by the last tick of the slowdown; 0 keeps every tick at the same pitch. */
+    val soundTickPitchRise: Float = 0.0f,
+    val soundRevealVolume: Float = 1.0f,
+    val soundRevealPitch: Float = 1.0f,
     val skipPermission: String = "slate.animation.skip",
     val decoyCount: Int = 20,
-)
+) {
+    companion object {
+        /** The pitch range the Minecraft client plays; values outside it are clamped by the client. */
+        const val MIN_PITCH = 0.5f
+        const val MAX_PITCH = 2.0f
+    }
+}
 
 data class CratePreviewConfig(
     val enabled: Boolean = true,

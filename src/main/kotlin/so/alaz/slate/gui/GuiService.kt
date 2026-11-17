@@ -74,6 +74,11 @@ class GuiService(
             decoys = decoys,
             tickSound = animationConfig.soundTick,
             revealSound = animationConfig.soundReveal,
+            tickVolume = animationConfig.soundTickVolume,
+            tickPitch = animationConfig.soundTickPitch,
+            tickPitchRise = animationConfig.soundTickPitchRise,
+            revealVolume = animationConfig.soundRevealVolume,
+            revealPitch = animationConfig.soundRevealPitch,
         )
         openGui(player, gui)
         val session = sessionsByPlayer[player.uniqueId] ?: return

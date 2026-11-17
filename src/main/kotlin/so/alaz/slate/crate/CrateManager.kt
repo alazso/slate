@@ -276,6 +276,12 @@ class CrateManager(
             revealTailTicks = yaml.getInt("animation.reveal-tail-ticks", 5).coerceAtLeast(1),
             soundTick = yaml.getString("animation.sound-tick")?.takeIf { runCatching { Sound.valueOf(it) }.isSuccess },
             soundReveal = yaml.getString("animation.sound-reveal")?.takeIf { runCatching { Sound.valueOf(it) }.isSuccess },
+            soundTickVolume = yaml.getDouble("animation.sound-tick-volume", 1.0).toFloat().coerceAtLeast(0f),
+            soundTickPitch = yaml.getDouble("animation.sound-tick-pitch", 1.0).toFloat().coerceIn(CrateAnimationConfig.MIN_PITCH, CrateAnimationConfig.MAX_PITCH),
+            soundTickPitchRise = yaml.getDouble("animation.sound-tick-pitch-rise", 0.0).toFloat()
+                .coerceIn(CrateAnimationConfig.MIN_PITCH - CrateAnimationConfig.MAX_PITCH, CrateAnimationConfig.MAX_PITCH - CrateAnimationConfig.MIN_PITCH),
+            soundRevealVolume = yaml.getDouble("animation.sound-reveal-volume", 1.0).toFloat().coerceAtLeast(0f),
+            soundRevealPitch = yaml.getDouble("animation.sound-reveal-pitch", 1.0).toFloat().coerceIn(CrateAnimationConfig.MIN_PITCH, CrateAnimationConfig.MAX_PITCH),
             skipPermission = yaml.getString("animation.skip-permission", "slate.animation.skip").orEmpty(),
             decoyCount = yaml.getInt("animation.decoy-count", 20).coerceAtLeast(0),
         )
