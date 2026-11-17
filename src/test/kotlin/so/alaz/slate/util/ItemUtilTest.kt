@@ -53,6 +53,35 @@ class ItemUtilTest {
     }
 
     @Test
+    fun `describeData reads a byte value without reading it as a string`() {
+        val pdc = mockk<PersistentDataContainer>(relaxed = true)
+        val key = NamespacedKey("slate", "is_slate_key")
+        every { pdc.has(key, PersistentDataType.BYTE) } returns true
+        every { pdc.get(key, PersistentDataType.BYTE) } returns 1.toByte()
+
+        assertEquals("1", ItemUtil.describeData(pdc, key))
+        verify(exactly = 0) { pdc.get(key, PersistentDataType.STRING) }
+    }
+
+    @Test
+    fun `describeData reads a string value`() {
+        val pdc = mockk<PersistentDataContainer>(relaxed = true)
+        val key = NamespacedKey("slate", "crate_id")
+        every { pdc.has(key, PersistentDataType.STRING) } returns true
+        every { pdc.get(key, PersistentDataType.STRING) } returns "nebula_vault"
+
+        assertEquals("nebula_vault", ItemUtil.describeData(pdc, key))
+    }
+
+    @Test
+    fun `describeData reports a type it cannot format`() {
+        val pdc = mockk<PersistentDataContainer>(relaxed = true)
+        val key = NamespacedKey("other", "nested")
+
+        assertEquals("<unsupported type>", ItemUtil.describeData(pdc, key))
+    }
+
+    @Test
     fun `serialize itemstack encodes bytes`() {
         val original = mockk<ItemStack>()
         every { original.serializeAsBytes() } returns byteArrayOf(1, 2, 3)

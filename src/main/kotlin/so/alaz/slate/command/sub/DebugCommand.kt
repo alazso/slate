@@ -51,16 +51,16 @@ object DebugCommand {
                         CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "display=${meta?.displayName()}"))
                         CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "lore=${meta?.lore()}"))
                         CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "modelData=${PhysicalKeyUtil.customModelData(item)}"))
-                        val keys = meta?.persistentDataContainer?.keys.orEmpty().sortedBy { it.asString() }
-                        if (keys.isEmpty()) {
+                        val pdc = meta?.persistentDataContainer
+                        val keys = pdc?.keys.orEmpty().sortedBy { it.asString() }
+                        if (pdc == null || keys.isEmpty()) {
                             CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "pdc=none"))
                         } else {
                             keys.forEach { key ->
-                                val value = meta?.persistentDataContainer?.get(key, PersistentDataType.STRING)
                                 CommandMessages.chat(
                                     player,
                                     MessageKeys.DEBUG_KEY_LINE,
-                                    mapOf("line" to "pdc ${key.asString()} = ${value ?: "<non-string>"}"),
+                                    mapOf("line" to "pdc ${key.asString()} = ${ItemUtil.describeData(pdc, key)}"),
                                 )
                             }
                         }
