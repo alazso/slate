@@ -94,9 +94,8 @@ object DebugCommand {
                         val stampedProvider = PhysicalKeyUtil.providerType(item)
                         val stampedProviderItemId = PhysicalKeyUtil.providerItemId(item)
                         val stampedCustomItemId = ItemUtil.getData(item, SlateKeys.KEY_CUSTOM_ITEM_ID, PersistentDataType.STRING)
+                        val crazyCratesTag = PhysicalKeyUtil.crazyCratesCrateId(item)
                         val recognizedCrate = keyService.getCrateForKey(item)
-                        val configuredCrate = stampedCrateId?.let(crateManager::byId)
-                        val strictMatch = configuredCrate?.let { PhysicalKeyUtil.matchesKeyDefinition(item, it) } ?: false
 
                         CommandMessages.chat(player, MessageKeys.DEBUG_KEY_HEADER)
                         CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "item=${item.type} amount=${item.amount}"))
@@ -106,15 +105,12 @@ object DebugCommand {
                         CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "pdc.providerItemId=${stampedProviderItemId ?: "null"}"))
                         CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "pdc.customItemId=${stampedCustomItemId ?: "null"}"))
                         CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "modelData=${PhysicalKeyUtil.customModelData(item)}"))
-                        CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "configuredCrate=${configuredCrate?.id ?: "null"}"))
-                        CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "strictMatch=$strictMatch"))
+                        CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "crazycrates.crateKey=${crazyCratesTag ?: "null"}"))
                         CommandMessages.chat(player, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "recognizedCrate=${recognizedCrate?.id ?: "null"}"))
 
-                        if (configuredCrate != null && !strictMatch) {
-                            CommandMessages.chat(player, MessageKeys.DEBUG_KEY_MISMATCH, mapOf("crate" to configuredCrate.id))
-                        }
                         if (recognizedCrate == null) {
-                            CommandMessages.chat(player, MessageKeys.DEBUG_KEY_MISMATCH, mapOf("crate" to "unknown"))
+                            val expected = PhysicalKeyUtil.keyCrateId(item) ?: "unknown"
+                            CommandMessages.chat(player, MessageKeys.DEBUG_KEY_MISMATCH, mapOf("crate" to expected))
                         } else {
                             CommandMessages.chat(player, MessageKeys.DEBUG_KEY_MATCH, mapOf("crate" to recognizedCrate.id))
                         }

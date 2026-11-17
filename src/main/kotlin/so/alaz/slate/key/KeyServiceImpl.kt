@@ -122,11 +122,12 @@ class KeyServiceImpl(
         storageService.setVirtualKeys(uuid, crateId, amount.coerceAtLeast(0))
     }
 
-    override fun isKey(item: ItemStack): Boolean = PhysicalKeyUtil.isSlateKey(item)
+    override fun isKey(item: ItemStack): Boolean = PhysicalKeyUtil.keyCrateId(item) != null
 
+    /** Resolves by the crate file name in the key's tag, ignoring case as CrazyCrates does. */
     override fun getCrateForKey(item: ItemStack): CrateDefinition? {
-        val crateId = PhysicalKeyUtil.crateId(item) ?: return null
-        val crate = crateManager.byId(crateId) ?: return null
-        return crate.takeIf { PhysicalKeyUtil.matchesKeyDefinition(item, it) }
+        val crateId = PhysicalKeyUtil.keyCrateId(item) ?: return null
+        return crateManager.byId(crateId)
+            ?: crateManager.all().firstOrNull { it.id.equals(crateId, ignoreCase = true) }
     }
 }

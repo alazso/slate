@@ -4,11 +4,14 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
+import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -17,6 +20,7 @@ import org.bukkit.persistence.PersistentDataContainer
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -41,7 +45,7 @@ import so.alaz.slate.util.ComponentUtil
 
 class KeyServiceImplTest {
     @Test
-    fun `strict key definition match resolves crate`() {
+    fun `key tag resolves crate`() {
         ensureSlateKeysInitialized()
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
@@ -54,10 +58,11 @@ class KeyServiceImplTest {
         val resolved = service.getCrateForKey(item)
         assertNotNull(resolved)
         assertEquals(crate.id, resolved!!.id)
+        assertTrue(service.isKey(item))
     }
 
     @Test
-    fun `strict key definition rejects near match`() {
+    fun `key still resolves after the crate key look changes`() {
         ensureSlateKeysInitialized()
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
@@ -65,10 +70,82 @@ class KeyServiceImplTest {
         val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
         every { crateManager.byId(crate.id) } returns crate
 
-        val item = mockKeyItem(crate, amount = 2, lore = listOf(ComponentUtil.parse("<gray>Different lore</gray>")))
+        val item = mockKeyItem(
+            crate,
+            amount = 2,
+            lore = listOf(ComponentUtil.parse("<gray>Different lore</gray>")),
+            displayName = ComponentUtil.parse("<red>Old name</red>"),
+            material = Material.STICK,
+        )
 
-        val resolved = service.getCrateForKey(item)
-        assertNull(resolved)
+        assertEquals(crate.id, service.getCrateForKey(item)?.id)
+    }
+
+    @Test
+    fun `key for a crate that no longer exists resolves to nothing`() {
+        ensureSlateKeysInitialized()
+        val crate = strictCrate()
+        val crateManager = mockk<CrateManager>()
+        val storage = mockk<StorageService>(relaxed = true)
+        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        every { crateManager.byId(crate.id) } returns null
+        every { crateManager.all() } returns emptyList()
+
+        val item = mockKeyItem(crate, amount = 1)
+
+        assertNull(service.getCrateForKey(item))
+        assertTrue(service.isKey(item))
+    }
+
+    @Test
+    fun `crazycrates key resolves the crate with the same file name`() {
+        ensureSlateKeysInitialized()
+        val crate = strictCrate()
+        val crateManager = mockk<CrateManager>()
+        val storage = mockk<StorageService>(relaxed = true)
+        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        every { crateManager.byId("Strict") } returns null
+        every { crateManager.all() } returns listOf(crate)
+
+        val item = mockCrazyCratesKeyItem("Strict.yml")
+
+        assertEquals(crate.id, service.getCrateForKey(item)?.id)
+        assertTrue(service.isKey(item))
+    }
+
+    @Test
+    fun `crazycrates key is ignored while crazycrates is enabled`() {
+        ensureSlateKeysInitialized()
+        val crate = strictCrate()
+        val crateManager = mockk<CrateManager>()
+        val storage = mockk<StorageService>(relaxed = true)
+        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        every { crateManager.byId(any()) } returns crate
+        every { crateManager.all() } returns listOf(crate)
+
+        mockkStatic(Bukkit::class)
+        try {
+            every { Bukkit.getPluginManager().isPluginEnabled("CrazyCrates") } returns true
+            val item = mockCrazyCratesKeyItem("strict")
+
+            assertNull(service.getCrateForKey(item))
+            assertFalse(service.isKey(item))
+        } finally {
+            unmockkStatic(Bukkit::class)
+        }
+    }
+
+    @Test
+    fun `item without a key tag is not a key`() {
+        ensureSlateKeysInitialized()
+        val crateManager = mockk<CrateManager>()
+        val storage = mockk<StorageService>(relaxed = true)
+        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+
+        val item = mockCrazyCratesKeyItem(null)
+
+        assertNull(service.getCrateForKey(item))
+        assertFalse(service.isKey(item))
     }
 
     @Test
@@ -195,17 +272,23 @@ class KeyServiceImplTest {
         }
     }
 
-    private fun mockKeyItem(crate: CrateDefinition, amount: Int, lore: List<net.kyori.adventure.text.Component>? = null): ItemStack {
+    private fun mockKeyItem(
+        crate: CrateDefinition,
+        amount: Int,
+        lore: List<net.kyori.adventure.text.Component>? = null,
+        displayName: net.kyori.adventure.text.Component? = null,
+        material: Material? = null,
+    ): ItemStack {
         val item = mockk<ItemStack>(relaxed = true)
         val meta = mockk<ItemMeta>(relaxed = true)
         val pdc = mockk<PersistentDataContainer>(relaxed = true)
         val effectiveLore = lore ?: CratePlaceholderResolver.renderLore(crate.keyDefinition.lore, crate).map(ComponentUtil::parse)
 
-        every { item.type } returns crate.keyDefinition.material
+        every { item.type } returns (material ?: crate.keyDefinition.material)
         every { item.amount } returns amount
         every { item.itemMeta } returns meta
         every { meta.persistentDataContainer } returns pdc
-        every { meta.displayName() } returns ComponentUtil.parse(CratePlaceholderResolver.render(crate.keyDefinition.name, crate))
+        every { meta.displayName() } returns (displayName ?: ComponentUtil.parse(CratePlaceholderResolver.render(crate.keyDefinition.name, crate)))
         every { meta.lore() } returns effectiveLore
         every { meta.customModelData } returns crate.keyDefinition.customModelData.first().toInt()
 
@@ -218,6 +301,23 @@ class KeyServiceImplTest {
             }
         }
 
+        return item
+    }
+
+    private fun mockCrazyCratesKeyItem(crateName: String?): ItemStack {
+        val item = mockk<ItemStack>(relaxed = true)
+        val meta = mockk<ItemMeta>(relaxed = true)
+        val pdc = mockk<PersistentDataContainer>(relaxed = true)
+        every { item.itemMeta } returns meta
+        every { meta.persistentDataContainer } returns pdc
+        every { pdc.has(any<org.bukkit.NamespacedKey>(), any<PersistentDataType<*, *>>()) } answers {
+            val key = firstArg<org.bukkit.NamespacedKey>()
+            crateName != null && key.namespace == "crazycrates" && key.key == "crazycrates_crate_key"
+        }
+        every { pdc.get(any<org.bukkit.NamespacedKey>(), any<PersistentDataType<*, *>>()) } answers {
+            val key = firstArg<org.bukkit.NamespacedKey>()
+            if (key.namespace == "crazycrates" && key.key == "crazycrates_crate_key") crateName else null
+        }
         return item
     }
 

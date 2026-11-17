@@ -1,14 +1,12 @@
 package so.alaz.slate.key
 
+import org.bukkit.Bukkit
 import org.bukkit.NamespacedKey
 import org.bukkit.inventory.ItemStack
-import org.bukkit.inventory.meta.ItemMeta
 import org.bukkit.persistence.PersistentDataType
 import so.alaz.slate.SlateKeys
 import so.alaz.slate.crate.CrateDefinition
-import so.alaz.slate.crate.CratePlaceholderResolver
 import so.alaz.slate.crate.KeyProvider
-import so.alaz.slate.util.ComponentUtil
 import so.alaz.slate.util.ItemUtil
 
 object PhysicalKeyUtil {
@@ -29,48 +27,34 @@ object PhysicalKeyUtil {
     fun crateId(item: ItemStack): String? =
         ItemUtil.getData(item, SlateKeys.KEY_CRATE_ID, PersistentDataType.STRING)
 
-    fun matchesKeyDefinition(item: ItemStack, crate: CrateDefinition): Boolean {
-        if (!isSlateKey(item)) return false
-        if (crateId(item) != crate.id) return false
-        if (providerType(item) != crate.keyDefinition.provider) return false
-        if (providerItemId(item) != crate.keyDefinition.providerItemId?.trim().orEmpty().ifBlank { null }) return false
-
-        val meta = item.itemMeta ?: return false
-
-        if (crate.keyDefinition.provider == KeyProvider.Vanilla) {
-            if (item.type != crate.keyDefinition.material) return false
-            val expectedName = ComponentUtil.parse(CratePlaceholderResolver.render(crate.keyDefinition.name, crate))
-            if (meta.displayName() != expectedName) return false
-
-            val expectedLore = CratePlaceholderResolver.renderLore(crate.keyDefinition.lore, crate).map(ComponentUtil::parse)
-            if ((meta.lore() ?: emptyList()) != expectedLore) return false
-
-            val actualModelFloats = readCustomModelData(item)
-            if (!matchesModelData(actualModelFloats, crate.keyDefinition.customModelData)) return false
-
-            val expectedItemModel = crate.keyDefinition.customItemId?.trim().orEmpty().ifBlank { null }
-            val actualItemModel = getCustomItemId(item, meta)
-            if (actualItemModel != expectedItemModel) return false
-        } else {
-            val expectedItemModel = crate.keyDefinition.customItemId?.trim().orEmpty().ifBlank { null }
-            if (expectedItemModel != null && getCustomItemId(item, meta) != expectedItemModel) return false
-            if (crate.keyDefinition.customModelData.isNotEmpty() && !matchesModelData(readCustomModelData(item), crate.keyDefinition.customModelData)) return false
-            if (
-                crate.keyDefinition.name.isNotBlank() &&
-                meta.displayName() != ComponentUtil.parse(CratePlaceholderResolver.render(crate.keyDefinition.name, crate))
-            ) {
-                return false
-            }
-            if (
-                crate.keyDefinition.lore.isNotEmpty() &&
-                (meta.lore() ?: emptyList()) != CratePlaceholderResolver.renderLore(crate.keyDefinition.lore, crate).map(ComponentUtil::parse)
-            ) {
-                return false
-            }
-        }
-
-        return true
+    /**
+     * The crate file name a key item is tagged with, or null when the item is not a key. Slate's own tag is read
+     * first, then the CrazyCrates key tag. Name, lore, material, model and provider are not compared, so editing a
+     * crate's key look never invalidates keys already in inventories.
+     *
+     * The CrazyCrates tag is ignored while CrazyCrates is enabled, since CrazyCrates opens its own keys on the same
+     * click and one key would open a crate in both plugins.
+     */
+    fun keyCrateId(item: ItemStack): String? {
+        if (isSlateKey(item)) return crateId(item)?.trim()?.ifBlank { null }
+        if (crazyCratesEnabled()) return null
+        return crazyCratesCrateId(item)
     }
+
+    private fun crazyCratesEnabled(): Boolean =
+        runCatching { Bukkit.getPluginManager().isPluginEnabled("CrazyCrates") }.getOrDefault(false)
+
+    /** The crate name in a CrazyCrates key tag, without a `.yml` suffix, or null when the item has no such tag. */
+    fun crazyCratesCrateId(item: ItemStack): String? {
+        val pdc = item.itemMeta?.persistentDataContainer ?: return null
+        if (!pdc.has(CRAZYCRATES_KEY_TAG, PersistentDataType.STRING)) return null
+        return pdc.get(CRAZYCRATES_KEY_TAG, PersistentDataType.STRING)
+            ?.trim()
+            ?.removeSuffix(".yml")
+            ?.ifBlank { null }
+    }
+
+    private val CRAZYCRATES_KEY_TAG = NamespacedKey("crazycrates", "crazycrates_crate_key")
 
     fun stampSlateIdentity(item: ItemStack, crate: CrateDefinition): ItemStack {
         item.editMeta { meta ->
@@ -93,9 +77,6 @@ object PhysicalKeyUtil {
         }
         return item
     }
-
-    private fun getCustomItemId(item: ItemStack, meta: ItemMeta): String? =
-        getItemModel(meta) ?: ItemUtil.getData(item, SlateKeys.KEY_CUSTOM_ITEM_ID, PersistentDataType.STRING)
 
     fun providerType(item: ItemStack): KeyProvider? =
         KeyProvider.parse(ItemUtil.getData(item, SlateKeys.KEY_PROVIDER_TYPE, PersistentDataType.STRING))
@@ -136,37 +117,4 @@ object PhysicalKeyUtil {
         }.getOrNull()
         return if (legacy != null) listOf(legacy.toFloat()) else emptyList()
     }
-
-    private fun matchesModelData(
-        actual: List<Float>,
-        expected: List<Float>,
-    ): Boolean {
-        if (expected.isEmpty()) return actual.isEmpty()
-        if (actual.isEmpty()) {
-            // Some Paper versions/plugins do not expose custom model data through the API consistently.
-            // We still accept the key when Slate identity + crate/provider checks already matched.
-            return true
-        }
-        if (actual.size != expected.size) {
-            // Accept single-value equivalence when representations differ (legacy/custom component conversion).
-            if (actual.size == 1 && expected.size == 1) {
-                return nearlyEqual(actual.first(), expected.first())
-            }
-            return false
-        }
-        return actual.zip(expected).all { (a, e) -> nearlyEqual(a, e) }
-    }
-
-    private fun nearlyEqual(a: Float, b: Float): Boolean =
-        kotlin.math.abs(a - b) < 0.0001f
-
-    private fun getItemModel(meta: ItemMeta): String? =
-        runCatching {
-            val method = meta.javaClass.methods.firstOrNull { it.name == "getItemModel" && it.parameterCount == 0 } ?: return@runCatching null
-            val value = method.invoke(meta)
-            when (value) {
-                is NamespacedKey -> value.asString()
-                else -> value?.toString()
-            }
-        }.getOrNull()?.trim().orEmpty().ifBlank { null }
 }
