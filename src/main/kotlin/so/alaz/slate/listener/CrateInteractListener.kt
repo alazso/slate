@@ -85,6 +85,15 @@ class CrateInteractListener(
         }
 
         val item = event.item
+        val rightClick = event.action == Action.RIGHT_CLICK_BLOCK || event.action == Action.RIGHT_CLICK_AIR
+        val heldKeyCrate = if (anchoredCrateId == null && rightClick) item?.let(keyService::getCrateForKey) else null
+        if (heldKeyCrate != null) {
+            // Cancelled before vanilla handles the click, so a placeable key item is not placed and the clicked
+            // block is not used on top of the key the opening consumes.
+            event.isCancelled = true
+            event.setUseInteractedBlock(DENY)
+            event.setUseItemInHand(DENY)
+        }
         pluginScope.launch {
             val player = event.player
             if (anchoredCrateId != null) {
@@ -111,10 +120,7 @@ class CrateInteractListener(
                 return@launch
             }
 
-            if (event.action != Action.RIGHT_CLICK_BLOCK && event.action != Action.RIGHT_CLICK_AIR) {
-                return@launch
-            }
-            val crate = item?.let { keyService.getCrateForKey(it) } ?: return@launch
+            val crate = heldKeyCrate ?: return@launch
             val interactEvent = CrateInteractEvent(player, crate)
             runForPlayer(player) {
                 player.server.pluginManager.callEvent(interactEvent)

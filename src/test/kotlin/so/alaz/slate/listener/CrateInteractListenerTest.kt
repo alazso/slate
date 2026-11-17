@@ -277,9 +277,45 @@ class CrateInteractListenerTest {
         every { keyService.getCrateForKey(item) } returns crate
 
         listener.onInteract(event)
+        io.mockk.verify(exactly = 1) { event.isCancelled = true }
+        io.mockk.verify(exactly = 1) { event.setUseItemInHand(DENY) }
+        io.mockk.verify(exactly = 1) { event.setUseInteractedBlock(DENY) }
+        coVerify(exactly = 0) { openService.openFromInteraction(any(), any(), any()) }
+
+        kotlinx.coroutines.yield()
+        coVerify(exactly = 1) { openService.openFromInteraction(player, crate, item) }
+    }
+
+    @Test
+    fun `non-anchor interaction with a non-key item leaves the click alone`() = runTest {
+        val keyService = mockk<KeyService>(relaxed = true)
+        val openService = mockk<OpenService>(relaxed = true)
+        val anchorService = mockk<AnchorService>(relaxed = true)
+        val listener = CrateInteractListener(this, keyService, openService, anchorService, immediateScheduler())
+
+        val world = mockk<World>()
+        every { world.key } returns NamespacedKey.minecraft("world")
+        val location = Location(world, 16.0, 64.0, 16.0)
+        val block = mockk<Block>()
+        every { block.location } returns location
+
+        val player = mockk<Player>(relaxed = true)
+        val item = mockk<ItemStack>(relaxed = true)
+        val event = mockk<PlayerInteractEvent>(relaxed = true)
+        every { event.hand } returns EquipmentSlot.HAND
+        every { event.action } returns Action.RIGHT_CLICK_BLOCK
+        every { event.clickedBlock } returns block
+        every { event.item } returns item
+        every { event.player } returns player
+        every { anchorService.crateIdAtCached(location) } returns null
+        every { keyService.getCrateForKey(item) } returns null
+
+        listener.onInteract(event)
         kotlinx.coroutines.yield()
 
-        coVerify(exactly = 1) { openService.openFromInteraction(player, crate, item) }
+        io.mockk.verify(exactly = 0) { event.isCancelled = true }
+        io.mockk.verify(exactly = 0) { event.setUseItemInHand(DENY) }
+        coVerify(exactly = 0) { openService.openFromInteraction(any(), any(), any()) }
     }
 
     @Test
