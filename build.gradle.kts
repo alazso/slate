@@ -49,15 +49,12 @@ dependencies {
     compileOnly(libs.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }
-    compileOnly(libs.ledger.api)
     testCompileOnly(libs.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }
-    testCompileOnly(libs.ledger.api)
     testRuntimeOnly(libs.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }
-    testRuntimeOnly(libs.ledger.api)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
@@ -83,10 +80,6 @@ paper {
     foliaSupported = true
     generateLibrariesJson = false
     serverDependencies {
-        register("Ledger") {
-            load = net.minecrell.pluginyml.paper.PaperPluginDescription.RelativeLoadOrder.BEFORE
-            required = false
-        }
         register("Vault") {
             load = net.minecrell.pluginyml.paper.PaperPluginDescription.RelativeLoadOrder.BEFORE
             required = false

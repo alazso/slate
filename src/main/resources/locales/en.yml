@@ -497,10 +497,10 @@ messages:
       result: "<green>{action}:</green> <gray>{result}</gray>"
       no_provider:
         name: "<red>No economy providers</red>"
-        lore: "<gray>Install Vault/an economy plugin or enable the Ledger provider in config.yml.</gray>"
+        lore: "<gray>Install Vault with an economy plugin and set currency.vault.enabled to true in config.yml.</gray>"
       no_currency:
         name: "<red>No currencies for {provider}</red>"
-        lore: "<gray>Define currencies for the provider before using this panel.</gray>"
+        lore: "<gray>Install Vault with an economy plugin and set currency.vault.enabled to true in config.yml.</gray>"
 
     anchor_manager:
       title: "<gold>Anchor Manager</gold>"

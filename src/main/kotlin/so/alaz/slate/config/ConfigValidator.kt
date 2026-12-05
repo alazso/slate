@@ -330,16 +330,16 @@ class ConfigValidator {
         }
 
         val defaultProvider = config.getString("currency.default-provider", "auto").orEmpty()
-        if (defaultProvider !in setOf("auto", "ledger", "vault")) {
+        if (defaultProvider !in setOf("auto", "vault")) {
             errors += ValidationError(
                 file.path,
                 "currency.default-provider",
-                "currency.default-provider must be one of: auto, ledger, vault",
+                "currency.default-provider must be one of: auto, vault",
             )
         } else if (defaultProvider != "auto" && !CurrencyValidation.isValidProviderId(defaultProvider)) {
             errors += ValidationError(file.path, "currency.default-provider", "currency.default-provider must be a valid identifier")
         }
-        val defaultCurrency = config.getString("currency.default-currency", "coins").orEmpty()
+        val defaultCurrency = config.getString("currency.default-currency", "money").orEmpty()
         if (!CurrencyValidation.isValidCurrencyId(defaultCurrency)) {
             errors += ValidationError(file.path, "currency.default-currency", "currency.default-currency must be lowercase snake_case")
         }
