@@ -1,8 +1,10 @@
 package so.alaz.slate.config
 
 import java.io.File
+import java.io.InputStreamReader
 import kotlin.io.path.createTempFile
 import org.bukkit.configuration.file.YamlConfiguration
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -82,6 +84,40 @@ class ConfigValidatorTest {
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
         assertTrue(result.errors.any { it.keyPath == "anchors.break-confirmation.window-seconds" })
+    }
+
+    @Test
+    fun `root config accepts auto and vault as the default provider`() {
+        listOf("auto", "vault").forEach { value ->
+            val yaml = YamlConfiguration()
+            yaml.set("config-version", 1)
+            yaml.set("database.type", "sqlite")
+            yaml.set("maxBulkOpenAmount", 10)
+            yaml.set("currency.default-provider", value)
+            val result = validator.validate(File("config.yml"), yaml)
+            assertTrue(result.isValid, "default-provider $value: ${result.errors}")
+        }
+    }
+
+    @Test
+    fun `root config rejects ledger as the default provider`() {
+        val yaml = YamlConfiguration()
+        yaml.set("config-version", 1)
+        yaml.set("database.type", "sqlite")
+        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("currency.default-provider", "ledger")
+        val result = validator.validate(File("config.yml"), yaml)
+        assertFalse(result.isValid)
+        assertTrue(result.errors.any { it.keyPath == "currency.default-provider" })
+    }
+
+    @Test
+    fun `shipped config passes validation and defaults to the vault currency`() {
+        val stream = requireNotNull(javaClass.getResourceAsStream("/config.yml"))
+        val yaml = InputStreamReader(stream, Charsets.UTF_8).use(YamlConfiguration::loadConfiguration)
+        val result = validator.validate(File("config.yml"), yaml)
+        assertTrue(result.isValid, result.errors.toString())
+        assertEquals(yaml.getString("currency.vault.currency-id"), yaml.getString("currency.default-currency"))
     }
 
     @Test

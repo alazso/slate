@@ -40,12 +40,11 @@ cluster:
     acquireTimeoutMs: 5000
 
 currency:
-  # auto = Ledger first, then Vault, then NoOp.
+  # auto or vault, both with the same result: Slate uses Vault when vault.enabled is true and an
+  # economy plugin is registered with Vault, and no economy otherwise.
   default-provider: auto
-  # Used when callers do not specify a currency.
-  default-currency: coins
-  ledger:
-    enabled: true
+  # Used when callers do not specify a currency. Vault serves only vault.currency-id.
+  default-currency: money
   vault:
     enabled: true
     # Vault is single-currency only; Slate maps this alias to Vault balances.

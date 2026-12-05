@@ -84,8 +84,7 @@ class ConfigManager(
     private fun parseCurrencyConfig(yaml: YamlConfiguration): CurrencyConfig {
         return CurrencyConfig(
             defaultProvider = yaml.getString("currency.default-provider", "auto").orEmpty(),
-            defaultCurrency = yaml.getString("currency.default-currency", "coins").orEmpty(),
-            ledgerEnabled = yaml.getBoolean("currency.ledger.enabled", true),
+            defaultCurrency = yaml.getString("currency.default-currency", "money").orEmpty(),
             vaultEnabled = yaml.getBoolean("currency.vault.enabled", true),
             vaultCurrencyId = yaml.getString("currency.vault.currency-id", "money").orEmpty(),
             vaultCurrencyName = yaml.getString("currency.vault.currency-name", "Money").orEmpty(),

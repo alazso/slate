@@ -2,8 +2,7 @@ package so.alaz.slate.config
 
 data class CurrencyConfig(
     val defaultProvider: String = "auto",
-    val defaultCurrency: String = "coins",
-    val ledgerEnabled: Boolean = true,
+    val defaultCurrency: String = "money",
     val vaultEnabled: Boolean = true,
     val vaultCurrencyId: String = "money",
     val vaultCurrencyName: String = "Money",
