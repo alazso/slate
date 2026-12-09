@@ -1,3 +1,4 @@
+# processResources expands this file as a Gradle template: write every literal dollar sign as \$.
 name: Slate
 version: "${version}"
 main: so.alaz.slate.SlatePlugin
@@ -8,11 +9,365 @@ authors:
 website: https://github.com/alazso/slate
 description: Modern crate plugin for Paper 26.1+
 folia-supported: true
+
 dependencies:
   server:
     Vault:
       load: BEFORE
       required: false
+      join-classpath: true
     PlaceholderAPI:
       load: BEFORE
       required: false
+      join-classpath: true
+    WorldGuard:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    WorldEdit:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    Nexo:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    ItemsAdder:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    Oraxen:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    CraftEngine:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    MMOItems:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    HeadDatabase:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    CrazyCrates:
+      load: BEFORE
+      required: false
+      join-classpath: true
+
+# slate.open.<crate> and slate.preview.<crate> are checked per crate id and are not declared here.
+# slate.animation.skip stays out of every wildcard: a player who holds it through a parent skips every animation.
+permissions:
+  slate.*:
+    description: Every declared Slate permission except slate.animation.skip
+    default: op
+    children:
+      slate.player.*: true
+      slate.admin.*: true
+      slate.crate.*: true
+      slate.reward.*: true
+      slate.tier.*: true
+
+  slate.player.*:
+    description: Every /crates and /keys command
+    default: op
+    children:
+      slate.player.menu: true
+      slate.player.list: true
+      slate.player.preview: true
+      slate.player.open: true
+      slate.player.claim: true
+      slate.player.locate: true
+      slate.player.history: true
+      slate.player.pity: true
+      slate.player.keys: true
+  slate.player.menu:
+    description: Use /crates and open the crate menu
+    default: op
+  slate.player.list:
+    description: List crates with /crates list
+    default: op
+  slate.player.preview:
+    description: Preview crates with /crates preview, together with slate.preview.<crate>
+    default: op
+  slate.player.open:
+    description: Open crates with /crates open, together with slate.open.<crate>
+    default: op
+  slate.player.claim:
+    description: Claim pending rewards with /crates claim
+    default: op
+  slate.player.locate:
+    description: Find the nearest crate with /crates locate
+    default: op
+  slate.player.history:
+    description: View crate opening history with /crates history
+    default: op
+  slate.player.pity:
+    description: View pity counters with /crates pity
+    default: op
+  slate.player.keys:
+    description: View virtual key balances with /keys
+    default: op
+  slate.animation.skip:
+    description: Skip opening animations on crates that use the default skip permission
+    default: false
+
+  slate.admin.*:
+    description: Every /slate admin command
+    default: op
+    children:
+      slate.admin.help: true
+      slate.admin.version: true
+      slate.admin.health: true
+      slate.admin.reload: true
+      slate.admin.audit: true
+      slate.admin.key.*: true
+      slate.admin.anchor.*: true
+      slate.admin.debug.*: true
+      slate.admin.crate: true
+      slate.admin.reward: true
+      slate.admin.probability: true
+      slate.admin.pity: true
+      slate.admin.backup: true
+      slate.admin.restore: true
+  slate.admin.help:
+    description: Show command help with /slate help
+    default: op
+  slate.admin.version:
+    description: Show the plugin version with /slate version
+    default: op
+  slate.admin.health:
+    description: Show the runtime health summary with /slate health
+    default: op
+  slate.admin.reload:
+    description: Reload config and crates with /slate reload
+    default: op
+  slate.admin.audit:
+    description: List recent opening operations with /slate audit
+    default: op
+  slate.admin.crate:
+    description: Use every /slate crate subcommand
+    default: op
+  slate.admin.reward:
+    description: Use every /slate reward subcommand
+    default: op
+  slate.admin.probability:
+    description: Use every /slate crate, reward and tier subcommand
+    default: op
+  slate.admin.pity:
+    description: Read and reset pity counters with /slate pity
+    default: op
+  slate.admin.backup:
+    description: Back up the SQLite database with /slate backup
+    default: op
+  slate.admin.restore:
+    description: Restore the SQLite database with /slate restore
+    default: op
+
+  slate.admin.key.*:
+    description: Every /slate key subcommand
+    default: op
+    children:
+      slate.admin.key.give: true
+      slate.admin.key.take: true
+      slate.admin.key.set: true
+      slate.admin.key.clear: true
+      slate.admin.key.balance: true
+  slate.admin.key.give:
+    description: Give keys with /slate key give
+    default: op
+  slate.admin.key.take:
+    description: Take keys with /slate key take
+    default: op
+  slate.admin.key.set:
+    description: Set virtual key balances with /slate key set
+    default: op
+  slate.admin.key.clear:
+    description: Clear virtual key balances with /slate key clear
+    default: op
+  slate.admin.key.balance:
+    description: Show virtual key balances with /slate key balance
+    default: op
+
+  slate.admin.anchor.*:
+    description: Every /slate anchor subcommand
+    default: op
+    children:
+      slate.admin.anchor.set: true
+      slate.admin.anchor.remove: true
+      slate.admin.anchor.list: true
+      slate.admin.anchor.tp: true
+      slate.admin.anchor.refresh: true
+  slate.admin.anchor.set:
+    description: Place a crate anchor with /slate anchor set
+    default: op
+  slate.admin.anchor.remove:
+    description: Remove a crate anchor with /slate anchor remove
+    default: op
+  slate.admin.anchor.list:
+    description: List crate anchors with /slate anchor list
+    default: op
+  slate.admin.anchor.tp:
+    description: Teleport to a crate anchor with /slate anchor tp
+    default: op
+  slate.admin.anchor.refresh:
+    description: Rebuild the anchor cache with /slate anchor refresh
+    default: op
+
+  slate.admin.debug.*:
+    description: Every /slate debug subcommand
+    default: op
+    children:
+      slate.admin.debug.item: true
+      slate.admin.debug.crate: true
+      slate.admin.debug.player: true
+      slate.admin.debug.eligibility: true
+      slate.admin.debug.placeholder: true
+      slate.admin.debug.database: true
+      slate.admin.debug.scheduler: true
+      slate.admin.debug.integrations: true
+      slate.admin.debug.dump: true
+      slate.admin.debug.toggle: true
+  slate.admin.debug.item:
+    description: Inspect the held item with /slate debug helditem and /slate debug key
+    default: op
+  slate.admin.debug.crate:
+    description: Inspect loaded crates with /slate debug crate
+    default: op
+  slate.admin.debug.player:
+    description: Inspect your own player state with /slate debug player
+    default: op
+  slate.admin.debug.eligibility:
+    description: Check crate eligibility with /slate debug eligibility
+    default: op
+  slate.admin.debug.placeholder:
+    description: Dump probability placeholder values with /slate debug placeholder
+    default: op
+  slate.admin.debug.database:
+    description: Show database settings with /slate debug database
+    default: op
+  slate.admin.debug.scheduler:
+    description: Show the scheduler platform with /slate debug scheduler
+    default: op
+  slate.admin.debug.integrations:
+    description: Show integration states with /slate debug integrations
+    default: op
+  slate.admin.debug.dump:
+    description: Dump a loaded crate summary with /slate debug dump
+    default: op
+  slate.admin.debug.toggle:
+    description: Toggle debug mode with /slate debug toggle
+    default: op
+
+  slate.crate.*:
+    description: Every /slate crate subcommand and /slate editor
+    default: op
+    children:
+      slate.crate.chances: true
+      slate.crate.validate: true
+      slate.crate.simulate: true
+      slate.crate.list: true
+      slate.crate.info: true
+      slate.crate.create: true
+      slate.crate.clone: true
+      slate.crate.rename: true
+      slate.crate.delete: true
+      slate.crate.get: true
+      slate.crate.set: true
+      slate.crate.unset: true
+      slate.crate.addreward: true
+      slate.crate.editor: true
+  slate.crate.chances:
+    description: Show crate chances with /slate crate chances
+    default: op
+  slate.crate.validate:
+    description: Validate a crate file with /slate crate validate
+    default: op
+  slate.crate.simulate:
+    description: Simulate crate rolls with /slate crate simulate
+    default: op
+  slate.crate.list:
+    description: List loaded crates with /slate crate list
+    default: op
+  slate.crate.info:
+    description: Show crate details with /slate crate info
+    default: op
+  slate.crate.create:
+    description: Create a crate with /slate crate create
+    default: op
+  slate.crate.clone:
+    description: Clone a crate with /slate crate clone
+    default: op
+  slate.crate.rename:
+    description: Rename a crate with /slate crate rename
+    default: op
+  slate.crate.delete:
+    description: Delete a crate with /slate crate delete
+    default: op
+  slate.crate.get:
+    description: Read a crate file field with /slate crate get
+    default: op
+  slate.crate.set:
+    description: Write a crate file field with /slate crate set
+    default: op
+  slate.crate.unset:
+    description: Remove a crate file field with /slate crate unset
+    default: op
+  slate.crate.addreward:
+    description: Add rewards from items with /slate crate addreward
+    default: op
+  slate.crate.editor:
+    description: Open the in-game editor with /slate editor and /slate crate editor
+    default: op
+
+  slate.reward.*:
+    description: Every /slate reward subcommand
+    default: op
+    children:
+      slate.reward.weight: true
+      slate.reward.chance: true
+      slate.reward.tier: true
+  slate.reward.weight:
+    description: Set a reward weight with /slate reward weight
+    default: op
+  slate.reward.chance:
+    description: Set a reward chance with /slate reward chance
+    default: op
+  slate.reward.tier:
+    description: Move a reward to a tier with /slate reward tier
+    default: op
+
+  slate.tier.*:
+    description: Every /slate tier subcommand
+    default: op
+    children:
+      slate.tier.list: true
+      slate.tier.create: true
+      slate.tier.delete: true
+      slate.tier.rename: true
+      slate.tier.weight: true
+      slate.tier.info: true
+      slate.tier.rewards: true
+  slate.tier.list:
+    description: List crate tiers with /slate tier list
+    default: op
+  slate.tier.create:
+    description: Create a tier with /slate tier create
+    default: op
+  slate.tier.delete:
+    description: Delete a tier with /slate tier delete
+    default: op
+  slate.tier.rename:
+    description: Rename a tier with /slate tier rename
+    default: op
+  slate.tier.weight:
+    description: Set a tier weight with /slate tier weight
+    default: op
+  slate.tier.info:
+    description: Show tier details with /slate tier info
+    default: op
+  slate.tier.rewards:
+    description: List the rewards in a tier with /slate tier rewards
+    default: op

@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Crate animations accept `sound-tick-volume`, `sound-tick-pitch`, `sound-reveal-volume` and `sound-reveal-pitch` per crate.
 - Crate animations accept `sound-tick-pitch-rise`, which shifts the tick sound pitch by the given amount as the animation slows down (positive values raise it, negative values lower it).
 - Physical keys created by CrazyCrates open the matching Slate crate while CrazyCrates is not enabled.
+- `paper-plugin.yml` declares WorldGuard, WorldEdit, Nexo, ItemsAdder, Oraxen, CraftEngine, MMOItems, HeadDatabase and CrazyCrates as optional dependencies loaded before Slate, beside Vault and PlaceholderAPI.
+- `paper-plugin.yml` declares every Slate permission node with a description and a default, and the wildcards `slate.*`, `slate.player.*`, `slate.admin.*`, `slate.admin.key.*`, `slate.admin.anchor.*`, `slate.admin.debug.*`, `slate.crate.*`, `slate.reward.*` and `slate.tier.*`. Every node defaults to operators only, except `slate.animation.skip`, which defaults to false and is granted by no wildcard.
 
 ### Changed
 
@@ -19,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Opening locks are local to the server.
 - `currency.default-provider` accepts `auto` or `vault`, and `currency.default-currency` defaults to `money`.
 - Crate currency costs and rewards must use the `vault` or `default` provider.
+- `/slate debug integrations` lists every optional dependency declared in `paper-plugin.yml`.
 
 ### Removed
 

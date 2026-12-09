@@ -241,7 +241,7 @@ object DebugCommand {
                             CommandMessages.notInitialized(sender)
                             return@executes 0
                         }
-                        val plugins = listOf("PlaceholderAPI", "Nexo", "CraftEngine", "Oraxen", "ItemsAdder", "MMOItems")
+                        val plugins = plugin.pluginMeta.pluginSoftDependencies.sorted()
                         val pluginStates = plugins.joinToString(", ") { name ->
                             val enabled = plugin.server.pluginManager.getPlugin(name)?.isEnabled == true
                             "$name=${if (enabled) "on" else "off"}"
