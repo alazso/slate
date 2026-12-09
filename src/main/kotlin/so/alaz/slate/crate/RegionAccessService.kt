@@ -1,6 +1,7 @@
 package so.alaz.slate.crate
 
 import org.bukkit.entity.Player
+import so.alaz.slate.util.LogUtil
 
 interface RegionAccessService {
     val available: Boolean
@@ -49,6 +50,8 @@ class WorldGuardRegionAccessService : RegionAccessService {
                     if (id.isNotBlank()) add(id.lowercase())
                 }
             }
+        }.onFailure {
+            LogUtil.error("region", "Failed to read WorldGuard regions", it)
         }.getOrNull()
     }
 }

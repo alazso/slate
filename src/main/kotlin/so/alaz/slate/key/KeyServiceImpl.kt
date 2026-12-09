@@ -4,6 +4,7 @@ import java.util.UUID
 import kotlinx.coroutines.withContext
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import so.alaz.slate.crate.CrateConfigException
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.key.providers.PhysicalKeyProviderRegistry
@@ -57,17 +58,17 @@ class KeyServiceImpl(
         if (amount <= 0) return@withContext 0
         val provider = PhysicalKeyProviderRegistry.providerFor(crate)
         if (!provider.isAvailable()) {
-            throw IllegalStateException("Key provider '${crate.keyDefinition.provider}' is not available")
+            throw CrateConfigException("Key provider '${crate.keyDefinition.provider}' is not available")
         }
         val sample = provider.mint(crate, 1)
-            ?: throw IllegalStateException("Provider '${crate.keyDefinition.provider}' cannot mint key for crate '${crate.id}'")
+            ?: throw CrateConfigException("Provider '${crate.keyDefinition.provider}' cannot mint key for crate '${crate.id}'")
         val maxStack = sample.type.maxStackSize.coerceAtLeast(1)
         var remaining = amount
         val stacks = mutableListOf<ItemStack>()
         while (remaining > 0) {
             val take = minOf(remaining, maxStack)
             val minted = provider.mint(crate, take)
-                ?: throw IllegalStateException(
+                ?: throw CrateConfigException(
                     "Provider '${crate.keyDefinition.provider}' cannot mint item '${crate.keyDefinition.providerItemId}' for crate '${crate.id}'",
                 )
             stacks += PhysicalKeyUtil.markAsKey(minted, crate)

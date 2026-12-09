@@ -29,6 +29,8 @@ import so.alaz.slate.opening.OpenService
 import so.alaz.slate.opening.OpeningResult
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.slate.util.LogUtil
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -200,6 +202,10 @@ class CrateInteractListener(
         if (guiService != null && crate.preview?.enabled == true) {
             val opened = runCatching {
                 guiService.openGui(player, PreviewGui(crate))
+            }.onFailure {
+                if (it !is CancellationException) {
+                    LogUtil.error("gui.open", "Failed to open the preview of crate ${crate.id}", it)
+                }
             }.isSuccess
             if (opened) return
         }

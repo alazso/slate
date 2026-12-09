@@ -2,7 +2,11 @@ package so.alaz.slate.crate
 
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.logging.Logger
 import org.bukkit.plugin.java.JavaPlugin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -13,6 +17,9 @@ import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.display.DisplayFactory
+import so.alaz.slate.item.ItemsAdderItemProvider
+import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.ErrorReports
 
 class CrateManagerReloadTest {
     private val tempDir = Files.createTempDirectory("slate-crate-reload-test")
@@ -280,6 +287,37 @@ class CrateManagerReloadTest {
             "<gold>Astral Reliquary</gold>",
             crate?.copy(name = crate.id)?.let { DisplayFactory().renderCratePlaceholders(it, "{crate_name}") },
         )
+    }
+
+    @Test
+    fun `a crate whose key provider is not installed fails without an error report`() {
+        val reported = CopyOnWriteArrayList<String>()
+        val reports = ErrorReports().apply { install { source, _ -> reported += source } }
+        LogUtil.init(Logger.getAnonymousLogger().apply { useParentHandlers = false }, reports)
+        mockkObject(ItemsAdderItemProvider)
+        every { ItemsAdderItemProvider.isAvailable() } returns false
+        try {
+            val plugin = mockk<JavaPlugin>()
+            every { plugin.dataFolder } returns tempDir.toFile()
+            cratesDir.toFile().mkdirs()
+            val crateFile = cratesDir.resolve("alpha.yml").toFile()
+            crateFile.writeText(
+                validCrateYaml().replace(
+                    "  material: TRIPWIRE_HOOK",
+                    "  material: TRIPWIRE_HOOK\n  provider: itemsadder\n  providerItemId: itemsadder:keys/alpha",
+                ),
+            )
+
+            val summary = CrateManager(plugin, ConfigValidator()) { PluginConfig() }.reload()
+
+            assertEquals(1, summary.filesFailed)
+            val details = summary.fileOutcomes[crateFile.path]?.details.orEmpty()
+            assertTrue(details.contains("is not available for crate 'alpha'")) { details }
+            assertEquals(emptyList<String>(), reported.toList())
+        } finally {
+            unmockkObject(ItemsAdderItemProvider)
+            LogUtil.init(Logger.getLogger("Slate"), ErrorReports().apply { clear() })
+        }
     }
 
     private val bundledDefaultCrates = listOf(

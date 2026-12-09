@@ -7,12 +7,15 @@ import com.mojang.brigadier.context.CommandContext
 import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
+import so.alaz.slate.crate.CrateConfigException
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.util.LogUtil
 
 object KeyCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
@@ -197,23 +200,30 @@ object KeyCommand {
             return 0
         }
 
+        val physicalTarget = if (usePhysical) Bukkit.getPlayer(targetUuid) else null
+        val inputError = when {
+            usePhysical && physicalTarget == null -> "Target must be online for physical key operations."
+            usePhysical && type == MutationType.SET -> "Physical set mode is not supported. Use take/give."
+            else -> null
+        }
+        if (inputError != null) {
+            CommandMessages.chat(
+                sender,
+                MessageKeys.KEYS_OPERATION_FAILED,
+                mapOf("operation" to type.name.lowercase(), "error" to inputError),
+            )
+            return 0
+        }
+
         scope.launch {
             val result = runCatching {
-                if (usePhysical) {
-                    val onlineTarget = Bukkit.getPlayer(targetUuid)
-                        ?: error("Target must be online for physical key operations.")
-                    when (type) {
-                        MutationType.GIVE -> {
-                            val given = keyService.givePhysicalKeys(onlineTarget, crate, amount)
-                            "Granted $given/$amount physical key(s) for '$crateId' to ${onlineTarget.name}."
-                        }
-
-                        MutationType.TAKE -> {
-                            val removed = keyService.takePhysicalKeys(onlineTarget, crate, amount)
-                            "Removed $removed/$amount physical key(s) for '$crateId' from ${onlineTarget.name}."
-                        }
-
-                        MutationType.SET -> error("Physical set mode is not supported. Use take/give.")
+                if (physicalTarget != null) {
+                    if (type == MutationType.GIVE) {
+                        val given = keyService.givePhysicalKeys(physicalTarget, crate, amount)
+                        "Granted $given/$amount physical key(s) for '$crateId' to ${physicalTarget.name}."
+                    } else {
+                        val removed = keyService.takePhysicalKeys(physicalTarget, crate, amount)
+                        "Removed $removed/$amount physical key(s) for '$crateId' from ${physicalTarget.name}."
                     }
                 } else {
                     when (type) {
@@ -232,6 +242,15 @@ object KeyCommand {
                             "Set virtual key(s) for '$crateId' on $playerArg to $amount."
                         }
                     }
+                }
+            }
+            val failure = result.exceptionOrNull()
+            if (failure != null && failure !is CancellationException && failure !is CrateConfigException) {
+                val operation = type.name.lowercase()
+                if (physicalTarget != null) {
+                    LogUtil.error("keys", "Failed to $operation physical keys of crate $crateId", failure)
+                } else {
+                    LogUtil.error("storage", "Failed to $operation virtual keys of crate $crateId", failure)
                 }
             }
             CommandMessages.dispatchForSender(sender) {

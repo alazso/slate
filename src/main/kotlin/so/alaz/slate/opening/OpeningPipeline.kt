@@ -1,5 +1,6 @@
 package so.alaz.slate.opening
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration
@@ -359,20 +360,27 @@ class OpeningPipeline(
                 runCatching {
                     guiService.playAnimation(player, animationConfig, prize, decoys)
                 }.onFailure {
-                    LogUtil.warn("Animation phase failed for crate ${crate.id}: ${it.message}")
+                    if (it !is CancellationException) {
+                        LogUtil.error("opening", "Animation phase failed for crate ${crate.id}", it)
+                    }
                 }
             }
         }
 
-        val deliveryResult = runCatching { deliverPrize(session, operation.operationId) }
-        if (deliveryResult.isFailure) {
+        val deliveryFailure = runCatching { deliverPrize(session, operation.operationId) }.exceptionOrNull()
+        if (deliveryFailure != null) {
             storageService.addPendingPrize(player.uniqueId, crate.id, prize.id)
-            LogUtil.error("Failed to deliver prize; queued pending", deliveryResult.exceptionOrNull())
+            val queued = "prize '${prize.id}' of crate '${crate.id}' to ${player.name}; queued pending"
+            when (deliveryFailure) {
+                is InventoryFullException -> LogUtil.warn("Inventory full while delivering $queued")
+                is CancellationException -> LogUtil.warn("Delivery cancelled for $queued")
+                else -> LogUtil.error("opening", "Failed to deliver $queued", deliveryFailure)
+            }
             storageService.updateOpenOperation(
                 operation.operationId,
                 OpenOperationState.RECOVERABLE,
                 prizeId = prize.id,
-                errorMessage = deliveryResult.exceptionOrNull()?.message,
+                errorMessage = deliveryFailure.message,
             )
             storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.RECOVERABLE, "delivery failed, queued pending")
             return OpeningResult.Failure(FailureReason.DELIVERY_FAILED)
@@ -399,14 +407,14 @@ class OpeningPipeline(
             if (rewardStacks.isNotEmpty()) {
                 val overflow = session.player.inventory.addItem(*rewardStacks.toTypedArray())
                 if (overflow.isNotEmpty()) {
-                    throw IllegalStateException("Inventory full while delivering prize '${prize.id}'")
+                    throw InventoryFullException(prize.id)
                 }
             }
             for (cmd in prize.commands) {
                 val prepared = cmd.replace("%player%", session.player.name)
                 val ok = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), prepared)
                 if (!ok) {
-                    throw IllegalStateException("Command delivery failed for '$prepared'")
+                    throw IllegalStateException("Command delivery failed for '$cmd'")
                 }
             }
             for (message in prize.messages) {

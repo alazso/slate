@@ -1,5 +1,6 @@
 package so.alaz.slate.gui.editor
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import org.bukkit.Bukkit
 import org.bukkit.Location
@@ -19,6 +20,7 @@ import so.alaz.slate.gui.GuiText
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.util.LogUtil
 
 /**
  * Admin Anchor Manager.
@@ -118,7 +120,13 @@ class AnchorManagerGui(
                 }
                 val location = Location(world, anchor.x.toDouble(), anchor.y.toDouble(), anchor.z.toDouble())
                 scope.launch {
-                    val removed = runCatching { service.removeAnchor(location) }.getOrDefault(false)
+                    val removed = runCatching { service.removeAnchor(location) }
+                        .onFailure {
+                            if (it !is CancellationException) {
+                                LogUtil.error("storage", "Failed to remove an anchor of crate ${anchor.crateId}", it)
+                            }
+                        }
+                        .getOrDefault(false)
                     CommandMessages.dispatchForSender(context.player) {
                         if (removed) {
                             GuiSounds.success(context.player)
@@ -170,7 +178,11 @@ class AnchorManagerGui(
             val scope = SlateAPI.pluginScope() ?: return@StaticSlot
             val scheduler = SlateAPI.scheduler() ?: return@StaticSlot
             scope.launch {
-                runCatching { service.warmCache() }
+                runCatching { service.warmCache() }.onFailure {
+                    if (it !is CancellationException) {
+                        LogUtil.error("storage", "Failed to reload crate anchors", it)
+                    }
+                }
                 rebuildAndRefresh(context.player, scheduler, context.session.inventory)
                 CommandMessages.dispatchForSender(context.player) {
                     GuiSounds.success(context.player)

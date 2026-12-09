@@ -11,6 +11,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.probability.ProbabilityVariableService
+import so.alaz.slate.util.LogUtil
 
 class PlaceholderResolverService(
     private val cacheTtl: Duration = Duration.ofSeconds(3),
@@ -20,6 +21,7 @@ class PlaceholderResolverService(
     fun resolve(player: Player?, params: String): String? {
         val request = PlaceholderRequestParser.parse(params) ?: return null
         return runCatching { resolveRequest(player, request) }
+            .onFailure { LogUtil.error("placeholder", "Failed to resolve placeholder %slate_${request.key}%", it) }
             .getOrNull()
     }
 

@@ -1,5 +1,6 @@
 package so.alaz.slate.player
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -7,10 +8,12 @@ import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.Prize
+import so.alaz.slate.opening.InventoryFullException
 import so.alaz.slate.scheduler.PlatformScheduler
 import so.alaz.slate.storage.PendingPrize
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.ItemUtil
+import so.alaz.slate.util.LogUtil
 
 class ClaimService(
     private val storage: StorageService,
@@ -32,8 +35,19 @@ class ClaimService(
                 remaining += entry
                 continue
             }
-            val deliveredNow = runCatching { deliverPrize(player, prize) }.isSuccess
-            if (deliveredNow) delivered++ else remaining += entry
+            val failure = runCatching { deliverPrize(player, prize) }.exceptionOrNull()
+            if (failure == null) {
+                delivered++
+                continue
+            }
+            remaining += entry
+            if (failure !is InventoryFullException && failure !is CancellationException) {
+                LogUtil.error(
+                    "claim",
+                    "Failed to deliver pending prize '${prize.id}' of crate '${entry.crateId}' to ${player.name}; kept pending",
+                    failure,
+                )
+            }
         }
 
         storage.clearPendingPrizes(player.uniqueId)
@@ -54,14 +68,14 @@ class ClaimService(
             if (stacks.isNotEmpty()) {
                 val overflow = player.inventory.addItem(*stacks.toTypedArray())
                 if (overflow.isNotEmpty()) {
-                    throw IllegalStateException("Inventory full while delivering prize '${prize.id}'")
+                    throw InventoryFullException(prize.id)
                 }
             }
 
             for (command in prize.commands) {
                 val prepared = command.replace("%player%", player.name)
                 check(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), prepared)) {
-                    "Command delivery failed for '$prepared'"
+                    "Command delivery failed for '$command'"
                 }
             }
         }

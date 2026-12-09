@@ -8,6 +8,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.ReloadFileStatus
+import so.alaz.slate.util.LogUtil
 
 /**
  * Reusable crate management primitives shared by `/sla crate ...` and the admin GUI Crate Manager.
@@ -58,7 +59,7 @@ object CrateAdminOperations {
             val ok = summary?.fileOutcomes?.get(file.path)?.status == ReloadFileStatus.UPDATED
             if (!ok) Result.ReloadFailed(crateId, summary?.fileOutcomes?.get(file.path)?.status?.name)
             else Result.Ok(crateId)
-        }.getOrElse { Result.IoFailed(crateId, it) }
+        }.getOrElse { ioFailed("create", crateId, it) }
     }
 
     fun clone(sourceId: String, targetId: String): Result {
@@ -72,7 +73,7 @@ object CrateAdminOperations {
             val ok = summary?.fileOutcomes?.get(targetFile.path)?.status == ReloadFileStatus.UPDATED
             if (!ok) Result.ReloadFailed(targetId, summary?.fileOutcomes?.get(targetFile.path)?.status?.name)
             else Result.Ok(targetId)
-        }.getOrElse { Result.IoFailed(targetId, it) }
+        }.getOrElse { ioFailed("clone", targetId, it) }
     }
 
     fun delete(crateId: String): Result {
@@ -81,7 +82,12 @@ object CrateAdminOperations {
             if (!file.delete()) return Result.IoFailed(crateId, IllegalStateException("file delete failed"))
             SlateAPI.crateManager()?.reload()
             Result.Ok(crateId)
-        }.getOrElse { Result.IoFailed(crateId, it) }
+        }.getOrElse { ioFailed("delete", crateId, it) }
+    }
+
+    private fun ioFailed(action: String, crateId: String, cause: Throwable): Result {
+        LogUtil.error("editor", "Failed to $action the file of crate $crateId", cause)
+        return Result.IoFailed(crateId, cause)
     }
 
     fun validateAll(): ValidationSummary {

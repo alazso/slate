@@ -1,8 +1,6 @@
 package so.alaz.slate
 
-import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -40,11 +38,12 @@ import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.storage.DatabaseFactory
 import so.alaz.slate.storage.ExposedStorage
 import so.alaz.slate.util.LogUtil
+import so.alaz.slate.util.createPluginScope
 import so.alaz.taffy.platform.ErrorReports
 
 class SlatePlugin : JavaPlugin() {
     private val supervisorJob = SupervisorJob()
-    val pluginScope: CoroutineScope = CoroutineScope(supervisorJob + Dispatchers.IO + CoroutineName("Slate"))
+    val pluginScope: CoroutineScope = createPluginScope(supervisorJob)
     lateinit var errorReports: ErrorReports
         private set
     lateinit var mainDispatcher: BukkitMainDispatcher
@@ -94,7 +93,7 @@ class SlatePlugin : JavaPlugin() {
         localeManager = LocaleManager(this)
 
         val configResult = configManager.load()
-        LogUtil.init(this) { configManager.current.debug }
+        LogUtil.init(logger, errorReports) { configManager.current.debug }
         LogUtil.info("Running on ${ServerPlatform.current}")
         if (!configResult.isValid) {
             configResult.errors.forEach(LogUtil::validationError)
@@ -216,13 +215,14 @@ class SlatePlugin : JavaPlugin() {
                 }
             }
         }.onFailure {
-            LogUtil.error("Error during shutdown", it)
+            LogUtil.error("shutdown", "Error during shutdown", it)
         }
         runCatching {
             supervisorJob.cancel()
         }.onFailure {
-            LogUtil.warn("Coroutine scope cancellation warning: ${it.message}")
+            LogUtil.error("shutdown", "Failed to cancel the coroutine scope", it)
         }
+        LogUtil.flushRepeats()
     }
 
     private fun seedDefaultCrateIfEmpty() {
@@ -254,14 +254,14 @@ class SlatePlugin : JavaPlugin() {
             val constructor = expansionClass.getConstructor(SlatePlugin::class.java)
             constructor.newInstance(this)
         }.onFailure {
-            LogUtil.warn("PlaceholderAPI detected but Slate expansion class failed to load: ${it.message}")
+            LogUtil.error("placeholder", "PlaceholderAPI detected but Slate expansion class failed to load", it)
         }.getOrNull() ?: return
 
         val registered = runCatching {
             val registerMethod = expansion.javaClass.getMethod("register")
             registerMethod.invoke(expansion) as? Boolean ?: false
         }.onFailure {
-            LogUtil.warn("PlaceholderAPI detected but Slate expansion registration failed: ${it.message}")
+            LogUtil.error("placeholder", "PlaceholderAPI detected but Slate expansion registration failed", it)
         }.getOrDefault(false)
 
         if (!registered) {
@@ -279,7 +279,7 @@ class SlatePlugin : JavaPlugin() {
             val unregisterMethod = expansion.javaClass.getMethod("unregister")
             unregisterMethod.invoke(expansion)
         }.onFailure {
-            LogUtil.warn("Failed to unregister PlaceholderAPI expansion cleanly: ${it.message}")
+            LogUtil.error("placeholder", "Failed to unregister PlaceholderAPI expansion cleanly", it)
         }
         placeholderExpansionHandle = null
     }

@@ -1,6 +1,7 @@
 package so.alaz.slate.gui.editor
 
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import org.bukkit.Bukkit
 import org.bukkit.Material
@@ -18,6 +19,7 @@ import so.alaz.slate.gui.GuiText
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.util.LogUtil
 
 /**
  * Admin Key Manager.
@@ -179,8 +181,18 @@ class KeyManagerGui(
                     MutationKind.SET -> keyService.setVirtualKeys(playerId, crateId, amount)
                     MutationKind.CLEAR -> keyService.setVirtualKeys(playerId, crateId, 0)
                 }
+            }.onFailure {
+                if (it !is CancellationException) {
+                    LogUtil.error("storage", "Failed to ${kind.label.lowercase()} virtual keys of crate $crateId", it)
+                }
             }
-            val finalAmount = runCatching { keyService.getVirtualKeys(playerId, crateId) }.getOrDefault(0)
+            val finalAmount = runCatching { keyService.getVirtualKeys(playerId, crateId) }
+                .onFailure {
+                    if (it !is CancellationException) {
+                        LogUtil.error("storage", "Failed to read virtual keys of crate $crateId", it)
+                    }
+                }
+                .getOrDefault(0)
             rebuildAndRefresh(context.player, scheduler, context.session.inventory)
             CommandMessages.dispatchForSender(context.player) {
                 result.onSuccess {

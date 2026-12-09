@@ -9,6 +9,8 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.logging.Logger
 import kotlinx.coroutines.test.runTest
 import org.bukkit.Bukkit
 import org.bukkit.command.ConsoleCommandSender
@@ -47,15 +49,21 @@ import so.alaz.slate.storage.OpenOperationCreate
 import so.alaz.slate.storage.OpenOperationState
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.ItemUtil
+import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.ErrorReports
 import java.time.Instant
 
 class OpeningPipelineTest {
     private lateinit var player: Player
     private lateinit var inventory: PlayerInventory
     private lateinit var pluginManager: PluginManager
+    private val reported = CopyOnWriteArrayList<Pair<String, Throwable>>()
 
     @BeforeEach
     fun setup() {
+        val reports = ErrorReports()
+        reports.install({ source, error -> reported += source to error }, { source, error -> reported += source to error })
+        LogUtil.init(Logger.getAnonymousLogger().apply { useParentHandlers = false }, reports)
         mockkStatic(Bukkit::class)
         mockkObject(ItemUtil)
 
@@ -86,6 +94,7 @@ class OpeningPipelineTest {
     fun tearDown() {
         unmockkStatic(Bukkit::class)
         unmockkObject(ItemUtil)
+        LogUtil.init(Logger.getLogger("Slate"), ErrorReports().apply { clear() })
     }
 
     @Test
@@ -327,6 +336,8 @@ class OpeningPipelineTest {
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id) }
         coVerify(exactly = 0) { storage.logOpen(any(), any(), any(), any(), any()) }
+        assertEquals(listOf("opening"), reported.map { it.first })
+        assertEquals("Command delivery failed for 'invalid %player%'", reported.single().second.message)
     }
 
     @Test
@@ -406,6 +417,7 @@ class OpeningPipelineTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id) }
+        assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
 
     private fun immediateScheduler(): PlatformScheduler {

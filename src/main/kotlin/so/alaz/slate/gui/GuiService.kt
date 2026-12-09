@@ -4,6 +4,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.time.Duration
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,7 @@ import so.alaz.slate.gui.animation.AnimationTemplate
 import so.alaz.slate.gui.animation.CsgoAnimation
 import so.alaz.slate.gui.animation.SlotMachineAnimation
 import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.slate.util.LogUtil
 
 class GuiService(
     private val plugin: Plugin,
@@ -86,6 +88,10 @@ class GuiService(
         runCatching {
             withTimeout(timeoutSeconds.seconds) {
                 gui.play(player, session, scheduler)
+            }
+        }.onFailure {
+            if (it !is CancellationException) {
+                LogUtil.error("gui.animation", "Opening animation failed for ${player.name}", it)
             }
         }
         scheduler.runGlobalDelayed(Duration.ofSeconds(5)) {
@@ -164,7 +170,9 @@ class GuiService(
                 }
                 session.gui.refresh(player, scheduler, session.inventory)
             }.onFailure {
-                plugin.logger.warning("GUI click handling failed for ${player.name}: ${it.message}")
+                if (it !is CancellationException) {
+                    LogUtil.error("gui.click", "GUI click handling failed for ${player.name}", it)
+                }
             }.also {
                 clickGuard.set(false)
             }
@@ -206,6 +214,10 @@ class GuiService(
         pluginScope.launch {
             runCatching {
                 session.gui.onClose(player, session)
+            }.onFailure {
+                if (it !is CancellationException) {
+                    LogUtil.error("gui.close", "GUI close handling failed for ${player.name}", it)
+                }
             }
         }
     }

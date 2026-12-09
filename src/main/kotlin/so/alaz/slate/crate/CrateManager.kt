@@ -90,6 +90,9 @@ class CrateManager(
                     )
                 }
                 .onFailure { error ->
+                    if (error !is CrateConfigException) {
+                        LogUtil.error("reload", "Failed to parse crate file $filePath", error)
+                    }
                     val retained = lastKnownGoodByFile[filePath]
                     if (retained != null) {
                         activeByFile[filePath] = retained
@@ -163,7 +166,7 @@ class CrateManager(
             .orEmpty()
 
         val prizeSection = yaml.getConfigurationSection("prizes")
-            ?: error("Missing prizes section for $id")
+            ?: throw CrateConfigException("Missing prizes section for $id")
         val prizes = prizeSection.getKeys(false).map { key ->
             val path = "prizes.$key"
             Prize(
@@ -230,7 +233,7 @@ class CrateManager(
             display = parseDisplayConfig(yaml),
         )
         PhysicalKeyProviderRegistry.validate(crate)?.let { message ->
-            error(message)
+            throw CrateConfigException(message)
         }
         return crate
     }

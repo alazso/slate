@@ -8,6 +8,7 @@ import so.alaz.slate.config.DatabaseType
 import so.alaz.slate.crate.ReloadFileStatus
 import so.alaz.slate.crate.ReloadSummary
 import so.alaz.slate.probability.ProbabilityVariableService
+import so.alaz.slate.util.LogUtil
 
 /**
  * Reusable admin operations shared by `/sla reload`, `/sla backup`, and the admin GUI buttons.
@@ -76,7 +77,10 @@ object AdminActions {
             val target = dir.resolve("slate-${Instant.now().epochSecond}.db.bak")
             Files.copy(db, target)
             BackupResult.Created(target)
-        }.getOrElse { BackupResult.Failed(it) }
+        }.getOrElse {
+            LogUtil.error("storage", "Failed to back up the SQLite database", it)
+            BackupResult.Failed(it)
+        }
     }
 
     fun health(): HealthReport {

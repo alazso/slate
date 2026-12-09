@@ -2,6 +2,7 @@ package so.alaz.slate.display
 
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import net.kyori.adventure.text.Component
@@ -75,7 +76,7 @@ class DisplayService(
                 group.setEntityUuids(spawned.map { it.uniqueId })
             }.onFailure { error ->
                 groups.remove(group.id)
-                LogUtil.warn("Failed to spawn display for ${spec.ownerType}:${spec.ownerId}: ${error.message}")
+                LogUtil.error("display.spawn", "Failed to spawn display for ${spec.ownerType}:${spec.ownerId}", error)
             }
         }
         return group
@@ -133,26 +134,12 @@ class DisplayService(
     }
 
     fun reconcileAllAnchors() {
-        pluginScope.launch {
-            val anchors = anchorService.allAnchors()
-            scheduler.runGlobal {
-                anchors.forEach { anchor ->
-                    ensureAnchorDisplay(anchor)
-                }
-            }
-        }
+        reconcileAnchors { true }
     }
 
     fun reconcileWorld(world: World) {
-        pluginScope.launch {
-            val worldKey = world.key.asString()
-            val anchors = anchorService.allAnchors().filter { it.worldKey == worldKey }
-            scheduler.runGlobal {
-                anchors.forEach { anchor ->
-                    ensureAnchorDisplay(anchor)
-                }
-            }
-        }
+        val worldKey = world.key.asString()
+        reconcileAnchors { it.worldKey == worldKey }
     }
 
     fun reconcileChunk(
@@ -160,14 +147,26 @@ class DisplayService(
         chunkX: Int,
         chunkZ: Int,
     ) {
+        val worldKey = world.key.asString()
+        reconcileAnchors { anchor ->
+            anchor.worldKey == worldKey && (anchor.x shr 4) == chunkX && (anchor.z shr 4) == chunkZ
+        }
+    }
+
+    private fun reconcileAnchors(filter: (CrateAnchor) -> Boolean) {
         pluginScope.launch {
-            val worldKey = world.key.asString()
-            val anchors = anchorService.allAnchors().filter { anchor ->
-                anchor.worldKey == worldKey && (anchor.x shr 4) == chunkX && (anchor.z shr 4) == chunkZ
-            }
+            val anchors = runCatching { anchorService.allAnchors().filter(filter) }
+                .onFailure {
+                    if (it !is CancellationException) {
+                        LogUtil.error("display.reconcile", "Failed to read crate anchors", it)
+                    }
+                }
+                .getOrNull() ?: return@launch
             scheduler.runGlobal {
                 anchors.forEach { anchor ->
-                    ensureAnchorDisplay(anchor)
+                    runCatching { ensureAnchorDisplay(anchor) }.onFailure {
+                        LogUtil.error("display.reconcile", "Failed to reconcile the display of crate ${anchor.crateId}", it)
+                    }
                 }
             }
         }

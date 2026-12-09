@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `currency.default-provider` accepts `auto` or `vault`, and `currency.default-currency` defaults to `money`.
 - Crate currency costs and rewards must use the `vault` or `default` provider.
 - `/slate debug integrations` lists every optional dependency declared in `paper-plugin.yml`.
+- Errors Slate recovers from are logged with their stack trace. The same error from the same place repeated within a minute is logged once, followed by one line with the number of repeats.
+- A failed reward command in `/slate audit` shows the command as configured, before `%player%` is replaced.
+- A pending prize that fails to deliver when claimed is logged, and a full inventory while delivering a prize from an opening is logged as a warning instead of an error.
+- `/slate key give`, `take` and `set` with `--physical` return 0 when the target is offline or the operation is `set`.
 - The plugin jar no longer bundles HikariCP or the SQLite and PostgreSQL drivers. Paper downloads HikariCP and the SQLite, PostgreSQL, MySQL and MariaDB drivers from its Maven Central mirror the first time it loads Slate, so that first start needs internet access. The jar shrinks from 28.5 MB to about 11 MB.
 
 ### Removed
