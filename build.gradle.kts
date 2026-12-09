@@ -11,9 +11,6 @@ plugins {
     alias(libs.plugins.plugin.yml.paper)
 }
 
-group = "so.alaz"
-version = "0.6.0"
-
 repositories {
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
@@ -72,7 +69,7 @@ paper {
     main = "so.alaz.slate.SlatePlugin"
     bootstrapper = "so.alaz.slate.SlateBootstrap"
     apiVersion = "26.1"
-    authors = listOf("alazso")
+    authors = listOf("Alazso")
     website = "https://github.com/alazso/slate"
     description = "Modern crate plugin for Paper 26.1+"
     loader = null

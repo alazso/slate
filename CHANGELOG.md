@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to Slate are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Crate animations accept `sound-tick-volume`, `sound-tick-pitch`, `sound-reveal-volume` and `sound-reveal-pitch` per crate.
+- Crate animations accept `sound-tick-pitch-rise`, which shifts the tick sound pitch by the given amount as the animation slows down (positive values raise it, negative values lower it).
+- Physical keys created by CrazyCrates open the matching Slate crate while CrazyCrates is not enabled.
+
+### Changed
+
+- Physical keys match a crate by their crate tag only, so editing a key's name, lore or model no longer invalidates keys already handed out.
+- Opening locks are local to the server.
+- `currency.default-provider` accepts `auto` or `vault`, and `currency.default-currency` defaults to `money`.
+- Crate currency costs and rewards must use the `vault` or `default` provider.
+
+### Removed
+
+- Ledger economy support and the `currency.ledger.enabled` setting.
+- The internal Slate currency, with its player and admin commands and its currency manager menu. Existing internal currency balances stay in the database but are no longer read.
+- The `slate` currency provider.
+- Redis cluster coordination and the `cluster.redis` config section.
+- The `/sla session` and `/sla migrate` commands and the `slate.admin.session` and `slate.admin.migrate` permissions.
+
+### Fixed
+
+- Opening a crate with a held key no longer places the key item or uses the clicked block.
+- The debug command reads held item tags by their stored type.
