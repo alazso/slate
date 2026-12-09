@@ -1,99 +1,67 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
-import org.gradle.jvm.toolchain.JvmVendorSpec
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import xyz.jpenilla.runtask.service.DownloadsAPIService
 import java.net.URI
 
 plugins {
+    id("so.alaz.taffy.paper-plugin")
     alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.paperweight.userdev)
     alias(libs.plugins.run.paper)
-    alias(libs.plugins.shadow)
-    alias(libs.plugins.plugin.yml.paper)
-}
-
-repositories {
-    mavenCentral()
-    maven("https://repo.papermc.io/repository/maven-public/")
-    maven("https://repo.extendedclip.com/content/repositories/placeholderapi/")
-    maven("https://jitpack.io")
 }
 
 kotlin {
-    jvmToolchain {
-        languageVersion.set(JavaLanguageVersion.of(25))
-        vendor.set(JvmVendorSpec.ADOPTIUM)
-    }
     compilerOptions {
-        jvmTarget.set(JvmTarget.fromTarget("25"))
         freeCompilerArgs.add("-Xjsr305=strict")
     }
 }
 
+coverage {
+    minimum.set("0.28".toBigDecimal())
+}
+
 dependencies {
-    paperweight.paperDevBundle(libs.versions.paper.get())
+    compileOnly(libs.paper.api)
+    testImplementation(libs.paper.api)
 
+    implementation(alaz.taffy.platform)
     implementation(libs.kotlin.coroutines.core)
-    implementation(libs.exposed.core)
-    implementation(libs.exposed.jdbc)
-    implementation(libs.exposed.dao)
-    implementation(libs.exposed.kotlin.datetime)
-    implementation(libs.hikari)
-    implementation(libs.sqlite)
-    implementation(libs.postgres)
-    implementation(libs.bstats)
-    compileOnly(libs.placeholderapi)
-    compileOnly(libs.vault.api) {
+    implementation(libs.exposed.core) {
+        exclude(group = "org.slf4j")
+    }
+    implementation(libs.exposed.jdbc) {
+        exclude(group = "org.slf4j")
+    }
+    implementation(libs.exposed.dao) {
+        exclude(group = "org.slf4j")
+    }
+    implementation(libs.exposed.kotlin.datetime) {
+        exclude(group = "org.slf4j")
+    }
+    implementation(alaz.hikari) {
+        exclude(group = "org.slf4j")
+    }
+    implementation(alaz.sqlite.jdbc)
+    implementation(alaz.postgresql.jdbc)
+    compileOnly(alaz.placeholderapi)
+    compileOnly(alaz.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }
-    testCompileOnly(libs.vault.api) {
+    testCompileOnly(alaz.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }
-    testRuntimeOnly(libs.vault.api) {
+    testRuntimeOnly(alaz.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }
 
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
-    testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(alaz.junit.jupiter)
+    testRuntimeOnly(alaz.junit.platform.launcher)
     testImplementation(libs.mockk)
-    testImplementation(libs.mockbukkit)
     testImplementation(libs.kotlin.coroutines.test)
 }
 
-paperweight {
-    reobfArtifactConfiguration = io.papermc.paperweight.userdev.ReobfArtifactConfiguration.MOJANG_PRODUCTION
-}
-
-paper {
-    name = "Slate"
-    main = "so.alaz.slate.SlatePlugin"
-    bootstrapper = "so.alaz.slate.SlateBootstrap"
-    apiVersion = "26.1"
-    authors = listOf("Alazso")
-    website = "https://github.com/alazso/slate"
-    description = "Modern crate plugin for Paper 26.1+"
-    loader = null
-    foliaSupported = true
-    generateLibrariesJson = false
-    serverDependencies {
-        register("Vault") {
-            load = net.minecrell.pluginyml.paper.PaperPluginDescription.RelativeLoadOrder.BEFORE
-            required = false
-        }
-        register("PlaceholderAPI") {
-            load = net.minecrell.pluginyml.paper.PaperPluginDescription.RelativeLoadOrder.BEFORE
-            required = false
-        }
-    }
-}
-
 tasks {
-    withType<Test>().configureEach {
-        useJUnitPlatform()
-    }
-
     runServer {
         minecraftVersion("26.1.2")
+        build.set(DownloadsAPIService.Build.Specific(66))
     }
 
     register("runPurpurServer") {
@@ -123,25 +91,15 @@ tasks {
         }
     }
 
-    withType<ShadowJar>().configureEach {
-        archiveClassifier.set("")
-        mergeServiceFiles()
-        relocate("kotlin", "so.alaz.slate.libs.kotlin")
-        relocate("kotlinx", "so.alaz.slate.libs.kotlinx")
-        relocate("org.jetbrains.exposed", "so.alaz.slate.libs.exposed")
-        relocate("com.zaxxer.hikari", "so.alaz.slate.libs.hikari")
-        relocate("org.postgresql", "so.alaz.slate.libs.postgresql")
-        relocate("org.bstats", "so.alaz.slate.libs.bstats")
-    }
-
-    named("jar") {
-        enabled = false
-    }
-
-    build {
-        dependsOn(shadowJar)
-    }
-    assemble {
-        dependsOn(shadowJar)
+    shadowJar {
+        relocate("kotlin", "so.alaz.slate.libs.kotlin") {
+            include("kotlin.**")
+        }
+        relocate("kotlinx", "so.alaz.slate.libs.kotlinx") {
+            include("kotlinx.**")
+        }
+        relocate("org.jetbrains.exposed", "so.alaz.slate.libs.exposed") {
+            include("org.jetbrains.exposed.**")
+        }
     }
 }

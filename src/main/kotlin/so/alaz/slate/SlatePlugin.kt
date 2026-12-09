@@ -40,10 +40,13 @@ import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.storage.DatabaseFactory
 import so.alaz.slate.storage.ExposedStorage
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.ErrorReports
 
 class SlatePlugin : JavaPlugin() {
     private val supervisorJob = SupervisorJob()
     val pluginScope: CoroutineScope = CoroutineScope(supervisorJob + Dispatchers.IO + CoroutineName("Slate"))
+    lateinit var errorReports: ErrorReports
+        private set
     lateinit var mainDispatcher: BukkitMainDispatcher
         private set
     lateinit var platformScheduler: PlatformScheduler
@@ -84,6 +87,7 @@ class SlatePlugin : JavaPlugin() {
     }
 
     override fun onEnable() {
+        errorReports = ErrorReports()
         platformScheduler = PlatformScheduler(this)
         mainDispatcher = BukkitMainDispatcher(platformScheduler)
         configManager = ConfigManager(this, ConfigValidator())

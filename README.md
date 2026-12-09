@@ -22,13 +22,15 @@ Modern crate plugin foundation for Paper 26.1+.
 
 ## Build
 
+Slate builds with Gradle 9.9.3 (through the wrapper) on Java 25.
+
 ```powershell
 .\gradlew build
 ```
 
 Build outputs:
 
-- `build/libs/slate-0.5.0.jar` - shaded deployable plugin jar (includes runtime dependencies)
+- `build/libs/slate-<version>.jar`: the shaded plugin jar to install, with `<version>` taken from `gradle.properties`
 
 ## Local server smoke tests
 
