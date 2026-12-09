@@ -32,23 +32,23 @@ import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.prize.PrizeEngineImpl
 import so.alaz.slate.prize.StorageBackedPityTracker
-import so.alaz.slate.scheduler.BukkitMainDispatcher
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.storage.DatabaseFactory
 import so.alaz.slate.storage.ExposedStorage
 import so.alaz.slate.util.LogUtil
 import so.alaz.slate.util.createPluginScope
 import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.platform.Scheduler
 
 class SlatePlugin : JavaPlugin() {
     private val supervisorJob = SupervisorJob()
     val pluginScope: CoroutineScope = createPluginScope(supervisorJob)
     lateinit var errorReports: ErrorReports
         private set
-    lateinit var mainDispatcher: BukkitMainDispatcher
+    lateinit var scheduler: Scheduler
         private set
-    lateinit var platformScheduler: PlatformScheduler
+    lateinit var globalDispatcher: GlobalDispatcher
         private set
 
     lateinit var configManager: ConfigManager
@@ -79,6 +79,7 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var playerCrateQueryService: PlayerCrateQueryService
         private set
+    private lateinit var openingPipeline: OpeningPipeline
     private var placeholderExpansionHandle: Any? = null
 
     override fun onLoad() {
@@ -87,14 +88,14 @@ class SlatePlugin : JavaPlugin() {
 
     override fun onEnable() {
         errorReports = ErrorReports()
-        platformScheduler = PlatformScheduler(this)
-        mainDispatcher = BukkitMainDispatcher(platformScheduler)
+        scheduler = Scheduler(this, errorReports)
+        globalDispatcher = GlobalDispatcher(scheduler)
         configManager = ConfigManager(this, ConfigValidator())
         localeManager = LocaleManager(this)
 
         val configResult = configManager.load()
         LogUtil.init(logger, errorReports) { configManager.current.debug }
-        LogUtil.info("Running on ${ServerPlatform.current}")
+        LogUtil.info("Running on ${ServerPlatform.of(scheduler.mode())}")
         if (!configResult.isValid) {
             configResult.errors.forEach(LogUtil::validationError)
             server.pluginManager.disablePlugin(this)
@@ -132,21 +133,21 @@ class SlatePlugin : JavaPlugin() {
 
         crateManager = CrateManager(this, ConfigValidator()) { configManager.current }
         crateEligibilityService = CrateEligibilityService(WorldGuardRegionAccessService())
-        keyService = KeyServiceImpl(crateManager, storageService, mainDispatcher)
+        keyService = KeyServiceImpl(crateManager, storageService, globalDispatcher)
         val prizeEngine = PrizeEngineImpl()
         val pityTracker = StorageBackedPityTracker(storageService)
-        val openingPipeline = OpeningPipeline(
+        openingPipeline = OpeningPipeline(
             keyService,
             prizeEngine,
             pityTracker,
             storageService,
-            platformScheduler,
+            scheduler,
             crateEligibilityService,
             economyService,
         )
         openService = OpenService(crateManager, keyService, openingPipeline)
         anchorService = AnchorService(storageService)
-        claimService = ClaimService(storageService, crateManager, platformScheduler)
+        claimService = ClaimService(storageService, crateManager, scheduler)
         playerCrateQueryService = PlayerCrateQueryService(
             storage = storageService,
             crateManager = crateManager,
@@ -163,13 +164,13 @@ class SlatePlugin : JavaPlugin() {
 
         val reloadSummary = crateManager.load()
         LogUtil.info("Loaded ${reloadSummary.cratesLoaded} crates (${reloadSummary.cratesFailed} failed)")
-        displayService = DisplayService(platformScheduler, crateManager, anchorService, DisplayFactory(), pluginScope)
+        displayService = DisplayService(scheduler, crateManager, anchorService, DisplayFactory(), pluginScope)
         displayService.cleanupAllStaleDisplays()
         displayService.reloadDisplays()
-        guiService = GuiService(this, platformScheduler, pluginScope) { configManager.current }
+        guiService = GuiService(this, scheduler, globalDispatcher, pluginScope) { configManager.current }
         guiService.register()
         server.pluginManager.registerEvents(
-            CrateInteractListener(pluginScope, keyService, openService, anchorService, platformScheduler) { configManager.current },
+            CrateInteractListener(pluginScope, keyService, openService, anchorService, scheduler) { configManager.current },
             this,
         )
         server.pluginManager.registerEvents(
@@ -198,30 +199,21 @@ class SlatePlugin : JavaPlugin() {
         registerPlaceholderExpansion()
     }
 
+    /** Disables every part [onEnable] built, through [shutDownSlate]. */
     override fun onDisable() {
-        unregisterPlaceholderExpansion()
-        if (this::displayService.isInitialized) {
-            displayService.removeAllOwnedDisplaysImmediate()
-        }
-        if (this::guiService.isInitialized) {
-            guiService.closeAll()
-        }
-        runCatching {
-            runBlocking {
-                withTimeout(10.seconds) {
-                    if (this@SlatePlugin::storageService.isInitialized) {
-                        storageService.shutdown()
-                    }
-                }
-            }
-        }.onFailure {
-            LogUtil.error("shutdown", "Error during shutdown", it)
-        }
-        runCatching {
-            supervisorJob.cancel()
-        }.onFailure {
-            LogUtil.error("shutdown", "Failed to cancel the coroutine scope", it)
-        }
+        if (!this::errorReports.isInitialized) return
+        shutDownSlate(
+            logger = logger,
+            errors = errorReports,
+            unregisterPlaceholders = ::unregisterPlaceholderExpansion,
+            guiService = if (this::guiService.isInitialized) guiService else null,
+            displayService = if (this::displayService.isInitialized) displayService else null,
+            scheduler = if (this::scheduler.isInitialized) scheduler else null,
+            openingPipeline = if (this::openingPipeline.isInitialized) openingPipeline else null,
+            claimService = if (this::claimService.isInitialized) claimService else null,
+            storageService = if (this::storageService.isInitialized) storageService else null,
+            scope = supervisorJob,
+        )
         LogUtil.flushRepeats()
     }
 
@@ -275,12 +267,7 @@ class SlatePlugin : JavaPlugin() {
 
     private fun unregisterPlaceholderExpansion() {
         val expansion = placeholderExpansionHandle ?: return
-        runCatching {
-            val unregisterMethod = expansion.javaClass.getMethod("unregister")
-            unregisterMethod.invoke(expansion)
-        }.onFailure {
-            LogUtil.error("placeholder", "Failed to unregister PlaceholderAPI expansion cleanly", it)
-        }
         placeholderExpansionHandle = null
+        expansion.javaClass.getMethod("unregister").invoke(expansion)
     }
 }

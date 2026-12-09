@@ -1,0 +1,80 @@
+package so.alaz.slate
+
+import java.time.Duration
+import java.util.logging.Logger
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import so.alaz.slate.display.DisplayService
+import so.alaz.slate.gui.GuiService
+import so.alaz.slate.opening.OpeningPipeline
+import so.alaz.slate.player.ClaimService
+import so.alaz.slate.storage.StorageService
+import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.platform.Scheduler
+import so.alaz.taffy.platform.Shutdown
+
+/** How long the disabling thread waits, in all, for the running crate openings and prize claims before storage closes. */
+internal val SETTLE_WAIT: Duration = Duration.ofSeconds(5)
+
+/**
+ * Disables Slate's parts in the order Taffy documents: the PlaceholderAPI expansion, the open menus, the crate
+ * displays, the scheduler, the running crate openings, the running prize claims, storage, then [scope]. A part that is
+ * null was never built, and its step is skipped. Each step runs through [Shutdown.closeQuietly], so a step that throws
+ * is logged as a warning with its stack trace and reported under `shutdown`, and the next step still runs.
+ *
+ * Closing the menus ends every animation, and closing the scheduler fails every dispatch that has not started, so an
+ * opening or claim waiting on either resumes. The openings and claims steps refuse new ones and wait up to
+ * [settleWait], in all, for the running ones to record their prizes before storage closes.
+ */
+internal fun shutDownSlate(
+    logger: Logger,
+    errors: ErrorReports,
+    unregisterPlaceholders: () -> Unit,
+    guiService: GuiService?,
+    displayService: DisplayService?,
+    scheduler: Scheduler?,
+    openingPipeline: OpeningPipeline?,
+    claimService: ClaimService?,
+    storageService: StorageService?,
+    scope: Job,
+    settleWait: Duration = SETTLE_WAIT,
+) {
+    fun step(what: String, run: () -> Unit) = Shutdown.closeQuietly(what, { run() }, logger, errors)
+
+    step("unregister the PlaceholderAPI expansion", unregisterPlaceholders)
+    guiService?.let { step("close the open menus") { it.closeAll() } }
+    displayService?.let { step("remove the crate displays") { it.removeAllOwnedDisplaysImmediate() } }
+    scheduler?.let { step("close the scheduler") { it.close() } }
+    val settleDeadline = System.nanoTime() + settleWait.toNanos()
+    openingPipeline?.let { pipeline ->
+        step("wait for the running crate openings") {
+            val running = pipeline.close(timeLeft(settleDeadline))
+            if (running > 0) {
+                LogUtil.warn("$running crate opening(s) still running as storage closes; their prizes may not be recorded")
+            }
+        }
+    }
+    claimService?.let { claims ->
+        step("wait for the running prize claims") {
+            val running = claims.close(timeLeft(settleDeadline))
+            if (running > 0) {
+                LogUtil.warn("$running pending prize claim(s) still running as storage closes; their pending prizes may be lost")
+            }
+        }
+    }
+    storageService?.let { storage ->
+        step("close storage") {
+            runBlocking {
+                withTimeout(10.seconds) {
+                    storage.shutdown()
+                }
+            }
+        }
+    }
+    step("cancel the coroutine scope") { scope.cancel() }
+}
+
+private fun timeLeft(deadline: Long): Duration = Duration.ofNanos((deadline - System.nanoTime()).coerceAtLeast(0))

@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pending prize that fails to deliver when claimed is logged, and a full inventory while delivering a prize from an opening is logged as a warning instead of an error.
 - `/slate key give`, `take` and `set` with `--physical` return 0 when the target is offline or the operation is `set`.
 - The plugin jar no longer bundles HikariCP or the SQLite and PostgreSQL drivers. Paper downloads HikariCP and the SQLite, PostgreSQL, MySQL and MariaDB drivers from its Maven Central mirror the first time it loads Slate, so that first start needs internet access. The jar shrinks from 28.5 MB to about 11 MB.
+- Scheduling runs through Taffy's `Scheduler` on Paper and Folia alike, and a scheduled task that throws is reported with Slate's other errors.
+- Shutdown runs every step even when one fails, in this order: the PlaceholderAPI expansion, open menus and their animations, crate displays, scheduled tasks, the running crate openings and pending prize claims, then storage. Shutdown refuses new openings and claims, and waits up to 5 seconds for the running ones to record their prizes before storage closes. A failing step is logged as a warning with its stack trace.
+- `SlateAPI.scheduler()` returns the copy of Taffy's `Scheduler` bundled in Slate, relocated under `so.alaz.slate.libs.taffy`, and `SlateAPI.globalDispatcher()` returns Slate's coroutine dispatcher for the global region thread, typed as the bundled kotlinx `CoroutineDispatcher` relocated under `so.alaz.slate.libs.kotlinx`. Another plugin cannot use either with its own copy of Taffy or kotlinx.
 
 ### Removed
 
@@ -35,8 +38,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `slate` currency provider.
 - Redis cluster coordination and the `cluster.redis` config section.
 - The `/sla session` and `/sla migrate` commands and the `slate.admin.session` and `slate.admin.migrate` permissions.
+- `PlatformScheduler`, `CancellableTask` and `BukkitMainDispatcher`, with `SlatePlugin.platformScheduler` and `SlatePlugin.mainDispatcher`.
+- `ServerPlatform.current`, replaced by `ServerPlatform.of`, which names the platform from `Scheduler.mode()`.
 
 ### Fixed
 
 - Opening a crate with a held key no longer places the key item or uses the clicked block.
 - The debug command reads held item tags by their stored type.
+- An opening, a pending prize claim or a crate interaction whose player leaves before Slate reaches the player's thread no longer waits for good. An opening that already chose its prize pays its currency grants and keeps its items and commands pending, also on Paper, where the items were given to the player who had left, and when the player has left and rejoined since.
+- Stopping the server during an opening no longer logs `IllegalPluginAccessException`, and an opening waiting on the player's thread or in its animation ends and records its prize as pending instead of waiting for good.
+- A crate opening or pending prize claim cancelled while it waits for the player's thread either gives the prize or keeps it pending, never both.
+- A pending prize claim that delivers nothing leaves the pending prizes and the time each was won as they were, and a claim running when the server stops finishes before storage closes, so it cannot lose the prizes it keeps pending.

@@ -4,7 +4,7 @@ Modern crate plugin foundation for Paper 26.1+.
 
 ## Runtime guarantees (major hardening)
 
-- Folia/Paper/Purpur-aware scheduler dispatch through `PlatformScheduler` for world/entity-sensitive operations.
+- Folia/Paper/Purpur-aware scheduling through Taffy's `Scheduler` for world/entity-sensitive operations.
 - Open operation ledger persisted in SQL (`open_operations`, `open_operation_steps`) for retry-safe tracking.
 - SQL is the authoritative state store; concurrent opens by the same player on the same crate are serialized with a local lock.
 - Reward items support adapter-based resolution (`vanilla`, `nexo`, `craftengine`, `oraxen`, `itemsadder`, `mmoitems`) with metadata/PDC overlays.

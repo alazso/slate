@@ -180,7 +180,7 @@ messages:
       key_match: "<green>Looks good. This item should open '{crate}' as a physical key.</green>"
       key_mismatch: "<red>This item is not currently recognized as a usable physical key.</red> <gray>Expected crate: {crate}</gray>"
       database_summary: "<green>Database:</green> <gray>type={type} pool={pool} timeoutMs={timeoutMs}</gray>"
-      scheduler_summary: "<green>Scheduler:</green> <gray>platform={platform} mainDispatcher={dispatcher}</gray>"
+      scheduler_summary: "<green>Scheduler:</green> <gray>platform={platform} globalDispatcher={dispatcher}</gray>"
       integrations_summary: "<green>Integrations:</green> <gray>{states}</gray>"
       dump_header: "<green>Loaded crates:</green> <gray>{count}</gray>"
       dump_line: "<gray>{crate} rewards={rewards} mode={mode}</gray>"

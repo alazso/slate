@@ -12,13 +12,13 @@ import org.bukkit.event.Listener
 import org.bukkit.event.player.AsyncPlayerChatEvent
 import io.papermc.paper.event.player.AsyncChatEvent
 import org.bukkit.plugin.Plugin
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.taffy.platform.Scheduler
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 
 class ChatInputHandler(
     private val plugin: Plugin,
-    private val scheduler: PlatformScheduler,
+    private val scheduler: Scheduler,
 ) {
     suspend fun awaitChatInput(
         player: Player,
@@ -51,12 +51,15 @@ class ChatInputHandler(
                     }
                 }
             }
-            plugin.server.pluginManager.registerEvents(listener, plugin)
-            scheduler.runAsyncDelayed(timeout) {
-                if (continuation.isCompleted) return@runAsyncDelayed
-                if (!consumed.compareAndSet(false, true)) return@runAsyncDelayed
+            fun expire() {
+                if (continuation.isCompleted) return
+                if (!consumed.compareAndSet(false, true)) return
                 HandlerList.unregisterAll(listener)
                 continuation.resume(null)
+            }
+            plugin.server.pluginManager.registerEvents(listener, plugin)
+            if (!scheduler.delayedAsync(::expire, timeout)) {
+                expire()
             }
             continuation.invokeOnCancellation {
                 if (!consumed.compareAndSet(false, true)) return@invokeOnCancellation

@@ -5,19 +5,22 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask
+import java.time.Duration
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.ItemStack
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.gui.GuiSession
-import so.alaz.slate.scheduler.CancellableTask
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.taffy.platform.Scheduler
 import java.util.UUID
 
 class AnimationCompatibilityTest {
@@ -146,6 +149,92 @@ class AnimationCompatibilityTest {
         assertEquals(listOf(10), template.ticks)
     }
 
+    @Test
+    fun `animation runs every tick on the player's thread`() = runTest {
+        val scheduler = immediateScheduler()
+        val player = mockk<Player>(relaxed = true)
+        every { player.isOnline } returns true
+        val gui = AnimationGui(template = RecordingTemplate(totalTicks = 4, tickInterval = 1), prize = prize("win"), decoys = emptyList())
+
+        gui.play(player, animationSession(), scheduler)
+
+        io.mockk.verify(exactly = 1) {
+            scheduler.repeatingEntity(player, any(), any(), Duration.ofMillis(50), Duration.ofMillis(50))
+        }
+    }
+
+    @Test
+    fun `animation completes when the scheduler refuses it`() = runTest {
+        val scheduler = mockk<Scheduler>()
+        every { scheduler.repeatingEntity(any(), any(), any(), any(), any()) } answers {
+            thirdArg<Runnable>().run()
+            null
+        }
+        val template = RecordingTemplate(totalTicks = 10, tickInterval = 1)
+        val session = animationSession()
+        val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
+        gui.onAfterOpen(mockk(relaxed = true), session)
+
+        gui.play(mockk(relaxed = true), session, scheduler)
+
+        assertTrue(gui.isComplete(session.sessionId))
+        assertEquals(emptyList<Int>(), template.ticks)
+    }
+
+    @Test
+    fun `animation completes when the player retires`() = runTest {
+        val scheduler = mockk<Scheduler>()
+        every { scheduler.repeatingEntity(any(), any(), any(), any(), any()) } answers {
+            thirdArg<Runnable>().run()
+            mockk<ScheduledTask>(relaxed = true)
+        }
+        val session = animationSession()
+        val gui = AnimationGui(template = RecordingTemplate(totalTicks = 10, tickInterval = 1), prize = prize("win"), decoys = emptyList())
+        gui.onAfterOpen(mockk(relaxed = true), session)
+
+        gui.play(mockk(relaxed = true), session, scheduler)
+
+        assertTrue(gui.isComplete(session.sessionId))
+    }
+
+    @Test
+    fun `aborting a running animation stops its task and lets play return`() = runTest {
+        val handle = mockk<ScheduledTask>()
+        every { handle.isCancelled } returns false
+        every { handle.cancel() } returns ScheduledTask.CancelledState.CANCELLED_BY_CALLER
+        val scheduler = mockk<Scheduler>()
+        every { scheduler.repeatingEntity(any(), any(), any(), any(), any()) } returns handle
+        val template = RecordingTemplate(totalTicks = 10, tickInterval = 1)
+        val session = animationSession()
+        val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
+        gui.onAfterOpen(mockk(relaxed = true), session)
+
+        val playing = async { gui.play(mockk(relaxed = true), session, scheduler) }
+        testScheduler.runCurrent()
+        assertFalse(playing.isCompleted)
+
+        gui.abort(session.sessionId)
+        playing.await()
+
+        io.mockk.verify(exactly = 1) { handle.cancel() }
+        assertTrue(gui.isComplete(session.sessionId))
+        assertEquals(emptyList<Int>(), template.ticks)
+    }
+
+    @Test
+    fun `aborting a session with no running animation does nothing`() {
+        val gui = AnimationGui(template = RecordingTemplate(totalTicks = 10, tickInterval = 1), prize = prize("win"), decoys = emptyList())
+
+        gui.abort(UUID.randomUUID())
+    }
+
+    private fun animationSession(): GuiSession = GuiSession(
+        sessionId = UUID.randomUUID(),
+        playerId = UUID.randomUUID(),
+        gui = mockk(relaxed = true),
+        inventory = mockk(relaxed = true),
+    )
+
     private fun prize(id: String): Prize = Prize(
         id = id,
         name = id,
@@ -176,30 +265,20 @@ class AnimationCompatibilityTest {
         }
     }
 
-    private fun immediateScheduler(): PlatformScheduler {
-        val scheduler = mockk<PlatformScheduler>()
-        every {
-            scheduler.runRepeatingForEntity(
-                entity = any(),
-                initialDelayTicks = any(),
-                periodTicks = any(),
-                retiredCallback = any(),
-                task = any(),
-            )
-        } answers {
-            val taskBlock = arg<() -> Unit>(4)
+    private fun immediateScheduler(): Scheduler {
+        val scheduler = mockk<Scheduler>()
+        every { scheduler.repeatingEntity(any(), any(), any(), any(), any()) } answers {
+            val step = secondArg<Runnable>()
             var cancelled = false
             var runs = 0
-            val handle = object : CancellableTask {
-                override fun cancel() {
-                    cancelled = true
-                }
-
-                override val isCancelled: Boolean
-                    get() = cancelled
+            val handle = mockk<ScheduledTask>()
+            every { handle.cancel() } answers {
+                cancelled = true
+                ScheduledTask.CancelledState.CANCELLED_BY_CALLER
             }
+            every { handle.isCancelled } answers { cancelled }
             while (runs < 256 && !cancelled) {
-                taskBlock.invoke()
+                step.run()
                 runs++
             }
             handle
@@ -207,4 +286,3 @@ class AnimationCompatibilityTest {
         return scheduler
     }
 }
-

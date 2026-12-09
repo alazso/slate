@@ -22,6 +22,7 @@ import so.alaz.slate.item.ItemProviderRegistry
 import so.alaz.slate.key.PhysicalKeyUtil
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.probability.ProbabilityVariableService
+import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.WorldRestrictionUtil
 
@@ -224,8 +225,8 @@ object DebugCommand {
                             context.source.sender,
                             MessageKeys.DEBUG_SCHEDULER_SUMMARY,
                             mapOf(
-                                "platform" to so.alaz.slate.scheduler.ServerPlatform.current,
-                                "dispatcher" to plugin.mainDispatcher::class.simpleName,
+                                "platform" to ServerPlatform.of(plugin.scheduler.mode()),
+                                "dispatcher" to plugin.globalDispatcher::class.simpleName,
                             ),
                         )
                         Command.SINGLE_SUCCESS
@@ -432,7 +433,7 @@ object DebugCommand {
             val virtualKeys = keyService.getVirtualKeys(player.uniqueId, crate.id)
             val hasVirtual = keyService.hasKey(player, crate, so.alaz.slate.key.KeyType.Virtual)
             val hasPhysical = keyService.hasKey(player, crate, so.alaz.slate.key.KeyType.Physical)
-            withContext(plugin.mainDispatcher) {
+            withContext(plugin.globalDispatcher) {
                 CommandMessages.chat(player, MessageKeys.DEBUG_ELIGIBILITY_HEADER, mapOf("crate" to crate.id))
                 CommandMessages.chat(
                     player,

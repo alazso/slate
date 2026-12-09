@@ -64,6 +64,7 @@ dependencies {
     testRuntimeOnly(alaz.junit.platform.launcher)
     testImplementation(libs.mockk)
     testImplementation(libs.kotlin.coroutines.test)
+    testImplementation(testFixtures(alaz.taffy.platform))
 }
 
 tasks {

@@ -1,7 +1,11 @@
 package so.alaz.slate.gui.animation
 
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask
+import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.bukkit.Sound
@@ -12,8 +16,7 @@ import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.SlateGui
-import so.alaz.slate.scheduler.CancellableTask
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.taffy.platform.Scheduler
 
 enum class AnimationState {
     IDLE,
@@ -38,6 +41,7 @@ class AnimationGui(
     private val stateBySession = ConcurrentHashMap<UUID, AnimationState>()
     private val pitchPeakTick = lastTickSoundTick(template)
     private val forceCompleteRequests = ConcurrentHashMap<UUID, Boolean>()
+    private val endsBySession = ConcurrentHashMap<UUID, () -> Unit>()
 
     override suspend fun onAfterOpen(player: Player, session: GuiSession) {
         stateBySession[session.sessionId] = AnimationState.IDLE
@@ -55,17 +59,24 @@ class AnimationGui(
     suspend fun play(
         player: Player,
         session: GuiSession,
-        scheduler: PlatformScheduler,
+        scheduler: Scheduler,
     ) {
         suspendCancellableCoroutine { continuation ->
             var tick = 0
             var revealPlayed = false
-            var completed = false
-            var task: CancellableTask? = null
+            val completed = AtomicBoolean(false)
+            val task = AtomicReference<ScheduledTask?>()
+
+            fun cancelTask() {
+                val activeTask = task.get()
+                if (activeTask != null && !activeTask.isCancelled) {
+                    activeTask.cancel()
+                }
+            }
 
             fun finish() {
-                if (completed) return
-                completed = true
+                if (!completed.compareAndSet(false, true)) return
+                endsBySession.remove(session.sessionId)
                 stateBySession[session.sessionId] = AnimationState.COMPLETE
                 if (continuation.isActive) {
                     continuation.resume(Unit)
@@ -73,10 +84,7 @@ class AnimationGui(
             }
 
             fun endAnimation() {
-                val activeTask = task
-                if (activeTask != null && !activeTask.isCancelled) {
-                    activeTask.cancel()
-                }
+                cancelTask()
                 finish()
             }
 
@@ -88,25 +96,20 @@ class AnimationGui(
                 }
             }
 
-            task = scheduler.runRepeatingForEntity(
-                entity = player,
-                initialDelayTicks = 1,
-                periodTicks = 1,
-                retiredCallback = { finish() },
-            ) {
-                if (completed) {
-                    return@runRepeatingForEntity
+            val step = Runnable {
+                if (completed.get()) {
+                    return@Runnable
                 }
                 if (!player.isOnline) {
                     endAnimation()
-                    return@runRepeatingForEntity
+                    return@Runnable
                 }
 
                 if (forceCompleteRequests.remove(session.sessionId) == true) {
                     renderFinalFrame()
                     revealPlayed = playRevealSound(player, revealPlayed)
                     endAnimation()
-                    return@runRepeatingForEntity
+                    return@Runnable
                 }
 
                 if (tick < template.totalTicks && template.shouldRenderOnTick(tick)) {
@@ -125,14 +128,25 @@ class AnimationGui(
                     endAnimation()
                 }
             }
+            endsBySession[session.sessionId] = { endAnimation() }
+            task.set(scheduler.repeatingEntity(player, step, { finish() }, ONE_TICK, ONE_TICK))
+            if (completed.get()) {
+                cancelTask()
+            }
 
             continuation.invokeOnCancellation {
-                val activeTask = task
-                if (activeTask != null && !activeTask.isCancelled) {
-                    activeTask.cancel()
-                }
+                endsBySession.remove(session.sessionId)
+                cancelTask()
             }
         }
+    }
+
+    /**
+     * Ends the animation [play] runs for [sessionId] at once, without rendering its last frame, so that [play]
+     * returns. Does nothing when no animation of that session is running. May be called from any thread.
+     */
+    fun abort(sessionId: UUID) {
+        endsBySession[sessionId]?.invoke()
     }
 
     fun requestImmediateCompletion(sessionId: UUID) {
@@ -169,6 +183,8 @@ class AnimationGui(
     }
 
     companion object {
+        private val ONE_TICK = Duration.ofMillis(50)
+
         /**
          * The last tick before the reveal tail that the template renders, which is the last tick that can play the
          * tick sound.

@@ -1,15 +1,17 @@
 package so.alaz.slate.opening
 
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.bukkit.Bukkit
 import org.bukkit.event.Event
 import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.CrateDefinition
+import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeGrant
 import so.alaz.slate.economy.CurrencyAccount
 import so.alaz.slate.economy.CurrencyAmount
@@ -26,12 +28,15 @@ import so.alaz.slate.key.KeyType
 import so.alaz.slate.prize.PityTracker
 import so.alaz.slate.prize.PrizeEngine
 import so.alaz.slate.probability.ProbabilityVariableService
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.slate.storage.OpenOperationCreate
 import so.alaz.slate.storage.OpenOperationState
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.Dispatcher
+import so.alaz.taffy.platform.EntityUnavailableException
+import so.alaz.taffy.platform.TaskGate
 import java.util.UUID
 
 class OpeningPipeline(
@@ -39,10 +44,12 @@ class OpeningPipeline(
     private val prizeEngine: PrizeEngine,
     private val pityTracker: PityTracker,
     private val storageService: StorageService,
-    private val scheduler: PlatformScheduler,
+    private val dispatcher: Dispatcher,
     private val crateEligibilityService: CrateEligibilityService,
     private val economyService: SlateEconomyService? = null,
 ) {
+    private val openings = TaskGate()
+
     suspend fun preflight(
         player: org.bukkit.entity.Player,
         crate: CrateDefinition,
@@ -176,6 +183,10 @@ class OpeningPipeline(
         storageService.setCooldown(playerId, crate.id, java.time.Instant.now())
     }
 
+    /**
+     * Opens [crate] for [player]. Fails with [FailureReason.CANCELLED_BY_EVENT], and touches nothing, once [close]
+     * has begun.
+     */
     suspend fun execute(
         player: org.bukkit.entity.Player,
         crate: CrateDefinition,
@@ -183,6 +194,32 @@ class OpeningPipeline(
         requestId: String? = null,
         checkCooldown: Boolean = true,
         writeCooldown: Boolean = true,
+    ): OpeningResult {
+        if (!openings.enter()) {
+            return OpeningResult.Failure(FailureReason.CANCELLED_BY_EVENT)
+        }
+        try {
+            return open(player, crate, keyType, requestId, checkCooldown, writeCooldown)
+        } finally {
+            openings.exit()
+        }
+    }
+
+    /**
+     * Refuses every later opening, then waits up to [wait] for the running ones to end. Returns how many are still
+     * running: 0 once all have ended. Slate calls this while it disables, after the scheduler has closed, so an
+     * opening waiting on a player's thread has resumed, and before storage closes, so the openings record their
+     * prizes.
+     */
+    fun close(wait: java.time.Duration): Int = openings.close(wait)
+
+    private suspend fun open(
+        player: org.bukkit.entity.Player,
+        crate: CrateDefinition,
+        keyType: KeyType,
+        requestId: String?,
+        checkCooldown: Boolean,
+        writeCooldown: Boolean,
     ): OpeningResult {
         val operation = storageService.createOrGetOpenOperation(
             OpenOperationCreate(
@@ -257,7 +294,12 @@ class OpeningPipeline(
         }
 
         val preEvent = CrateOpenPreEvent(player, crate, keyType)
-        fireForPlayer(player, preEvent)
+        if (!fireForPlayer(player, preEvent)) {
+            failOperation(operation.operationId, "player unavailable")
+            return OpeningResult.Failure(FailureReason.CANCELLED_BY_EVENT)
+        }
+        // An opening cancelled while the event ran ends here, before it charges currency or consumes a key.
+        currentCoroutineContext().ensureActive()
         if (preEvent.isCancelled) {
             failOperation(operation.operationId, "cancelled by event")
             return OpeningResult.Failure(FailureReason.CANCELLED_BY_EVENT)
@@ -369,37 +411,76 @@ class OpeningPipeline(
 
         val deliveryFailure = runCatching { deliverPrize(session, operation.operationId) }.exceptionOrNull()
         if (deliveryFailure != null) {
-            storageService.addPendingPrize(player.uniqueId, crate.id, prize.id)
-            val queued = "prize '${prize.id}' of crate '${crate.id}' to ${player.name}; queued pending"
-            when (deliveryFailure) {
-                is InventoryFullException -> LogUtil.warn("Inventory full while delivering $queued")
-                is CancellationException -> LogUtil.warn("Delivery cancelled for $queued")
-                else -> LogUtil.error("opening", "Failed to deliver $queued", deliveryFailure)
+            // The key is consumed, so the pending prize is recorded also when the opening was cancelled.
+            withContext(NonCancellable) {
+                storageService.addPendingPrize(player.uniqueId, crate.id, prize.id)
+                val queued = "prize '${prize.id}' of crate '${crate.id}' to ${player.name}; queued pending"
+                when (deliveryFailure) {
+                    is InventoryFullException -> LogUtil.warn("Inventory full while delivering $queued")
+                    is EntityUnavailableException -> LogUtil.warn("Player thread unavailable while delivering $queued")
+                    is CancellationException -> LogUtil.warn("Delivery cancelled for $queued")
+                    else -> LogUtil.error("opening", "Failed to deliver $queued", deliveryFailure)
+                }
+                storageService.updateOpenOperation(
+                    operation.operationId,
+                    OpenOperationState.RECOVERABLE,
+                    prizeId = prize.id,
+                    errorMessage = deliveryFailure.message,
+                )
+                storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.RECOVERABLE, "delivery failed, queued pending")
             }
-            storageService.updateOpenOperation(
-                operation.operationId,
-                OpenOperationState.RECOVERABLE,
-                prizeId = prize.id,
-                errorMessage = deliveryFailure.message,
-            )
-            storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.RECOVERABLE, "delivery failed, queued pending")
             return OpeningResult.Failure(FailureReason.DELIVERY_FAILED)
         }
 
-        storageService.logOpen(player.uniqueId, crate.id, prize.id, prize.name, keyType)
-        if (writeCooldown) {
-            setCooldownNow(player.uniqueId, crate)
+        // The prize was given, so the opening is recorded as delivered also when it was cancelled meanwhile.
+        withContext(NonCancellable) {
+            storageService.logOpen(player.uniqueId, crate.id, prize.id, prize.name, keyType)
+            if (writeCooldown) {
+                setCooldownNow(player.uniqueId, crate)
+            }
+            storageService.updateOpenOperation(operation.operationId, OpenOperationState.DELIVERED, prizeId = prize.id)
+            storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.DELIVERED, "prize delivered")
         }
-        storageService.updateOpenOperation(operation.operationId, OpenOperationState.DELIVERED, prizeId = prize.id)
-        storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.DELIVERED, "prize delivered")
         fireForPlayer(player, CrateOpenPostEvent(player, crate))
         fireForPlayer(player, CratePrizeWinEvent(player, crate, prize))
         return OpeningResult.Success(prize.id)
     }
 
+    /**
+     * Gives the items, runs the commands and sends the messages of the selected prize on the player's thread, a step
+     * skipped for a prize that has none of them, then deposits its currency grants without being cancellable.
+     *
+     * When the player's step fails because the player's thread took no task ([EntityUnavailableException]) or the
+     * opening was cancelled before the step ran ([CancellationException]), the grants are still deposited and the
+     * failure is rethrown. When it fails for any other reason, such as a full inventory, a failed reward command or an
+     * invalid prize item, the grants are not deposited and the failure is rethrown.
+     */
     private suspend fun deliverPrize(session: OpeningSession, operationId: String) {
         val prize = requireNotNull(session.selectedPrize) { "Prize must be selected before delivery" }
-        runForPlayer(session.player) {
+        val playerStepFailure = if (prize.items.isEmpty() && prize.commands.isEmpty() && prize.messages.isEmpty()) {
+            null
+        } else {
+            runCatching { deliverOnPlayerThread(session, prize) }.exceptionOrNull()
+        }
+        if (playerStepFailure != null &&
+            playerStepFailure !is EntityUnavailableException &&
+            playerStepFailure !is CancellationException
+        ) {
+            throw playerStepFailure
+        }
+        try {
+            withContext(NonCancellable) { depositGrants(session, prize, operationId) }
+        } catch (grantFailure: Throwable) {
+            playerStepFailure?.let(grantFailure::addSuppressed)
+            throw grantFailure
+        }
+        if (playerStepFailure != null) {
+            throw playerStepFailure
+        }
+    }
+
+    private suspend fun deliverOnPlayerThread(session: OpeningSession, prize: Prize) {
+        dispatcher.runForPlayer(session.player) {
             val rewardStacks = prize.items.flatMap { prizeItem ->
                 ItemUtil.expandPrizeItem(prizeItem)
                     ?: throw IllegalStateException("Invalid prize item '${prizeItem.material}' in prize '${prize.id}'")
@@ -428,6 +509,9 @@ class OpeningPipeline(
                 }
             }
         }
+    }
+
+    private suspend fun depositGrants(session: OpeningSession, prize: Prize, operationId: String) {
         val account = CurrencyAccount.player(session.player.uniqueId)
         val grants = prize.grants.filterIsInstance<PrizeGrant.CurrencyGrant>()
         if (grants.isNotEmpty() && economyService == null) {
@@ -457,17 +541,13 @@ class OpeningPipeline(
         }
     }
 
-    private suspend fun fireForPlayer(player: org.bukkit.entity.Player, event: Event) = runForPlayer(player) {
-        Bukkit.getPluginManager().callEvent(event)
-    }
-
-    private suspend fun runForPlayer(player: org.bukkit.entity.Player, task: () -> Unit) =
-        suspendCancellableCoroutine<Unit> { cont ->
-            scheduler.runForPlayerEntity(player) {
-                runCatching(task)
-                    .onSuccess { cont.resume(Unit) }
-                    .onFailure { cont.resumeWithException(it) }
-            }
+    /** Calls [event] on the player's thread. Returns false, without calling it, when that thread takes no task. */
+    private suspend fun fireForPlayer(player: org.bukkit.entity.Player, event: Event): Boolean =
+        try {
+            dispatcher.runForPlayer(player) { Bukkit.getPluginManager().callEvent(event) }
+            true
+        } catch (_: EntityUnavailableException) {
+            false
         }
 
     private suspend fun failOperation(operationId: String, message: String) {

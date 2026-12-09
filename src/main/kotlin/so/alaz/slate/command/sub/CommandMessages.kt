@@ -63,9 +63,9 @@ internal object CommandMessages {
         }
         val player = sender as? Player
         if (player != null) {
-            scheduler.runForPlayerEntity(player, block)
+            scheduler.entity(player, block)
             return
         }
-        scheduler.runGlobal(block)
+        scheduler.global(block)
     }
 }

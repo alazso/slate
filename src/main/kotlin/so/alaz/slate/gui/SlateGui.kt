@@ -1,14 +1,12 @@
 package so.alaz.slate.gui
 
 import java.util.UUID
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
-import so.alaz.slate.scheduler.PlatformScheduler
 import so.alaz.slate.util.ComponentUtil
 
 abstract class SlateGui(
@@ -22,16 +20,16 @@ abstract class SlateGui(
     protected val size: Int get() = rows * 9
     private val slotMap: Array<GuiSlot?> = arrayOfNulls(size)
 
-    suspend fun open(player: Player, scheduler: PlatformScheduler): GuiSession {
+    suspend fun open(player: Player, globalDispatcher: CoroutineDispatcher): GuiSession {
         onBeforeOpen(player)
         val holder = GuiInventoryHolder()
-        val inventory = runGlobal(scheduler) {
+        val inventory = withContext(globalDispatcher) {
             Bukkit.createInventory(holder, size, resolveTitle())
         }
         holder.inventoryRef = inventory
         val session = GuiSession(playerId = player.uniqueId, gui = this, inventory = inventory)
-        fillInventory(player, inventory, scheduler)
-        runGlobal(scheduler) { player.openInventory(inventory) }
+        fillInventory(player, inventory, globalDispatcher)
+        withContext(globalDispatcher) { player.openInventory(inventory) }
         onAfterOpen(player, session)
         return session
     }
@@ -73,8 +71,8 @@ abstract class SlateGui(
         return slotMap[index]?.render(player)
     }
 
-    suspend fun refresh(player: Player, scheduler: PlatformScheduler, inventory: Inventory) {
-        fillInventory(player, inventory, scheduler)
+    suspend fun refresh(player: Player, globalDispatcher: CoroutineDispatcher, inventory: Inventory) {
+        fillInventory(player, inventory, globalDispatcher)
     }
 
     /**
@@ -96,11 +94,11 @@ abstract class SlateGui(
      */
     suspend fun rebuildAndRefresh(
         player: Player,
-        scheduler: PlatformScheduler,
+        globalDispatcher: CoroutineDispatcher,
         inventory: Inventory,
     ) {
         rebuild(player)
-        refresh(player, scheduler, inventory)
+        refresh(player, globalDispatcher, inventory)
     }
 
     protected fun clearSlots() {
@@ -114,23 +112,14 @@ abstract class SlateGui(
     private suspend fun fillInventory(
         player: Player,
         inventory: Inventory,
-        scheduler: PlatformScheduler? = null,
+        globalDispatcher: CoroutineDispatcher,
     ) {
         val renderedItems = slots().map { guiSlot -> guiSlot?.render(player) }
-        if (scheduler == null) {
+        withContext(globalDispatcher) {
             renderedItems.forEachIndexed { index, item ->
                 val existing = inventory.getItem(index)
                 if (!itemsEquivalent(existing, item)) {
                     inventory.setItem(index, item)
-                }
-            }
-        } else {
-            runGlobal(scheduler) {
-                renderedItems.forEachIndexed { index, item ->
-                    val existing = inventory.getItem(index)
-                    if (!itemsEquivalent(existing, item)) {
-                        inventory.setItem(index, item)
-                    }
                 }
             }
         }
@@ -144,15 +133,6 @@ abstract class SlateGui(
         if (existing == null || rendered == null) return false
         return existing.amount == rendered.amount && existing.isSimilar(rendered)
     }
-
-    private suspend fun <T> runGlobal(scheduler: PlatformScheduler, block: () -> T): T =
-        suspendCancellableCoroutine { continuation ->
-            scheduler.runGlobal {
-                runCatching { block() }
-                    .onSuccess { continuation.resume(it) }
-                    .onFailure { continuation.resumeWithException(it) }
-            }
-        }
 
     private fun resolveTitle(): net.kyori.adventure.text.Component {
         val stripped = ComponentUtil.stripTags(title)

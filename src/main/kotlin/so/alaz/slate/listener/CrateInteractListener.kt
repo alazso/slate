@@ -2,7 +2,6 @@ package so.alaz.slate.listener
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import org.bukkit.event.EventHandler
@@ -28,18 +27,18 @@ import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.opening.OpeningResult
 import so.alaz.slate.command.sub.CommandMessages
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.Dispatcher
+import so.alaz.taffy.platform.EntityUnavailableException
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 class CrateInteractListener(
     private val pluginScope: CoroutineScope,
     private val keyService: KeyService,
     private val openService: OpenService,
     private val anchorService: AnchorService,
-    private val scheduler: PlatformScheduler,
+    private val dispatcher: Dispatcher,
     private val configProvider: () -> PluginConfig = { PluginConfig() },
 ) : Listener {
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -63,7 +62,7 @@ class CrateInteractListener(
             return
         }
 
-        pluginScope.launch {
+        launchForPlayer {
             removeAnchorAfterBreak(event.player, location, anchoredCrateId)
         }
     }
@@ -96,15 +95,15 @@ class CrateInteractListener(
             event.setUseInteractedBlock(DENY)
             event.setUseItemInHand(DENY)
         }
-        pluginScope.launch {
+        launchForPlayer {
             val player = event.player
             if (anchoredCrateId != null) {
                 val anchoredCrate = SlateAPI.crateManager()?.byId(anchoredCrateId)
                 if (anchoredCrate == null) {
-                    runForPlayer(player) {
+                    dispatcher.runForPlayer(player) {
                         CommandMessages.chat(player, MessageKeys.ANCHOR_UNKNOWN_TARGET, mapOf("crate" to anchoredCrateId))
                     }
-                    return@launch
+                    return@launchForPlayer
                 }
                 when (event.action) {
                     Action.RIGHT_CLICK_BLOCK,
@@ -119,18 +118,18 @@ class CrateInteractListener(
 
                     else -> Unit
                 }
-                return@launch
+                return@launchForPlayer
             }
 
-            val crate = heldKeyCrate ?: return@launch
+            val crate = heldKeyCrate ?: return@launchForPlayer
             val interactEvent = CrateInteractEvent(player, crate)
-            runForPlayer(player) {
+            dispatcher.runForPlayer(player) {
                 player.server.pluginManager.callEvent(interactEvent)
             }
-            if (interactEvent.isCancelled) return@launch
+            if (interactEvent.isCancelled) return@launchForPlayer
             when (val result = openService.openFromInteraction(player, crate, item)) {
                 is OpeningResult.Success -> Unit
-                is OpeningResult.Failure -> runForPlayer(player) {
+                is OpeningResult.Failure -> dispatcher.runForPlayer(player) {
                     CommandMessages.chat(
                         player,
                         MessageKeys.OPEN_FAILED_REASON,
@@ -141,12 +140,13 @@ class CrateInteractListener(
         }
     }
 
-    private suspend fun runForPlayer(player: org.bukkit.entity.Player, block: () -> Unit) {
-        suspendCancellableCoroutine { continuation ->
-            scheduler.runForPlayerEntity(player) {
-                runCatching(block)
-                    .onSuccess { continuation.resume(Unit) }
-                    .onFailure { continuation.resumeWithException(it) }
+    /** Launches [block] in the plugin scope. It ends without an error when the player's thread takes no task. */
+    private fun launchForPlayer(block: suspend () -> Unit) {
+        pluginScope.launch {
+            try {
+                block()
+            } catch (_: EntityUnavailableException) {
+                LogUtil.debug("A crate interaction ended early: the player's thread took no task")
             }
         }
     }
@@ -155,7 +155,7 @@ class CrateInteractListener(
         when (val result = openService.openFromInteraction(player, crate, item)) {
             is OpeningResult.Success -> Unit
             is OpeningResult.Failure -> {
-                runForPlayer(player) {
+                dispatcher.runForPlayer(player) {
                     CommandMessages.chat(
                         player,
                         MessageKeys.OPEN_FAILED_REASON,
@@ -171,21 +171,21 @@ class CrateInteractListener(
             !player.hasPermission(SlatePermissions.PLAYER_PREVIEW) ||
             !player.hasPermission("${SlatePermissions.PREVIEW_CRATE_PREFIX}${crate.id}")
         ) {
-            runForPlayer(player) {
+            dispatcher.runForPlayer(player) {
                 CommandMessages.chat(player, MessageKeys.PREVIEW_FORBIDDEN, mapOf("crate" to crate.id))
             }
             return
         }
         val eligibilityService = SlateAPI.crateEligibilityService()
         if (eligibilityService == null) {
-            runForPlayer(player) {
+            dispatcher.runForPlayer(player) {
                 CommandMessages.notInitialized(player)
             }
             return
         }
         val previewEligibility = eligibilityService.canPreview(player, crate)
         if (!previewEligibility.allowed) {
-            runForPlayer(player) {
+            dispatcher.runForPlayer(player) {
                 CommandMessages.chat(
                     player,
                     MessageKeys.OPEN_FAILED_REASON,
@@ -209,7 +209,7 @@ class CrateInteractListener(
             }.isSuccess
             if (opened) return
         }
-        runForPlayer(player) {
+        dispatcher.runForPlayer(player) {
             CommandMessages.chat(player, MessageKeys.COMMON_NOT_IMPLEMENTED, mapOf("feature" to "left-click preview GUI"))
         }
     }
@@ -247,7 +247,7 @@ class CrateInteractListener(
             location = location.clone().add(0.5, 0.5, 0.5),
         )
         SlateAPI.displayService()?.reloadDisplays()
-        runForPlayer(player) {
+        dispatcher.runForPlayer(player) {
             CommandMessages.chat(player, MessageKeys.ANCHOR_BREAK_REMOVED, mapOf("crate" to crateId))
         }
     }

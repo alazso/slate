@@ -22,12 +22,12 @@ import so.alaz.slate.SlateKeys
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.anchor.AnchorService
 import so.alaz.slate.crate.anchor.CrateAnchor
-import so.alaz.slate.scheduler.PlatformScheduler
 import so.alaz.slate.util.ComponentUtil
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.Scheduler
 
 class DisplayService(
-    private val scheduler: PlatformScheduler,
+    private val scheduler: Scheduler,
     private val crateManager: CrateManager,
     private val anchorService: AnchorService,
     private val factory: DisplayFactory,
@@ -59,7 +59,7 @@ class DisplayService(
         )
         groups[group.id] = group
 
-        scheduler.runAtLocation(spec.baseLocation) {
+        runAt(spec.baseLocation) {
             runCatching {
                 val world = spec.baseLocation.world
                 if (world == null) {
@@ -90,7 +90,7 @@ class DisplayService(
     fun removeDisplayGroup(groupId: UUID) {
         val group = groups.remove(groupId) ?: return
         anchorKeyForGroup(group)?.let { anchorDisplayGroups.remove(it, group.id) }
-        scheduler.runAtLocation(group.baseLocation) {
+        runAt(group.baseLocation) {
             group.entityUuids.forEach { entityId ->
                 val entity = Bukkit.getEntity(entityId)
                 if (entity != null && isOwnedDisplay(entity)) {
@@ -162,7 +162,7 @@ class DisplayService(
                     }
                 }
                 .getOrNull() ?: return@launch
-            scheduler.runGlobal {
+            scheduler.global {
                 anchors.forEach { anchor ->
                     runCatching { ensureAnchorDisplay(anchor) }.onFailure {
                         LogUtil.error("display.reconcile", "Failed to reconcile the display of crate ${anchor.crateId}", it)
@@ -179,17 +179,17 @@ class DisplayService(
         ownerId: String? = null,
     ) {
         if (location.world == null) return
-        scheduler.runAtLocation(location) {
+        runAt(location) {
             removeNearbyOwnedDisplays(location, radius, ownerType, ownerId)
         }
     }
 
     fun cleanupAllStaleDisplays() {
-        scheduler.runGlobal {
+        scheduler.global {
             Bukkit.getWorlds().forEach { world ->
                 world.loadedChunks.forEach { chunk ->
                     val location = Location(world, chunk.x * 16.0 + 8.0, world.minHeight.toDouble(), chunk.z * 16.0 + 8.0)
-                    scheduler.runAtLocation(location) {
+                    runAt(location) {
                         chunk.entities
                             .filter { isOwnedDisplay(it) }
                             .forEach { it.remove() }
@@ -211,7 +211,7 @@ class DisplayService(
 
     private fun teleportDisplayGroup(groupId: UUID, location: Location) {
         val group = groups[groupId] ?: return
-        scheduler.runAtLocation(group.baseLocation) {
+        runAt(group.baseLocation) {
             group.entityUuids.forEach { entityId ->
                 val entity = Bukkit.getEntity(entityId) ?: return@forEach
                 if (isOwnedDisplay(entity)) {
@@ -235,7 +235,7 @@ class DisplayService(
 
     private fun updateDisplayGroupLines(groupId: UUID, lines: List<String>) {
         val group = groups[groupId] ?: return
-        scheduler.runAtLocation(group.baseLocation) {
+        runAt(group.baseLocation) {
             var lineIndex = 0
             group.entityUuids.forEach { entityId ->
                 val entity = Bukkit.getEntity(entityId) ?: return@forEach
@@ -309,6 +309,13 @@ class DisplayService(
         world.getNearbyEntities(location, radius, radius, radius)
             .filter { isOwnedDisplay(it, ownerType, ownerId) }
             .forEach { it.remove() }
+    }
+
+    /** Runs [task] on the region thread owning [location], or drops it when the world of [location] is not loaded. */
+    private fun runAt(location: Location, task: () -> Unit) {
+        if (location.isWorldLoaded) {
+            scheduler.region(location, task)
+        }
     }
 
     private fun Location.sameBlock(other: Location): Boolean =

@@ -33,8 +33,10 @@ import so.alaz.slate.gui.GuiService
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.SlateGui
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.platform.FakeDispatcher
+import so.alaz.taffy.platform.Scheduler
 
 class ErrorReportingTest {
     private val handled = CopyOnWriteArrayList<Pair<String, Throwable>>()
@@ -76,7 +78,7 @@ class ErrorReportingTest {
         val failure = IllegalStateException("click handler failed")
         val job = SupervisorJob()
         val scheduler = immediateScheduler()
-        val service = GuiService(mockk(relaxed = true), scheduler, createPluginScope(job)) { PluginConfig() }
+        val service = GuiService(mockk(relaxed = true), scheduler, GlobalDispatcher(FakeDispatcher()), createPluginScope(job)) { PluginConfig() }
         val player = mockk<Player>(relaxed = true)
         every { player.uniqueId } returns UUID.randomUUID()
         val inventory = mockk<Inventory>(relaxed = true)
@@ -213,11 +215,11 @@ class ErrorReportingTest {
 
     private fun failure(message: String) = IllegalStateException(message)
 
-    private fun immediateScheduler(): PlatformScheduler {
-        val scheduler = mockk<PlatformScheduler>()
-        every { scheduler.runGlobal(any()) } answers {
-            firstArg<() -> Unit>().invoke()
-            mockk(relaxed = true)
+    private fun immediateScheduler(): Scheduler {
+        val scheduler = mockk<Scheduler>()
+        every { scheduler.global(any()) } answers {
+            firstArg<Runnable>().run()
+            true
         }
         return scheduler
     }

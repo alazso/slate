@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.anchor.AnchorService
 import so.alaz.slate.crate.anchor.CrateAnchor
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.taffy.platform.Scheduler
 
 class DisplayServiceReconcileTest {
     @AfterEach
@@ -29,7 +29,7 @@ class DisplayServiceReconcileTest {
         mockkStatic(Bukkit::class)
         val crateManager = mockk<CrateManager>()
         val anchorService = mockk<AnchorService>()
-        val scheduler = mockk<PlatformScheduler>()
+        val scheduler = mockk<Scheduler>()
         val factory = mockk<DisplayFactory>()
         val world = mockk<World>()
         val worldKey = NamespacedKey.minecraft("world")
@@ -39,9 +39,9 @@ class DisplayServiceReconcileTest {
         coEvery { anchorService.allAnchors() } returns listOf(
             CrateAnchor(crateId = "astral", worldKey = worldKey.asString(), x = 0, y = 64, z = 0),
         )
-        every { scheduler.runGlobal(any()) } answers {
-            firstArg<() -> Unit>().invoke()
-            mockk(relaxed = true)
+        every { scheduler.global(any()) } answers {
+            firstArg<Runnable>().run()
+            true
         }
         val service = DisplayService(
             pluginScope = this,
@@ -62,7 +62,7 @@ class DisplayServiceReconcileTest {
         mockkStatic(Bukkit::class)
         val crateManager = mockk<CrateManager>()
         val anchorService = mockk<AnchorService>()
-        val scheduler = mockk<PlatformScheduler>()
+        val scheduler = mockk<Scheduler>()
         val factory = mockk<DisplayFactory>()
         val world = mockk<World>()
         val worldKey = NamespacedKey.minecraft("world")
@@ -76,9 +76,9 @@ class DisplayServiceReconcileTest {
         )
         every { crateManager.byId("match") } returns mockk(relaxed = true)
         every { factory.crateDisplay(any(), any()) } returns null
-        every { scheduler.runGlobal(any()) } answers {
-            firstArg<() -> Unit>().invoke()
-            mockk(relaxed = true)
+        every { scheduler.global(any()) } answers {
+            firstArg<Runnable>().run()
+            true
         }
         val service = DisplayService(
             pluginScope = this,

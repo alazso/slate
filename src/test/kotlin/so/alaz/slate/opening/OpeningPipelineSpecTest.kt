@@ -32,9 +32,8 @@ import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.prize.PityTracker
 import so.alaz.slate.prize.PrizeEngine
-import so.alaz.slate.scheduler.CancellableTask
-import so.alaz.slate.scheduler.PlatformScheduler
 import so.alaz.slate.storage.StorageService
+import so.alaz.taffy.platform.FakeDispatcher
 import java.time.Instant
 import kotlin.time.Duration.Companion.minutes
 
@@ -149,27 +148,13 @@ class OpeningPipelineSpecTest {
         keyService: KeyService,
         economy: SlateEconomyService? = null,
     ): OpeningPipeline {
-        val scheduler = mockk<PlatformScheduler>()
-        every { scheduler.runGlobal(any()) } answers {
-            firstArg<() -> Unit>().invoke()
-            object : CancellableTask {
-                override fun cancel() {}
-                override val isCancelled: Boolean = false
-            }
-        }
-        every { scheduler.runForPlayerEntity(any(), any()) } answers {
-            secondArg<() -> Unit>().invoke()
-            object : CancellableTask {
-                override fun cancel() {}
-                override val isCancelled: Boolean = false
-            }
-        }
+        val dispatcher = FakeDispatcher()
         return OpeningPipeline(
             keyService = keyService,
             prizeEngine = mockk<PrizeEngine>(relaxed = true),
             pityTracker = mockk<PityTracker>(relaxed = true),
             storageService = storage,
-            scheduler = scheduler,
+            dispatcher = dispatcher,
             crateEligibilityService = CrateEligibilityService(),
             economyService = economy,
         )

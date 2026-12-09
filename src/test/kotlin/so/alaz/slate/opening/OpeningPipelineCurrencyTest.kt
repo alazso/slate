@@ -4,14 +4,19 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
+import org.bukkit.Bukkit
 import org.bukkit.World
 import org.bukkit.entity.Player
 import org.bukkit.inventory.PlayerInventory
-import org.junit.jupiter.api.Disabled
+import org.bukkit.plugin.PluginManager
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.crate.CrateDefinition
@@ -30,14 +35,24 @@ import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.prize.PityTracker
 import so.alaz.slate.prize.PrizeEngine
-import so.alaz.slate.scheduler.CancellableTask
-import so.alaz.slate.scheduler.PlatformScheduler
 import so.alaz.slate.storage.OpenOperation
 import so.alaz.slate.storage.OpenOperationCreate
 import so.alaz.slate.storage.OpenOperationState
 import so.alaz.slate.storage.StorageService
+import so.alaz.taffy.platform.FakeDispatcher
 
 class OpeningPipelineCurrencyTest {
+    @BeforeEach
+    fun setUp() {
+        mockkStatic(Bukkit::class)
+        every { Bukkit.getPluginManager() } returns mockk<PluginManager>(relaxed = true)
+    }
+
+    @AfterEach
+    fun tearDown() {
+        unmockkStatic(Bukkit::class)
+    }
+
     @Test
     fun `insufficient currency fails before key consumption`() = runTest {
         val player = mockPlayer()
@@ -45,7 +60,7 @@ class OpeningPipelineCurrencyTest {
         val prizeEngine = mockk<PrizeEngine>()
         val pityTracker = mockk<PityTracker>()
         val storage = mockStorage(player.uniqueId)
-        val scheduler = immediateScheduler()
+        val dispatcher = FakeDispatcher()
         val currencyService = mockk<SlateEconomyService>()
         val crate = crateWithCost()
 
@@ -54,14 +69,13 @@ class OpeningPipelineCurrencyTest {
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns 1
         coEvery { currencyService.getBalance(any(), "vault", "astral_shards") } returns EconomyBalanceResult.Success(CurrencyAmount.ofMinorUnits(10))
 
-        val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, scheduler, CrateEligibilityService(), currencyService)
+        val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService(), currencyService)
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.INSUFFICIENT_CURRENCY), result)
         coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
     }
 
-    @Disabled("Scheduler mocking for repeated request replay is unstable in unit environment; covered by provider idempotency tests.")
     @Test
     fun `request replay does not double charge currency`() = runTest {
         val player = mockPlayer()
@@ -69,7 +83,7 @@ class OpeningPipelineCurrencyTest {
         val prizeEngine = mockk<PrizeEngine>()
         val pityTracker = mockk<PityTracker>()
         val storage = mockStorage(player.uniqueId)
-        val scheduler = immediateScheduler()
+        val dispatcher = FakeDispatcher()
         val currencyService = mockk<SlateEconomyService>()
         val crate = crateWithCost()
         val prize = crate.prizes.single()
@@ -89,7 +103,7 @@ class OpeningPipelineCurrencyTest {
         } returns EconomyMutationResult.Success("tx1", CurrencyAmount.ofMinorUnits(100), CurrencyAmount.ofMinorUnits(75))
         coEvery { storage.updateOpenOperation(any(), any(), any(), any()) } returns created
 
-        val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, scheduler, CrateEligibilityService(), currencyService)
+        val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService(), currencyService)
         val first = pipeline.execute(player, crate, KeyType.Virtual, requestId = "cmd:test")
         val second = pipeline.execute(player, crate, KeyType.Virtual, requestId = "cmd:test")
 
@@ -103,7 +117,9 @@ class OpeningPipelineCurrencyTest {
         every { world.name } returns "world"
         val inventory = mockk<PlayerInventory>(relaxed = true)
         val player = mockk<Player>(relaxed = true)
-        every { player.uniqueId } returns UUID.randomUUID()
+        val playerId = UUID.randomUUID()
+        every { player.uniqueId } returns playerId
+        every { Bukkit.getPlayer(playerId) } returns player
         every { player.world } returns world
         every { player.name } returns "CurrencyTester"
         every { player.inventory } returns inventory
@@ -133,25 +149,6 @@ class OpeningPipelineCurrencyTest {
             createdAt = Instant.now(),
             updatedAt = Instant.now(),
         )
-
-    private fun immediateScheduler(): PlatformScheduler {
-        val scheduler = mockk<PlatformScheduler>()
-        every { scheduler.runGlobal(any()) } answers {
-            firstArg<() -> Unit>().invoke()
-            object : CancellableTask {
-                override fun cancel() {}
-                override val isCancelled: Boolean = false
-            }
-        }
-        every { scheduler.runForPlayerEntity(any(), any()) } answers {
-            (invocation.args.getOrNull(1) as? (() -> Unit))?.invoke()
-            object : CancellableTask {
-                override fun cancel() {}
-                override val isCancelled: Boolean = false
-            }
-        }
-        return scheduler
-    }
 
     private fun crateWithCost(): CrateDefinition =
         CrateDefinition(

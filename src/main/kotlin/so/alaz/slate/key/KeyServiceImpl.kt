@@ -8,16 +8,16 @@ import so.alaz.slate.crate.CrateConfigException
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.key.providers.PhysicalKeyProviderRegistry
-import so.alaz.slate.scheduler.BukkitMainDispatcher
+import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.storage.StorageService
 
 class KeyServiceImpl(
     private val crateManager: CrateManager,
     private val storageService: StorageService,
-    private val mainDispatcher: BukkitMainDispatcher,
+    private val globalDispatcher: GlobalDispatcher,
 ) : KeyService {
     override suspend fun countKeys(player: Player, crate: CrateDefinition, type: KeyType): Int = when (type) {
-        KeyType.Physical -> withContext(mainDispatcher) {
+        KeyType.Physical -> withContext(globalDispatcher) {
             player.inventory.contents
                 .filterNotNull()
                 .filter { getCrateForKey(it)?.id == crate.id }
@@ -30,7 +30,7 @@ class KeyServiceImpl(
         countKeys(player, crate, type) >= crate.requiredKeys
 
     override suspend fun consumeKey(player: Player, crate: CrateDefinition, type: KeyType): Boolean = when (type) {
-        KeyType.Physical -> withContext(mainDispatcher) {
+        KeyType.Physical -> withContext(globalDispatcher) {
             val content = player.inventory.contents
             val matchingTotal = content
                 .filterNotNull()
@@ -54,7 +54,7 @@ class KeyServiceImpl(
         KeyType.Virtual -> storageService.tryConsumeVirtualKeys(player.uniqueId, crate.id, crate.requiredKeys)
     }
 
-    override suspend fun givePhysicalKeys(player: Player, crate: CrateDefinition, amount: Int): Int = withContext(mainDispatcher) {
+    override suspend fun givePhysicalKeys(player: Player, crate: CrateDefinition, amount: Int): Int = withContext(globalDispatcher) {
         if (amount <= 0) return@withContext 0
         val provider = PhysicalKeyProviderRegistry.providerFor(crate)
         if (!provider.isAvailable()) {
@@ -79,7 +79,7 @@ class KeyServiceImpl(
         amount - overflowAmount
     }
 
-    override suspend fun takePhysicalKeys(player: Player, crate: CrateDefinition, amount: Int): Int = withContext(mainDispatcher) {
+    override suspend fun takePhysicalKeys(player: Player, crate: CrateDefinition, amount: Int): Int = withContext(globalDispatcher) {
         if (amount <= 0) return@withContext 0
         var toRemove = amount
         val contents = player.inventory.contents
@@ -94,7 +94,7 @@ class KeyServiceImpl(
         amount - toRemove
     }
 
-    override suspend fun resetPhysicalKeys(player: Player, crate: CrateDefinition): Int = withContext(mainDispatcher) {
+    override suspend fun resetPhysicalKeys(player: Player, crate: CrateDefinition): Int = withContext(globalDispatcher) {
         var removed = 0
         val contents = player.inventory.contents
         for (index in contents.indices) {

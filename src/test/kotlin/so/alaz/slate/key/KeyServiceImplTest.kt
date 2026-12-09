@@ -37,11 +37,10 @@ import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.key.providers.ItemsAdderPhysicalKeyProvider
 import so.alaz.slate.key.providers.NexoPhysicalKeyProvider
-import so.alaz.slate.scheduler.BukkitMainDispatcher
-import so.alaz.slate.scheduler.CancellableTask
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.ComponentUtil
+import so.alaz.taffy.platform.FakeDispatcher
 
 class KeyServiceImplTest {
     @Test
@@ -50,7 +49,7 @@ class KeyServiceImplTest {
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, globalDispatcher())
         every { crateManager.byId(crate.id) } returns crate
 
         val item = mockKeyItem(crate, amount = 2)
@@ -67,7 +66,7 @@ class KeyServiceImplTest {
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, globalDispatcher())
         every { crateManager.byId(crate.id) } returns crate
 
         val item = mockKeyItem(
@@ -87,7 +86,7 @@ class KeyServiceImplTest {
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, globalDispatcher())
         every { crateManager.byId(crate.id) } returns null
         every { crateManager.all() } returns emptyList()
 
@@ -103,7 +102,7 @@ class KeyServiceImplTest {
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, globalDispatcher())
         every { crateManager.byId("Strict") } returns null
         every { crateManager.all() } returns listOf(crate)
 
@@ -119,7 +118,7 @@ class KeyServiceImplTest {
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, globalDispatcher())
         every { crateManager.byId(any()) } returns crate
         every { crateManager.all() } returns listOf(crate)
 
@@ -140,7 +139,7 @@ class KeyServiceImplTest {
         ensureSlateKeysInitialized()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, globalDispatcher())
 
         val item = mockCrazyCratesKeyItem(null)
 
@@ -154,7 +153,7 @@ class KeyServiceImplTest {
         val crate = strictCrate(requiredKeys = 3)
         val crateManager = mockk<CrateManager>(relaxed = true)
         val storage = mockk<StorageService>()
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, globalDispatcher())
         val player = mockk<Player>(relaxed = true)
         val playerId = UUID.randomUUID()
         every { player.uniqueId } returns playerId
@@ -172,7 +171,7 @@ class KeyServiceImplTest {
         val crate = strictCrate(requiredKeys = 3)
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, globalDispatcher())
         every { crateManager.byId(crate.id) } returns crate
 
         val first = mockKeyItem(crate, amount = 1)
@@ -355,15 +354,5 @@ class KeyServiceImplTest {
         ),
     )
 
-    private fun mainDispatcher(): BukkitMainDispatcher {
-        val scheduler = mockk<PlatformScheduler>()
-        every { scheduler.runGlobal(any()) } answers {
-            firstArg<() -> Unit>().invoke()
-            object : CancellableTask {
-                override fun cancel() {}
-                override val isCancelled: Boolean = false
-            }
-        }
-        return BukkitMainDispatcher(scheduler)
-    }
+    private fun globalDispatcher(): GlobalDispatcher = GlobalDispatcher(FakeDispatcher())
 }

@@ -1,6 +1,7 @@
 package so.alaz.slate.api
 
 import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.SlatePlugin
@@ -17,8 +18,8 @@ import so.alaz.slate.message.MessageService
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.PlayerCrateQueryService
-import so.alaz.slate.scheduler.PlatformScheduler
 import so.alaz.slate.storage.StorageService
+import so.alaz.taffy.platform.Scheduler
 
 object SlateAPI {
     private var plugin: SlatePlugin? = null
@@ -90,7 +91,8 @@ object SlateAPI {
     fun economyService(): SlateEconomyService? = economyService
     fun claimService(): ClaimService? = claimService
     fun playerCrateQueryService(): PlayerCrateQueryService? = playerCrateQueryService
-    fun scheduler(): PlatformScheduler? = plugin?.platformScheduler
+    fun scheduler(): Scheduler? = plugin?.scheduler
+    fun globalDispatcher(): CoroutineDispatcher? = plugin?.globalDispatcher
 
     private fun <T> requireReady(value: T?): T =
         value ?: throw IllegalStateException("Slate not enabled")

@@ -941,7 +941,7 @@ object CrateProbabilityCommand {
                                             val chance = count.toDouble() / total
                                             "$id=$count (${ChanceFormatter.percent(chance)})"
                                         }
-                                    withContext(plugin.mainDispatcher) {
+                                    withContext(plugin.globalDispatcher) {
                                         CommandMessages.chat(context.source.sender, MessageKeys.CRATE_SIM_DONE, mapOf("crate" to crate.id, "rolls" to rolls))
                                         lines.forEach { line ->
                                             CommandMessages.chat(context.source.sender, MessageKeys.CRATE_SIM_LINE, mapOf("line" to line))

@@ -69,7 +69,7 @@ object OpenCommand {
         CommandMessages.chat(sender, MessageKeys.OPEN_ATTEMPT, mapOf("crate" to crateId, "amount" to amount))
         scope.launch {
             val result = openService.openById(player, crateId, amount)
-            withContext(plugin.mainDispatcher) {
+            withContext(plugin.globalDispatcher) {
                 when (result) {
                     is OpenBatchResult.MissingCrate -> {
                         CommandMessages.chat(sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to crateId))

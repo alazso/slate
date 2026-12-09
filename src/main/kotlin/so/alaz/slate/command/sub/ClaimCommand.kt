@@ -40,7 +40,7 @@ object ClaimCommand {
         CommandMessages.chat(target, MessageKeys.CLAIM_PROCESSING)
         scope.launch {
             val summary = claimService.claimPending(target)
-            withContext(checkNotNull(SlateAPI.plugin()).mainDispatcher) {
+            withContext(checkNotNull(SlateAPI.plugin()).globalDispatcher) {
                 CommandMessages.chat(
                     target,
                     MessageKeys.CLAIM_RESULT,

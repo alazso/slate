@@ -125,8 +125,8 @@ class PendingClaimsGui(
             GuiSounds.success(context.player)
             scope.launch {
                 claimService.claimPending(context.player)
-                SlateAPI.scheduler()?.let { sched ->
-                    rebuildAndRefresh(context.player, sched, context.session.inventory)
+                SlateAPI.globalDispatcher()?.let { globalDispatcher ->
+                    rebuildAndRefresh(context.player, globalDispatcher, context.session.inventory)
                 }
             }
         }
