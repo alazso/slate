@@ -5,7 +5,8 @@ import org.bukkit.configuration.ConfigurationSection
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.crate.CrateCost
-import so.alaz.slate.currency.domain.CurrencyAmount
+import so.alaz.slate.economy.CurrencyAmount
+import so.alaz.slate.economy.CurrencyValidation
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 
@@ -14,8 +15,8 @@ import so.alaz.slate.gui.GuiSounds
  *
  * Stored YAML shape (under `costs:`):
  *   - type: currency
- *     provider: slate
- *     currency: coins
+ *     provider: vault
+ *     currency: money
  *     amount: "1000"
  */
 internal object CostMutationSupport {
@@ -23,7 +24,7 @@ internal object CostMutationSupport {
     suspend fun promptAddCurrency(context: GuiClickContext, crateId: String): Boolean {
         val raw = EditorPromptSupport.prompt(
             context,
-            "Enter cost as provider:currency:amount (e.g. slate:coins:1000).",
+            "Enter cost as provider:currency:amount (e.g. vault:money:1000).",
             SlateAPI.messageService(),
         ) ?: return false
         val parts = raw.split(':')
@@ -38,6 +39,15 @@ internal object CostMutationSupport {
         if (provider.isBlank() || currency.isBlank() || amount == null) {
             GuiSounds.denied(context.player)
             CommandMessages.raw(context.player, "<red>Invalid cost entry.</red>", withPrefix = true)
+            return false
+        }
+        if (provider.equals(CurrencyValidation.UNSUPPORTED_INTERNAL_PROVIDER_ID, ignoreCase = true)) {
+            GuiSounds.denied(context.player)
+            CommandMessages.raw(
+                context.player,
+                "<red>Provider 'slate' (Slate internal currency) is not supported. Use vault or default.</red>",
+                withPrefix = true,
+            )
             return false
         }
         return EditorMutationSupport.applyMutation(

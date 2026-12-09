@@ -15,7 +15,6 @@ class OpenService(
     private val crateManager: CrateManager,
     private val keyService: KeyService,
     private val openingPipeline: OpeningPipeline,
-    private val clusterCoordinator: so.alaz.slate.storage.ClusterCoordinator,
 ) {
     suspend fun preflightById(
         player: Player,
@@ -59,16 +58,14 @@ class OpenService(
             val batchId = UUID.randomUUID()
             for (i in 0 until attempts) {
                 val requestId = "cmd:${player.uniqueId}:${crate.id}:$batchId:$i"
-                val result = clusterCoordinator.withOpenLock(requestId) {
-                    openingPipeline.execute(
-                        player = player,
-                        crate = crate,
-                        keyType = KeyType.Virtual,
-                        requestId = requestId,
-                        checkCooldown = false,
-                        writeCooldown = false,
-                    )
-                }
+                val result = openingPipeline.execute(
+                    player = player,
+                    crate = crate,
+                    keyType = KeyType.Virtual,
+                    requestId = requestId,
+                    checkCooldown = false,
+                    writeCooldown = false,
+                )
                 when (result) {
                     is OpeningResult.Success -> opened++
                     is OpeningResult.Failure -> {
@@ -92,9 +89,7 @@ class OpenService(
         }
         return withOpenLock(player.uniqueId, crate.id) {
             val requestId = "interact:${player.uniqueId}:${crate.id}:${System.nanoTime()}"
-            clusterCoordinator.withOpenLock(requestId) {
-                openingPipeline.execute(player, crate, keyType, requestId = requestId)
-            }
+            openingPipeline.execute(player, crate, keyType, requestId = requestId)
         }
     }
 

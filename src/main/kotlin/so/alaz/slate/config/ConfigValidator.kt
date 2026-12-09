@@ -8,7 +8,7 @@ import org.bukkit.Material
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.Sound
-import so.alaz.slate.currency.service.CurrencyValidation
+import so.alaz.slate.economy.CurrencyValidation
 import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.CrateLeftClickAction
@@ -267,24 +267,6 @@ class ConfigValidator {
             }
             if (config.getString("database.user").isNullOrBlank()) {
                 errors += ValidationError(file.path, "database.user", "database.user is required for postgres")
-            }
-        }
-
-        if (config.getBoolean("cluster.redis.enabled", false)) {
-            if (config.getString("cluster.redis.host").isNullOrBlank()) {
-                errors += ValidationError(file.path, "cluster.redis.host", "cluster.redis.host is required when redis is enabled")
-            }
-            if (config.getInt("cluster.redis.port", 6379) !in 1..65535) {
-                errors += ValidationError(file.path, "cluster.redis.port", "cluster.redis.port must be between 1 and 65535")
-            }
-            if (config.getInt("cluster.redis.database", 0) < 0) {
-                errors += ValidationError(file.path, "cluster.redis.database", "cluster.redis.database must be >= 0")
-            }
-            if (config.getLong("cluster.redis.lockTtlMs", 5_000L) <= 0) {
-                errors += ValidationError(file.path, "cluster.redis.lockTtlMs", "cluster.redis.lockTtlMs must be > 0")
-            }
-            if (config.getLong("cluster.redis.acquireTimeoutMs", 5_000L) <= 0) {
-                errors += ValidationError(file.path, "cluster.redis.acquireTimeoutMs", "cluster.redis.acquireTimeoutMs must be > 0")
             }
         }
 
@@ -785,9 +767,22 @@ class ConfigValidator {
                 errors += ValidationError(filePath, "$path.type", "only 'currency' is supported currently")
                 return@forEachIndexed
             }
-            val provider = entry["provider"]?.toString()?.ifBlank { "slate" } ?: "slate"
-            if (!CurrencyValidation.isValidProviderId(provider)) {
-                errors += ValidationError(filePath, "$path.provider", "provider must be a valid identifier")
+            val provider = entry["provider"]?.toString()?.trim().orEmpty()
+            when {
+                provider.isEmpty() ->
+                    errors += ValidationError(
+                        filePath,
+                        "$path.provider",
+                        "provider is required; set it to 'vault' or 'default' (the Slate internal currency 'slate' is not supported)",
+                    )
+                provider.equals(CurrencyValidation.UNSUPPORTED_INTERNAL_PROVIDER_ID, ignoreCase = true) ->
+                    errors += ValidationError(
+                        filePath,
+                        "$path.provider",
+                        "provider 'slate' (Slate internal currency) is not supported; use 'vault' or 'default'",
+                    )
+                !CurrencyValidation.isValidProviderId(provider) ->
+                    errors += ValidationError(filePath, "$path.provider", "provider must be a valid identifier")
             }
             val currency = entry["currency"]?.toString()?.trim().orEmpty()
             if (!CurrencyValidation.isValidCurrencyId(currency)) {

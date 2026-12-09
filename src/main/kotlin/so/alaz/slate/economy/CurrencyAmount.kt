@@ -1,4 +1,4 @@
-package so.alaz.slate.currency.domain
+package so.alaz.slate.economy
 
 import java.math.BigInteger
 

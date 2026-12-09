@@ -3,7 +3,7 @@ package so.alaz.slate.economy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import so.alaz.slate.config.CurrencyFormatConfig
-import so.alaz.slate.currency.domain.CurrencyAmount
+import so.alaz.slate.economy.CurrencyAmount
 
 class EconomyCurrencyFormatterTest {
     @Test

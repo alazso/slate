@@ -431,7 +431,6 @@ class ConfigValidatorTest {
         yaml.set("maxBulkOpenAmount", 10)
         yaml.set("currency.default-provider", "slate")
         yaml.set("currency.default-currency", "BadCurrency")
-        yaml.set("currency.internal.currencies.BadCurrency.name", "Bad")
 
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
@@ -444,9 +443,57 @@ class ConfigValidatorTest {
         val yaml = YamlConfiguration()
         yaml.set("name", "Demo")
         yaml.set("key.material", "TRIPWIRE_HOOK")
+        yaml.set("costs", listOf(mapOf("type" to "currency", "provider" to "vault", "currency" to "money", "amount" to 25)))
+        yaml.set("prizes.p1.weight", 1)
+        yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "provider" to "default", "currency" to "money", "amount" to 100)))
+
+        val result = validator.validate(file, yaml)
+        assertTrue(result.isValid)
+    }
+
+    @Test
+    fun `crate config rejects the slate internal currency provider by name`() {
+        val file = createTempFile(suffix = ".yml").toFile()
+        val yaml = YamlConfiguration()
+        yaml.set("name", "Demo")
+        yaml.set("key.material", "TRIPWIRE_HOOK")
         yaml.set("costs", listOf(mapOf("type" to "currency", "provider" to "slate", "currency" to "astral_shards", "amount" to 25)))
         yaml.set("prizes.p1.weight", 1)
         yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "provider" to "slate", "currency" to "astral_shards", "amount" to 100)))
+
+        val result = validator.validate(file, yaml)
+        assertFalse(result.isValid)
+        val costError = result.errors.single { it.keyPath == "costs[0].provider" }
+        assertTrue(costError.message.contains("Slate internal currency"))
+        val grantError = result.errors.single { it.keyPath == "prizes.p1.grants[0].provider" }
+        assertTrue(grantError.message.contains("Slate internal currency"))
+    }
+
+    @Test
+    fun `crate config rejects a currency cost without a provider`() {
+        val file = createTempFile(suffix = ".yml").toFile()
+        val yaml = YamlConfiguration()
+        yaml.set("name", "Demo")
+        yaml.set("key.material", "TRIPWIRE_HOOK")
+        yaml.set("costs", listOf(mapOf("type" to "currency", "currency" to "money", "amount" to 25)))
+        yaml.set("prizes.p1.weight", 1)
+        yaml.set("prizes.p1.items", listOf(mapOf("material" to "DIAMOND", "amount" to 1)))
+
+        val result = validator.validate(file, yaml)
+        assertFalse(result.isValid)
+        assertTrue(result.errors.any { it.keyPath == "costs[0].provider" && it.message.contains("provider is required") })
+    }
+
+    @Test
+    fun `root config with a leftover redis section still validates`() {
+        val file = File("config.yml")
+        val yaml = YamlConfiguration()
+        yaml.set("config-version", 1)
+        yaml.set("database.type", "sqlite")
+        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("cluster.redis.enabled", true)
+        yaml.set("cluster.redis.host", "")
+        yaml.set("cluster.redis.port", 0)
 
         val result = validator.validate(file, yaml)
         assertTrue(result.isValid)

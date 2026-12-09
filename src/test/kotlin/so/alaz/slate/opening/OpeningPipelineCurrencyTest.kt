@@ -20,8 +20,8 @@ import so.alaz.slate.crate.CrateType
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.Prize
-import so.alaz.slate.currency.domain.CurrencyAccount
-import so.alaz.slate.currency.domain.CurrencyAmount
+import so.alaz.slate.economy.CurrencyAccount
+import so.alaz.slate.economy.CurrencyAmount
 import so.alaz.slate.economy.EconomyBalanceResult
 import so.alaz.slate.economy.EconomyContext
 import so.alaz.slate.economy.EconomyMutationResult
@@ -52,7 +52,7 @@ class OpeningPipelineCurrencyTest {
         coEvery { storage.getCooldown(any(), any()) } returns null
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns 1
-        coEvery { currencyService.getBalance(any(), "slate", "astral_shards") } returns EconomyBalanceResult.Success(CurrencyAmount.ofMinorUnits(10))
+        coEvery { currencyService.getBalance(any(), "vault", "astral_shards") } returns EconomyBalanceResult.Success(CurrencyAmount.ofMinorUnits(10))
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, scheduler, CrateEligibilityService(), currencyService)
         val result = pipeline.execute(player, crate, KeyType.Virtual)
@@ -83,7 +83,7 @@ class OpeningPipelineCurrencyTest {
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
         coEvery { pityTracker.increment(any(), any()) } returns 1
         coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
-        coEvery { currencyService.getBalance(any(), "slate", "astral_shards") } returns EconomyBalanceResult.Success(CurrencyAmount.ofMinorUnits(100))
+        coEvery { currencyService.getBalance(any(), "vault", "astral_shards") } returns EconomyBalanceResult.Success(CurrencyAmount.ofMinorUnits(100))
         coEvery {
             currencyService.withdraw(any(), any(), any(), any(), any<EconomyContext>())
         } returns EconomyMutationResult.Success("tx1", CurrencyAmount.ofMinorUnits(100), CurrencyAmount.ofMinorUnits(75))
@@ -95,7 +95,7 @@ class OpeningPipelineCurrencyTest {
 
         assertEquals(OpeningResult.Success(prize.id), first)
         assertEquals(OpeningResult.Success(prize.id), second)
-        coVerify(exactly = 1) { currencyService.withdraw(any(), "slate", "astral_shards", CurrencyAmount.ofMinorUnits(25), any()) }
+        coVerify(exactly = 1) { currencyService.withdraw(any(), "vault", "astral_shards", CurrencyAmount.ofMinorUnits(25), any()) }
     }
 
     private fun mockPlayer(): Player {
@@ -171,7 +171,7 @@ class OpeningPipelineCurrencyTest {
             ),
             costs = listOf(
                 CrateCost.CurrencyCost(
-                    provider = "slate",
+                    provider = "vault",
                     currency = "astral_shards",
                     amount = CurrencyAmount.ofMinorUnits(25),
                 ),

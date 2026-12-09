@@ -1,7 +1,7 @@
 package so.alaz.slate.economy.provider
 
-import so.alaz.slate.currency.domain.CurrencyAccount
-import so.alaz.slate.currency.domain.CurrencyAmount
+import so.alaz.slate.economy.CurrencyAccount
+import so.alaz.slate.economy.CurrencyAmount
 import so.alaz.slate.economy.EconomyBalanceResult
 import so.alaz.slate.economy.EconomyContext
 import so.alaz.slate.economy.EconomyCurrency

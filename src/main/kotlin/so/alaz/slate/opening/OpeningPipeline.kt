@@ -10,7 +10,8 @@ import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.PrizeGrant
-import so.alaz.slate.currency.domain.CurrencyAccount
+import so.alaz.slate.economy.CurrencyAccount
+import so.alaz.slate.economy.CurrencyAmount
 import so.alaz.slate.economy.EconomyBalanceResult
 import so.alaz.slate.economy.EconomyContext
 import so.alaz.slate.economy.EconomyMutationResult
@@ -83,7 +84,7 @@ class OpeningPipeline(
         if (currencyCosts.isNotEmpty() && economyService == null) {
             return OpenPreflightResult.Blocked(FailureReason.INSUFFICIENT_CURRENCY)
         }
-        val balances = mutableMapOf<Pair<String, String>, so.alaz.slate.currency.domain.CurrencyAmount>()
+        val balances = mutableMapOf<Pair<String, String>, CurrencyAmount>()
         for (cost in currencyCosts) {
             val key = (cost.provider ?: "default") to cost.currency
             val balance = balances.getOrPut(key) {
@@ -130,7 +131,7 @@ class OpeningPipeline(
         if (currencyCosts.isEmpty() || economyService == null) return bound
 
         val account = CurrencyAccount.player(player.uniqueId)
-        val balances = mutableMapOf<Pair<String, String>, so.alaz.slate.currency.domain.CurrencyAmount>()
+        val balances = mutableMapOf<Pair<String, String>, CurrencyAmount>()
         for (cost in currencyCosts) {
             val key = (cost.provider ?: "default") to cost.currency
             val balance = balances.getOrPut(key) {

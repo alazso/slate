@@ -11,7 +11,6 @@ hikari = "6.3.0"
 sqlite = "3.50.1.0"
 postgres = "42.7.4"
 bstats = "3.1.0"
-jedis = "5.2.0"
 placeholderapi = "2.11.6"
 vaultapi = "1.7"
 junit = "5.11.4"
@@ -29,7 +28,6 @@ hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
 sqlite = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
 postgres = { module = "org.postgresql:postgresql", version.ref = "postgres" }
 bstats = { module = "org.bstats:bstats-bukkit", version.ref = "bstats" }
-jedis = { module = "redis.clients:jedis", version.ref = "jedis" }
 placeholderapi = { module = "me.clip:placeholderapi", version.ref = "placeholderapi" }
 vault-api = { module = "com.github.MilkBowl:VaultAPI", version.ref = "vaultapi" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }

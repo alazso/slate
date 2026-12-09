@@ -10,7 +10,7 @@ import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.plugin.java.JavaPlugin
-import so.alaz.slate.currency.domain.CurrencyAmount
+import so.alaz.slate.economy.CurrencyAmount
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.config.SlotRangeParser
@@ -406,7 +406,7 @@ class CrateManager(
             when (type) {
                 "currency" -> {
                     val currency = entry["currency"]?.toString()?.trim().orEmpty()
-                    val provider = entry["provider"]?.toString()?.trim().orEmpty().ifBlank { "slate" }
+                    val provider = entry["provider"]?.toString()?.trim().orEmpty()
                     val amount = (entry["amount"] as? Number)?.toLong() ?: 0L
                     CrateCost.CurrencyCost(
                         provider = provider,
@@ -425,7 +425,7 @@ class CrateManager(
             when (type) {
                 "currency" -> {
                     val currency = entry["currency"]?.toString()?.trim().orEmpty()
-                    val provider = entry["provider"]?.toString()?.trim().orEmpty().ifBlank { "slate" }
+                    val provider = entry["provider"]?.toString()?.trim().orEmpty()
                     val amount = (entry["amount"] as? Number)?.toLong() ?: 0L
                     PrizeGrant.CurrencyGrant(
                         provider = provider,

@@ -6,7 +6,7 @@ Modern crate plugin foundation for Paper 26.1+.
 
 - Folia/Paper/Purpur-aware scheduler dispatch through `PlatformScheduler` for world/entity-sensitive operations.
 - Open operation ledger persisted in SQL (`open_operations`, `open_operation_steps`) for retry-safe tracking.
-- SQL is authoritative state store; optional Redis lock coordination is available for multi-proxy contention control.
+- SQL is the authoritative state store; concurrent opens by the same player on the same crate are serialized with a local lock.
 - Reward items support adapter-based resolution (`vanilla`, `nexo`, `craftengine`, `oraxen`, `itemsadder`, `mmoitems`) with metadata/PDC overlays.
 - Physical key providers support `vanilla`, `nexo`, `craftengine`, and `itemsadder`.
 - Preview/menu/animation/display visuals now use provider-aware item resolution with deterministic fallback materials.
@@ -40,22 +40,6 @@ Build outputs:
 ## Repository
 
 https://github.com/alazso/slate
-
-## Cluster coordination (optional Redis)
-
-```yaml
-cluster:
-  redis:
-    enabled: false
-    host: localhost
-    port: 6379
-    password: ""
-    database: 0
-    lockTtlMs: 5000
-    acquireTimeoutMs: 5000
-```
-
-When disabled, Slate uses local JVM locking only. When enabled, Redis lock keys are used as cross-proxy coordination hints while SQL remains source of truth.
 
 ## Commands
 

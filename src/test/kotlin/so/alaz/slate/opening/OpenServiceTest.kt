@@ -23,7 +23,6 @@ import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
-import so.alaz.slate.storage.NoopClusterCoordinator
 
 class OpenServiceTest {
     @Test
@@ -31,7 +30,7 @@ class OpenServiceTest {
         val crateManager = mockk<CrateManager>()
         val keyService = mockk<KeyService>()
         val openingPipeline = mockk<OpeningPipeline>()
-        val service = OpenService(crateManager, keyService, openingPipeline, NoopClusterCoordinator)
+        val service = OpenService(crateManager, keyService, openingPipeline)
         val player = mockk<Player>(relaxed = true)
         val crate = testCrate()
         val playerId = UUID.randomUUID()
@@ -65,7 +64,7 @@ class OpenServiceTest {
         val crateManager = mockk<CrateManager>()
         val keyService = mockk<KeyService>()
         val openingPipeline = mockk<OpeningPipeline>()
-        val service = OpenService(crateManager, keyService, openingPipeline, NoopClusterCoordinator)
+        val service = OpenService(crateManager, keyService, openingPipeline)
         val player = mockk<Player>(relaxed = true)
         val crate = testCrate()
         val requestIds = mutableListOf<String>()
@@ -94,7 +93,7 @@ class OpenServiceTest {
         val crateManager = mockk<CrateManager>()
         val keyService = mockk<KeyService>()
         val openingPipeline = mockk<OpeningPipeline>()
-        val service = OpenService(crateManager, keyService, openingPipeline, NoopClusterCoordinator)
+        val service = OpenService(crateManager, keyService, openingPipeline)
         val player = mockk<Player>(relaxed = true)
         val crate = testCrate()
         val playerId = UUID.randomUUID()
@@ -118,7 +117,7 @@ class OpenServiceTest {
         val crateManager = mockk<CrateManager>()
         val keyService = mockk<KeyService>()
         val openingPipeline = mockk<OpeningPipeline>()
-        val service = OpenService(crateManager, keyService, openingPipeline, NoopClusterCoordinator)
+        val service = OpenService(crateManager, keyService, openingPipeline)
         val player = mockk<Player>(relaxed = true)
         val crate = testCrate()
         val playerId = UUID.randomUUID()

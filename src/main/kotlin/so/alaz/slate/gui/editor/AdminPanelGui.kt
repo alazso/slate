@@ -20,7 +20,7 @@ import so.alaz.slate.message.MessageKeys
  *
  * Implements GUI-REFACTOR.md §8:
  *   - Slot 4: Slate header showing plugin metadata
- *   - Row 1: managers (Crate / Key / Currency / Anchor)
+ *   - Row 1: managers (Crate / Key / Anchor)
  *   - Row 3: ops (Health / Debug / Reload / Backup) — each invokes real services through AdminActions
  *   - Slot 53: close
  */
@@ -39,9 +39,6 @@ class AdminPanelGui : SlateGui(
         })
         slot(12, managerTile(Material.TRIPWIRE_HOOK, MessageKeys.GUI_ADMIN_KEY_MANAGER_NAME, MessageKeys.GUI_ADMIN_KEY_MANAGER_LORE) {
             SlateAPI.guiService()?.openGui(it, KeyManagerGui())
-        })
-        slot(14, managerTile(Material.GOLD_INGOT, MessageKeys.GUI_ADMIN_CURRENCY_MANAGER_NAME, MessageKeys.GUI_ADMIN_CURRENCY_MANAGER_LORE) {
-            SlateAPI.guiService()?.openGui(it, CurrencyManagerGui())
         })
         slot(16, managerTile(Material.LODESTONE, MessageKeys.GUI_ADMIN_ANCHOR_MANAGER_NAME, MessageKeys.GUI_ADMIN_ANCHOR_MANAGER_LORE) {
             SlateAPI.guiService()?.openGui(it, AnchorManagerGui())

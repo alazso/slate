@@ -29,16 +29,6 @@ database:
   poolSize: 10
   connectionTimeoutMs: 30000
 
-cluster:
-  redis:
-    enabled: false
-    host: localhost
-    port: 6379
-    password: ""
-    database: 0
-    lockTtlMs: 5000
-    acquireTimeoutMs: 5000
-
 currency:
   # auto or vault, both with the same result: Slate uses Vault when vault.enabled is true and an
   # economy plugin is registered with Vault, and no economy otherwise.

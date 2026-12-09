@@ -6,6 +6,8 @@ import javax.sql.DataSource
 /**
  * Migration resources are immutable once shipped and applied.
  * Any schema change must be introduced in a new V### migration file.
+ * V007 creates currency tables that no code reads; it stays listed so that the highest
+ * recorded version is 7 on both fresh and existing databases.
  */
 object MigrationRunner {
     fun runMigrations(dataSource: DataSource, dialect: Dialect) {

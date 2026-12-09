@@ -10,7 +10,6 @@ object SlatePermissions {
     const val PLAYER_HISTORY = "slate.player.history"
     const val PLAYER_PITY = "slate.player.pity"
     const val PLAYER_KEYS = "slate.player.keys"
-    const val PLAYER_CURRENCY_BALANCE = "slate.player.currency.balance"
     const val ANIMATION_SKIP = "slate.animation.skip"
 
     const val PREVIEW_CRATE_PREFIX = "slate.preview."
@@ -21,14 +20,6 @@ object SlatePermissions {
     const val ADMIN_HEALTH = "slate.admin.health"
     const val ADMIN_RELOAD = "slate.admin.reload"
     const val ADMIN_AUDIT = "slate.admin.audit"
-    const val ADMIN_CURRENCY = "slate.admin.currency"
-    const val ADMIN_CURRENCY_LIST = "slate.admin.currency.list"
-    const val ADMIN_CURRENCY_PROVIDERS = "slate.admin.currency.providers"
-    const val ADMIN_CURRENCY_BALANCE = "slate.admin.currency.balance"
-    const val ADMIN_CURRENCY_GIVE = "slate.admin.currency.give"
-    const val ADMIN_CURRENCY_TAKE = "slate.admin.currency.take"
-    const val ADMIN_CURRENCY_SET = "slate.admin.currency.set"
-    const val ADMIN_CURRENCY_HISTORY = "slate.admin.currency.history"
 
     const val ADMIN_KEY_GIVE = "slate.admin.key.give"
     const val ADMIN_KEY_TAKE = "slate.admin.key.take"

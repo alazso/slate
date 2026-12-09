@@ -1,7 +1,5 @@
 package so.alaz.slate.economy
 
-import so.alaz.slate.currency.domain.CurrencyAccount
-import so.alaz.slate.currency.domain.CurrencyAmount
 
 data class EconomyCurrency(
     val id: String,

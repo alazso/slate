@@ -6,7 +6,6 @@ import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.util.Locale
 import so.alaz.slate.config.CurrencyFormatConfig
-import so.alaz.slate.currency.domain.CurrencyAmount
 
 class EconomyCurrencyFormatter(
     private val config: CurrencyFormatConfig,

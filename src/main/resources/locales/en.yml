@@ -99,23 +99,6 @@ messages:
       clear_confirm_required: "<red>Safety check: add --confirm to run this command.</red>"
       virtual_received: "<green>Received {amount} virtual key(s) for {crate}.</green>"
 
-    currency:
-      unknown_provider: "<red>Unknown currency provider '{provider}'.</red>"
-      unknown_currency: "<red>Unknown currency '{currency}'.</red>"
-      invalid_amount: "<red>Amount is invalid.</red>"
-      invalid_target: "<red>Couldn't resolve that target player or UUID.</red>"
-      balance_result: "<green>{player}</green> <gray>{currency} balance:</gray> <yellow>{balance}</yellow>"
-      give_success: "<green>Granted {amount} {currency} to {player}.</green>"
-      take_success: "<green>Removed {amount} {currency} from {player}.</green>"
-      set_success: "<green>Set {currency} for {player} to {amount}.</green>"
-      insufficient_funds: "<yellow>Insufficient funds for this operation.</yellow>"
-      provider_unavailable: "<red>Provider '{provider}' is unavailable.</red>"
-      transaction_failed: "<red>Currency transaction failed:</red> <gray>{error}</gray>"
-      history_empty: "<yellow>No currency transactions found.</yellow>"
-      history_line: "<gray>{id}</gray> <dark_gray>|</dark_gray> <gray>{type}</gray> <dark_gray>|</dark_gray> <gray>{currency}</gray> <dark_gray>|</dark_gray> <gray>{amount}</gray> <dark_gray>|</dark_gray> <gray>{status}</gray>"
-      provider_list: "<green>Currency providers:</green> <gray>{providers}</gray>"
-      currency_list: "<green>Currencies:</green> <gray>{currencies}</gray>"
-
     player_keys:
       total: "<green>Your virtual keys: {total}</green> <dark_gray>|</dark_gray> <gray>{body}</gray>"
       single: "<green>{crate}</green> <gray>virtual keys: {amount}</gray>"
@@ -148,7 +131,7 @@ messages:
       row: "<gray>{operationId} crate={crate} state={state} prize={prize} err={error}</gray>"
 
     session:
-      summary: "<green>Session:</green> <gray>pluginScopeActive=true, operations are coordinated by local+cluster locks.</gray>"
+      summary: "<green>Session:</green> <gray>pluginScopeActive=true, operations are coordinated by local locks.</gray>"
 
     crate:
       chances_header: "<green>Chance table for '{crate}'</green> <gray>| Mode: {mode} | Layout: {structure} | Total: {total}</gray>"
@@ -411,9 +394,6 @@ messages:
       key_manager:
         name: "<yellow>Key Manager</yellow>"
         lore: "<gray>Give, take, set or clear keys.</gray>\n<dark_gray>Click to open</dark_gray>"
-      currency_manager:
-        name: "<yellow>Currency Manager</yellow>"
-        lore: "<gray>Adjust currency balances.</gray>\n<dark_gray>Click to open</dark_gray>"
       anchor_manager:
         name: "<aqua>Anchor Manager</aqua>"
         lore: "<gray>Browse, teleport to, or remove anchors.</gray>\n<dark_gray>Click to open</dark_gray>"
@@ -470,37 +450,6 @@ messages:
         name: "<aqua>Balance</aqua>"
         lore: "<gray>{player} on {crate}</gray>\n<yellow>{amount}</yellow> virtual key(s)"
       result: "<green>{action}:</green> <gray>{result}</gray>"
-
-    currency_manager:
-      title: "<gold>Currency Manager</gold>"
-      provider:
-        name: "<yellow>Provider: {provider}</yellow>"
-        lore: "<gray>Click to cycle providers.</gray>"
-      currency:
-        name: "<yellow>Currency: {currency}</yellow>"
-        lore: "<gray>Click to cycle currencies.</gray>"
-      player:
-        name: "<yellow>Player: {player}</yellow>"
-        lore: "<gray>Click to enter player name in chat.</gray>"
-      give:
-        name: "<green>Give Currency</green>"
-        lore: "<gray>Click then type an amount.</gray>"
-      take:
-        name: "<yellow>Take Currency</yellow>"
-        lore: "<gray>Click then type an amount.</gray>"
-      set:
-        name: "<gold>Set Balance</gold>"
-        lore: "<gray>Click then type an amount.</gray>"
-      balance:
-        name: "<aqua>Balance</aqua>"
-        lore: "<gray>{player}'s {currency} on {provider}</gray>\n<yellow>{balance}</yellow>"
-      result: "<green>{action}:</green> <gray>{result}</gray>"
-      no_provider:
-        name: "<red>No economy providers</red>"
-        lore: "<gray>Install Vault with an economy plugin and set currency.vault.enabled to true in config.yml.</gray>"
-      no_currency:
-        name: "<red>No currencies for {provider}</red>"
-        lore: "<gray>Install Vault with an economy plugin and set currency.vault.enabled to true in config.yml.</gray>"
 
     anchor_manager:
       title: "<gold>Anchor Manager</gold>"

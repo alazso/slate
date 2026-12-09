@@ -5,9 +5,9 @@ import java.math.RoundingMode
 import java.util.UUID
 import net.milkbowl.vault.economy.Economy
 import org.bukkit.Server
-import so.alaz.slate.currency.domain.CurrencyAccount
-import so.alaz.slate.currency.domain.CurrencyAccountType
-import so.alaz.slate.currency.domain.CurrencyAmount
+import so.alaz.slate.economy.CurrencyAccount
+import so.alaz.slate.economy.CurrencyAccountType
+import so.alaz.slate.economy.CurrencyAmount
 import so.alaz.slate.economy.EconomyBalanceResult
 import so.alaz.slate.economy.EconomyContext
 import so.alaz.slate.economy.EconomyCurrency

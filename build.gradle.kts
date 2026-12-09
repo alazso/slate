@@ -44,7 +44,6 @@ dependencies {
     implementation(libs.sqlite)
     implementation(libs.postgres)
     implementation(libs.bstats)
-    implementation(libs.jedis)
     compileOnly(libs.placeholderapi)
     compileOnly(libs.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
@@ -136,7 +135,6 @@ tasks {
         relocate("com.zaxxer.hikari", "so.alaz.slate.libs.hikari")
         relocate("org.postgresql", "so.alaz.slate.libs.postgresql")
         relocate("org.bstats", "so.alaz.slate.libs.bstats")
-        relocate("redis.clients", "so.alaz.slate.libs.redis")
     }
 
     named("jar") {

@@ -182,7 +182,7 @@ class RewardEditorGui(
         GuiSounds.denied(context.player)
         CommandMessages.raw(
             context.player,
-            "<yellow>Currency grants are configured via the YAML <gray>prizes.{id}.grants:</gray> list. Add them in /sla currency or edit the file directly.</yellow>",
+            "<yellow>Currency grants are configured via the YAML <gray>prizes.{id}.grants:</gray> list. Edit the file directly.</yellow>",
             withPrefix = true,
         )
     }

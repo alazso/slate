@@ -7,8 +7,8 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 ## Done
 
 - Paper 26.1+ plugin scaffold with generated plugin metadata, Java 25/Kotlin 25 build targets, shaded runtime dependencies, and Folia support flag.
-- Core plugin boot wiring for config, locale/message service, storage, crate manager, key service, opening service, anchor service, listener registration, Redis coordination, and `SlateAPI`.
-- Root config loading and validation for database, Redis, and bulk-open settings.
+- Core plugin boot wiring for config, locale/message service, storage, crate manager, key service, opening service, anchor service, listener registration, and `SlateAPI`.
+- Root config loading and validation for database and bulk-open settings.
 - Crate YAML loading with validation, filename-derived ids, optional recursive scanning, and last-known-good retention on reload failures.
 - Persistent SQLite/PostgreSQL storage mappings for virtual keys, pity, cooldowns, open logs, pending prizes, crate anchors, and open-operation audit records.
 - Dialect-specific SQL migrations through `V004`, including recovery for older V001 databases that are missing later core tables.
@@ -97,10 +97,8 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 ### Reliability, Testing, And Release Readiness
 
 - Add PostgreSQL integration coverage for migrations and `ExposedStorage`; SQLite is tested, but PostgreSQL is only represented by SQL/resources and shared Exposed mappings.
-- Add Redis coordination tests around lock acquisition, timeout, release token safety, and behavior when acquisition fails.
 - Add a real server smoke-test path for Paper/Purpur/Folia command registration and plugin startup, ideally CI-backed.
 - Add tests for pending reward claim edge cases: missing crate/prize, mixed deliverable and undeliverable queues, and command/message placeholder rendering on claim.
 - Add integration tests or explicit compatibility documentation for reflected external item providers.
-- Decide the cluster story beyond open locks: whether anchors, reloads, cache invalidation, and pending-claim behavior need Redis pub/sub or another coordination layer.
 - Define public API stability for `SlateAPI`, events, and storage-facing contracts before other plugins depend on them.
 - Define release readiness: minimum supported Paper/Purpur/Folia versions, CI matrix, manual smoke checklist, and compatibility policy for optional item-provider integrations.

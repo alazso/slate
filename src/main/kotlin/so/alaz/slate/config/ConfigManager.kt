@@ -3,7 +3,6 @@ package so.alaz.slate.config
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.plugin.java.JavaPlugin
 
@@ -67,15 +66,6 @@ class ConfigManager(
                 password = yaml.getString("database.password", "").orEmpty(),
                 poolSize = yaml.getInt("database.poolSize", 10),
                 connectionTimeout = yaml.getLong("database.connectionTimeoutMs", 30_000L).milliseconds,
-            ),
-            cluster = ClusterConfig(
-                redisEnabled = yaml.getBoolean("cluster.redis.enabled", false),
-                redisHost = yaml.getString("cluster.redis.host", "localhost").orEmpty(),
-                redisPort = yaml.getInt("cluster.redis.port", 6379),
-                redisPassword = yaml.getString("cluster.redis.password", "").orEmpty(),
-                redisDatabase = yaml.getInt("cluster.redis.database", 0),
-                redisLockTtl = yaml.getLong("cluster.redis.lockTtlMs", 5_000L).milliseconds.takeIf { it.isPositive() } ?: 5.seconds,
-                redisAcquireTimeout = yaml.getLong("cluster.redis.acquireTimeoutMs", 5_000L).milliseconds.takeIf { it.isPositive() } ?: 5.seconds,
             ),
             currency = parseCurrencyConfig(yaml),
         )

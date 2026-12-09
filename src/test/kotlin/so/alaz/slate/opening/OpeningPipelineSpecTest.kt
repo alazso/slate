@@ -25,7 +25,7 @@ import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.Prize
-import so.alaz.slate.currency.domain.CurrencyAmount
+import so.alaz.slate.economy.CurrencyAmount
 import so.alaz.slate.economy.EconomyBalanceResult
 import so.alaz.slate.economy.SlateEconomyService
 import so.alaz.slate.key.KeyService
@@ -121,14 +121,14 @@ class OpeningPipelineSpecTest {
         val economy = mockk<SlateEconomyService>()
         coEvery { keyService.countKeys(player, any(), KeyType.Virtual) } returns 100
         coEvery { storage.getCooldown(any(), any()) } returns null
-        coEvery { economy.getBalance(any(), "slate", "coins") } returns EconomyBalanceResult.Success(
+        coEvery { economy.getBalance(any(), "vault", "coins") } returns EconomyBalanceResult.Success(
             CurrencyAmount.ofMinorUnits(450),
         )
 
         val pipeline = pipeline(storage, keyService, economy = economy)
         val crate = baseCrate(requiredKeys = 1).copy(
             costs = listOf(
-                CrateCost.CurrencyCost(provider = "slate", currency = "coins", amount = CurrencyAmount.ofMinorUnits(100)),
+                CrateCost.CurrencyCost(provider = "vault", currency = "coins", amount = CurrencyAmount.ofMinorUnits(100)),
             ),
         )
         val max = pipeline.maxAffordable(player, crate, cap = 100)
