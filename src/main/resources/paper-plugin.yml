@@ -3,6 +3,7 @@ name: Slate
 version: "${version}"
 main: so.alaz.slate.SlatePlugin
 bootstrapper: so.alaz.slate.SlateBootstrap
+loader: so.alaz.slate.RuntimeLibrariesLoader
 api-version: "26.1"
 authors:
   - Alazso

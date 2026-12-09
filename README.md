@@ -32,6 +32,8 @@ Build outputs:
 
 - `build/libs/slate-<version>.jar`: the shaded plugin jar to install, with `<version>` taken from `gradle.properties`
 
+The jar does not bundle HikariCP or the SQLite, PostgreSQL, MySQL and MariaDB JDBC drivers. Paper downloads them from its Maven Central mirror into the server's `libraries` folder the first time it loads Slate, so that first start needs internet access.
+
 ## Local server smoke tests
 
 ```powershell

@@ -18,6 +18,15 @@ coverage {
     minimum.set("0.28".toBigDecimal())
 }
 
+paperPlugin {
+    runtimeLibrary(alaz.hikari)
+    runtimeLibrary(alaz.sqlite.jdbc)
+    runtimeLibrary(alaz.postgresql.jdbc)
+    runtimeLibrary(alaz.mysql.connector)
+    runtimeLibrary(alaz.mariadb.jdbc)
+    generateLoader.set(true)
+}
+
 dependencies {
     compileOnly(libs.paper.api)
     testImplementation(libs.paper.api)
@@ -36,11 +45,7 @@ dependencies {
     implementation(libs.exposed.kotlin.datetime) {
         exclude(group = "org.slf4j")
     }
-    implementation(alaz.hikari) {
-        exclude(group = "org.slf4j")
-    }
-    implementation(alaz.sqlite.jdbc)
-    implementation(alaz.postgresql.jdbc)
+    compileOnly(alaz.hikari)
     compileOnly(alaz.placeholderapi)
     compileOnly(alaz.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
@@ -51,6 +56,9 @@ dependencies {
     testRuntimeOnly(alaz.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }
+
+    testImplementation(alaz.hikari)
+    testRuntimeOnly(alaz.sqlite.jdbc)
 
     testImplementation(alaz.junit.jupiter)
     testRuntimeOnly(alaz.junit.platform.launcher)

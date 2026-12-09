@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `currency.default-provider` accepts `auto` or `vault`, and `currency.default-currency` defaults to `money`.
 - Crate currency costs and rewards must use the `vault` or `default` provider.
 - `/slate debug integrations` lists every optional dependency declared in `paper-plugin.yml`.
+- The plugin jar no longer bundles HikariCP or the SQLite and PostgreSQL drivers. Paper downloads HikariCP and the SQLite, PostgreSQL, MySQL and MariaDB drivers from its Maven Central mirror the first time it loads Slate, so that first start needs internet access. The jar shrinks from 28.5 MB to about 11 MB.
 
 ### Removed
 

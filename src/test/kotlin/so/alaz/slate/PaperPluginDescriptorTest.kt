@@ -1,5 +1,6 @@
 package so.alaz.slate
 
+import io.papermc.paper.plugin.loader.PluginLoader
 import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.Path
@@ -25,10 +26,16 @@ class PaperPluginDescriptorTest {
         assertEquals("\${version}", descriptor["version"])
         assertEquals("26.1", descriptor["api-version"])
         assertEquals(listOf("Alazso"), descriptor["authors"])
-        listOf("main", "bootstrapper").forEach { key ->
+        listOf("main", "bootstrapper", "loader").forEach { key ->
             val className = descriptor[key] as String
             assertNotNull(Class.forName(className, false, javaClass.classLoader), "$key class $className")
         }
+    }
+
+    @Test
+    fun `loader is a Paper plugin loader`() {
+        val loader = Class.forName(descriptor["loader"] as String, false, javaClass.classLoader)
+        assertTrue(PluginLoader::class.java.isAssignableFrom(loader), "${loader.name} implements PluginLoader")
     }
 
     @Test

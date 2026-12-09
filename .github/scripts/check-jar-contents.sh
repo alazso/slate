@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Lists the entries of a plugin jar and fails when it bundles a package that must be relocated under
-# so/alaz/slate/libs/ or left to the server, or holds more than one copy of a file that must be unique.
+# so/alaz/slate/libs/, left to the server or downloaded by Paper as a runtime library, or holds more than one
+# copy of a file that must be unique.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -22,6 +23,11 @@ forbidden_prefixes=(
   org/bstats/
   dev/faststats/
   org/slf4j/
+  com/zaxxer/
+  org/sqlite/
+  org/postgresql/
+  com/mysql/
+  org/mariadb/
 )
 
 # Entry names that may appear at most once.
