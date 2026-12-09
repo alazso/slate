@@ -30,7 +30,7 @@ import so.alaz.slate.player.PityProgressEntry
 /**
  * Crate Detail menu — opened when the player clicks a crate tile in `CrateMenuGui`.
  *
- * Implements GUI-REFACTOR.md §2:
+ * Layout:
  *   - Slot 4: crate icon with full info lore
  *   - Slot 10: preview rewards
  *   - Slot 12: dynamic open button (state-aware material/lore)

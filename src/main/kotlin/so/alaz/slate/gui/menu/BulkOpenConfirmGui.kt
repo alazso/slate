@@ -21,7 +21,7 @@ import so.alaz.slate.opening.OpenPreflightResult
 /**
  * Bulk Open confirmation — opened by shift-clicking the Open tile in Crate Detail.
  *
- * Implements GUI-REFACTOR.md §7:
+ * Layout:
  *   - Row 0 slot 4: crate header with per-open cost + maximum affordable amount
  *   - Row 1: amount buttons (1, 3, 5, 10, MAX) — each pre-flighted via OpenService so blocked amounts grey out
  *   - Row 2 slot 13: back arrow

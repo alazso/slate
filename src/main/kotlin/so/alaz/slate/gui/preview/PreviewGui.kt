@@ -23,7 +23,7 @@ import so.alaz.slate.util.ComponentUtil
 /**
  * Preview GUI — opened from `/crates preview <crate>` or from the Crate Detail "Preview Rewards" tile.
  *
- * Implements GUI-REFACTOR.md §3:
+ * Layout:
  *   - 7×3 reward grid in the inner rows
  *   - Slot 4: crate header info
  *   - Slot 45: sort cycle (4 modes: weight, chance low→high, tier, alphabetical)

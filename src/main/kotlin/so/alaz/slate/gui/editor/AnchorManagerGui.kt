@@ -21,7 +21,7 @@ import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
 
 /**
- * Admin Anchor Manager — GUI-REFACTOR.md §14.
+ * Admin Anchor Manager.
  *
  *   - Slot 4: refresh tile (warms the anchor cache from storage)
  *   - Slots 10..34: anchor tiles

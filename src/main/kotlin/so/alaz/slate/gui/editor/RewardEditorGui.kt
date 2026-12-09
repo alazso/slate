@@ -21,7 +21,7 @@ import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
 
 /**
- * Reward Editor — GUI-REFACTOR.md §11.
+ * Reward Editor.
  *
  * 5-row layout:
  *   - Row 0 (slot 4): prize header

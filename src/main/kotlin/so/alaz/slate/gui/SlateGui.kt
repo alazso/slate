@@ -57,20 +57,6 @@ abstract class SlateGui(
         slotMap[index] = slot
     }
 
-    fun slot(x: Int, y: Int, slot: GuiSlot?) {
-        require(x in 0..8) { "x must be between 0 and 8" }
-        require(y in 0 until rows) { "y must be between 0 and ${rows - 1}" }
-        slot((y * 9) + x, slot)
-    }
-
-    fun region(xs: IntRange, ys: IntRange, slotFactory: (index: Int) -> GuiSlot?) {
-        ys.forEach { y ->
-            xs.forEach { x ->
-                slot(x, y, slotFactory((y * 9) + x))
-            }
-        }
-    }
-
     protected fun slots(): Array<GuiSlot?> = slotMap.copyOf()
 
     protected fun fillEmptySlots(slotFactory: (index: Int) -> GuiSlot?) {
@@ -120,21 +106,6 @@ abstract class SlateGui(
     protected fun clearSlots() {
         for (index in slotMap.indices) {
             slotMap[index] = null
-        }
-    }
-
-    suspend fun applyAnimatedFrame(
-        player: Player,
-        session: GuiSession,
-        scheduler: PlatformScheduler,
-        step: Int,
-    ) {
-        slots().forEachIndexed { index, guiSlot ->
-            val animated = guiSlot as? AnimatedSlot ?: return@forEachIndexed
-            val frame = animated.frameAt(step) ?: return@forEachIndexed
-            runGlobal(scheduler) {
-                session.inventory.setItem(index, frame)
-            }
         }
     }
 

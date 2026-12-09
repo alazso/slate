@@ -1,6 +1,5 @@
 package so.alaz.slate.probability
 
-import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.Prize
 
 enum class SelectionMode {
@@ -62,6 +61,3 @@ data class SelectionRoll(
     val table: ProbabilityTable,
     val prize: Prize?,
 )
-
-fun CrateDefinition.isTieredWeighted(): Boolean =
-    selection.mode == SelectionMode.WEIGHTED && selection.structure == SelectionStructure.TIERS

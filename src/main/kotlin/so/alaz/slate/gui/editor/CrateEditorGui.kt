@@ -22,7 +22,7 @@ import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
 
 /**
- * Crate Editor — GUI-REFACTOR.md §10.
+ * Crate Editor.
  *
  * 6-row layout:
  *   - Row 0 (slot 4): crate header

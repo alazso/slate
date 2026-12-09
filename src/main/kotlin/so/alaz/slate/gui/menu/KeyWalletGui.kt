@@ -19,7 +19,7 @@ import so.alaz.slate.player.KeyWalletEntry
 /**
  * Key Wallet — opened from the Main Menu "My Keys" button.
  *
- * Implements GUI-REFACTOR.md §4:
+ * Layout:
  *   - Slot 4: player head summary
  *   - Slots 10..25: per-crate key entries (stack size = virtual count, enchant glint when openable)
  *   - Slot 26: filter toggle (all crates vs only crates the player holds keys for)

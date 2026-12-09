@@ -88,12 +88,10 @@ object MessageKeys {
     const val RESTORE_SQLITE_ONLY = "messages.chat.restore.sqlite_only"
     const val RESTORE_BACKUP_MISSING = "messages.chat.restore.backup_missing"
     const val RESTORE_COMPLETE = "messages.chat.restore.complete"
-    const val MIGRATE_DRY_RUN = "messages.chat.migrate.dry_run"
     const val AUDIT_LOADING = "messages.chat.audit.loading"
     const val AUDIT_EMPTY = "messages.chat.audit.empty"
     const val AUDIT_HEADER = "messages.chat.audit.header"
     const val AUDIT_ROW = "messages.chat.audit.row"
-    const val SESSION_SUMMARY = "messages.chat.session.summary"
 
     const val HEALTH_SUMMARY = "messages.chat.health.summary"
     const val VERSION = "messages.chat.version.value"

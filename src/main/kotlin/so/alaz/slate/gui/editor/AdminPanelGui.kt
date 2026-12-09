@@ -18,7 +18,7 @@ import so.alaz.slate.message.MessageKeys
 /**
  * Admin Panel — opened via `/sla editor`.
  *
- * Implements GUI-REFACTOR.md §8:
+ * Layout:
  *   - Slot 4: Slate header showing plugin metadata
  *   - Row 1: managers (Crate / Key / Anchor)
  *   - Row 3: ops (Health / Debug / Reload / Backup) — each invokes real services through AdminActions

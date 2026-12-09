@@ -71,9 +71,7 @@ object SlatePermissions {
     const val TIER_INFO = "slate.tier.info"
     const val TIER_REWARDS = "slate.tier.rewards"
     const val ADMIN_PROBABILITY = "slate.admin.probability"
-    const val ADMIN_SESSION = "slate.admin.session"
     const val ADMIN_PITY = "slate.admin.pity"
-    const val ADMIN_MIGRATE = "slate.admin.migrate"
     const val ADMIN_BACKUP = "slate.admin.backup"
     const val ADMIN_RESTORE = "slate.admin.restore"
 }

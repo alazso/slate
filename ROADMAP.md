@@ -16,7 +16,7 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 - Reward item delivery for vanilla and reflected external providers: Nexo, CraftEngine, Oraxen, ItemsAdder, and MMOItems.
 - Opening pipeline with idempotent operation records, fresh per-command batch request ids, amount-aware key consumption/failure reasons, cooldown/max-pulls/world checks, events, pity handling, item/command/message delivery, pending-prize queueing, and open history logging.
 - Player commands for crate list, preview, open, claim, locate, history, pity, and key balances.
-- Admin commands for help, health, version, reload, key mutation, anchor set/remove/list, probability inspection and mutation, debug utilities, audit listing, backup, restore, migration status, session info, and pity management.
+- Admin commands for help, health, version, reload, key mutation, anchor set/remove/list, probability inspection and mutation, debug utilities, audit listing, backup, restore, and pity management.
 - `README.md` and `COMMANDS.md` command references aligned with the registered `/slate`/`/sla`, `/crates`, and `/keys` command surface.
 - Removed unused, unregistered `PendingCommand` and `StubCommand`; `/crates claim` remains the implemented pending-reward claim path.
 - First-pass quick-hit stub wiring for anchor teleport/cache refresh and crate/player/eligibility debug diagnostics.

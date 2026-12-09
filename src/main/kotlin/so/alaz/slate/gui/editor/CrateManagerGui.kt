@@ -21,7 +21,7 @@ import so.alaz.slate.item.visualStackForCrateKey
 import so.alaz.slate.message.MessageKeys
 
 /**
- * Admin Crate Manager — GUI-REFACTOR.md §9.
+ * Admin Crate Manager.
  *
  *   - 7×3 paginated crate tiles
  *   - left-click: open editor / right-click: clone (prompts new id) / shift+right-click: delete (prompts confirm)

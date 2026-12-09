@@ -70,7 +70,7 @@ Admin commands:
 - `/sla reward weight|chance|tier ...`
 - `/sla tier list|create|delete|rename|weight|info|rewards ...`
 - `/sla debug helditem|key|crate|player|eligibility|placeholder|database|scheduler|integrations|dump|toggle`
-- `/sla session`, `/sla pity get|reset ...`, `/sla migrate`, `/sla backup`, `/sla restore <backupFile>`, `/sla audit [limit]`
+- `/sla pity get|reset ...`, `/sla backup`, `/sla restore <backupFile>`, `/sla audit [limit]`
 
 See `COMMANDS.md` for the full command, flag, and permission reference.
 

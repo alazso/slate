@@ -19,7 +19,7 @@ import so.alaz.slate.player.PityProgressEntry
 /**
  * Pity Progress menu — opened from the Main Menu pity button.
  *
- * Implements GUI-REFACTOR.md §6:
+ * Layout:
  *   - Slot 4: info book explaining what pity is
  *   - Slots 10..25: per-crate pity tiles with ASCII progress bar, stack-size = current count, glint when near guarantee
  *   - Slot 31: back arrow

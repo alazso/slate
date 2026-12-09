@@ -20,7 +20,7 @@ import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
 
 /**
- * Admin Key Manager — GUI-REFACTOR.md §12.
+ * Admin Key Manager.
  *
  *   - Slot 10: player selector (chat prompt for name, resolved via CommandTargetResolver)
  *   - Slot 12: crate selector (left-click cycles forwards, right-click cycles backwards)

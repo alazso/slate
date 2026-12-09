@@ -22,7 +22,7 @@ import so.alaz.slate.storage.OpenHistoryEntry
 /**
  * Open History menu — opened from the Main Menu "Open History" button or `/crates history`.
  *
- * Implements GUI-REFACTOR.md §5:
+ * Layout:
  *   - Slots 10..34: history entries (newest first), rendered using the prize's actual item
  *   - Slot 45: crate filter cycle (All Crates / each crate that appears in history)
  *   - Slots 48/49/50: prev/page/next

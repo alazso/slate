@@ -34,13 +34,6 @@ data class OpenOperationCreate(
     val keyType: KeyType,
 )
 
-data class OpenOperationStep(
-    val operationId: String,
-    val state: OpenOperationState,
-    val message: String?,
-    val createdAt: Instant,
-)
-
 data class OpenHistoryEntry(
     val crateId: String,
     val prizeId: String,

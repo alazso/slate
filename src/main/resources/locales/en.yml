@@ -121,17 +121,11 @@ messages:
       backup_missing: "<red>Backup file not found: {file}</red>"
       complete: "<green>Database restored from</green> <gray>{file}</gray> <yellow>(restart plugin/server to ensure clean handles)</yellow>"
 
-    migrate:
-      dry_run: "<green>Migration dry-run:</green> <gray>Migrations are applied automatically on startup. Current schema includes open operation ledger tables (V004).</gray>"
-
     audit:
       loading: "<gray>Loading audit operations...</gray>"
       empty: "<yellow>No open operations found.</yellow>"
       header: "<green>Recent operations ({count}):</green>"
       row: "<gray>{operationId} crate={crate} state={state} prize={prize} err={error}</gray>"
-
-    session:
-      summary: "<green>Session:</green> <gray>pluginScopeActive=true, operations are coordinated by local locks.</gray>"
 
     crate:
       chances_header: "<green>Chance table for '{crate}'</green> <gray>| Mode: {mode} | Layout: {structure} | Total: {total}</gray>"

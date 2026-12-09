@@ -116,10 +116,8 @@ Aggregate access accepted by this namespace:
 
 | Command | Permission | Status |
 |---|---|---|
-| `/sla session` | `slate.admin.session` | Shows basic session/coordination status. |
 | `/sla pity get <player> <crate>` | `slate.admin.pity` | Reads stored pity count for target player/crate. |
 | `/sla pity reset <player> <crate>` | `slate.admin.pity` | Resets pity count to 0 for target player/crate. |
-| `/sla migrate` | `slate.admin.migrate` | Shows migration dry-run/status guidance (migrations are startup-applied). |
 | `/sla backup` | `slate.admin.backup` | Creates sqlite backup file under `plugins/Slate/backups`. |
 | `/sla restore <backupFile>` | `slate.admin.restore` | Restores sqlite database from backup file. |
 | `/sla audit [limit]` | `slate.admin.audit` | Lists recent operation-ledger state transitions. |
@@ -247,9 +245,7 @@ This is the current permission key set defined in `SlatePermissions`.
 | `slate.tier.info` |
 | `slate.tier.rewards` |
 | `slate.admin.probability` |
-| `slate.admin.session` |
 | `slate.admin.pity` |
-| `slate.admin.migrate` |
 | `slate.admin.backup` |
 | `slate.admin.restore` |
 

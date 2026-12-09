@@ -10,12 +10,10 @@ import so.alaz.slate.command.sub.DebugCommand
 import so.alaz.slate.command.sub.HealthCommand
 import so.alaz.slate.command.sub.HelpCommand
 import so.alaz.slate.command.sub.KeyCommand
-import so.alaz.slate.command.sub.MigrateCommand
 import so.alaz.slate.command.sub.PlayerKeysCommand
 import so.alaz.slate.command.sub.ReloadCommand
 import so.alaz.slate.command.sub.RewardProbabilityCommand
 import so.alaz.slate.command.sub.RestoreCommand
-import so.alaz.slate.command.sub.SessionCommand
 import so.alaz.slate.command.sub.TierProbabilityCommand
 import so.alaz.slate.command.sub.VersionCommand
 import so.alaz.slate.command.sub.AdminPityCommand
@@ -35,9 +33,7 @@ object SlateCommands {
                 .then(CrateProbabilityCommand.node())
                 .then(RewardProbabilityCommand.node())
                 .then(TierProbabilityCommand.node())
-                .then(SessionCommand.node())
                 .then(AdminPityCommand.node())
-                .then(MigrateCommand.node())
                 .then(BackupCommand.node())
                 .then(RestoreCommand.node())
                 .then(AuditCommand.node())

@@ -45,17 +45,6 @@ sealed interface EconomyMutationResult {
 
     data class UnknownCurrency(val providerId: String, val currencyId: String) : EconomyMutationResult
     data class ProviderUnavailable(val providerId: String, val message: String? = null) : EconomyMutationResult
-    data class UnsupportedOperation(val providerId: String, val message: String) : EconomyMutationResult
     data class Failed(val providerId: String, val message: String) : EconomyMutationResult
-}
-
-internal fun EconomyBalanceResult.isInsufficientFor(amount: CurrencyAmount): Boolean =
-    this is EconomyBalanceResult.Success && this.balance < amount
-
-internal fun EconomyBalanceResult.asFailureOrNull(): EconomyMutationResult? = when (this) {
-    is EconomyBalanceResult.Success -> null
-    is EconomyBalanceResult.UnknownCurrency -> EconomyMutationResult.UnknownCurrency(providerId, currencyId)
-    is EconomyBalanceResult.ProviderUnavailable -> EconomyMutationResult.ProviderUnavailable(providerId, message)
-    is EconomyBalanceResult.Failed -> EconomyMutationResult.Failed(providerId, message)
 }
 

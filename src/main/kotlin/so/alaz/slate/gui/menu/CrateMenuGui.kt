@@ -25,7 +25,7 @@ import so.alaz.slate.player.PityProgressEntry
 /**
  * Main player hub. Always reachable via `/crates menu`.
  *
- * Implements GUI-REFACTOR.md §1:
+ * Layout:
  *   - Info head (player skull) at slot 4 with key/lifetime/pending counts
  *   - 7×3 paginated crate grid at slots 10..16, 19..25, 28..34
  *   - Pagination arrows at slot 39/41 with a page indicator at slot 40
