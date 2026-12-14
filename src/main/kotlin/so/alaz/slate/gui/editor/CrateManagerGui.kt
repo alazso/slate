@@ -7,6 +7,7 @@ import org.bukkit.inventory.ItemStack
 import so.alaz.slate.admin.CrateAdminOperations
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
+import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateState
 import so.alaz.slate.gui.GuiClickContext
@@ -140,14 +141,17 @@ open class CrateManagerGui(
             meta.displayName(GuiText.component(MessageKeys.GUI_CRATE_MANAGER_CREATE_NAME))
             meta.lore(GuiText.lore(MessageKeys.GUI_CRATE_MANAGER_CREATE_LORE))
         }
-        return StaticSlot(item) { context ->
-            val raw = EditorPromptSupport.prompt(
-                context,
-                "Enter the id for the new crate (letters, numbers, _, -).",
-                SlateAPI.messageService(),
-            ) ?: return@StaticSlot
-            handleResult(context, CrateAdminOperations.createDefault(raw.trim()), "Create")
-        }
+        return StaticSlot(item) { context -> promptCreate(context) }
+    }
+
+    /** Prompts [context]'s player for the id of a new crate and creates it through [CrateAdminOperations.createDefault]. */
+    internal suspend fun promptCreate(context: GuiClickContext) {
+        val raw = EditorPromptSupport.prompt(
+            context,
+            "Enter the id for the new crate (letters, numbers, _, -).",
+            SlateAPI.messageService(),
+        ) ?: return
+        handleResult(context, CrateAdminOperations.createDefault(raw.trim()), "Create")
     }
 
     private fun validateTile(): StaticSlot {
@@ -239,6 +243,15 @@ open class CrateManagerGui(
             is CrateAdminOperations.Result.AlreadyExists -> {
                 GuiSounds.denied(context.player)
                 CommandMessages.raw(context.player, "<red>Crate '{id}' already exists.</red>", mapOf("id" to result.id), withPrefix = true)
+            }
+            is CrateAdminOperations.Result.DisallowedId -> {
+                GuiSounds.denied(context.player)
+                CommandMessages.raw(
+                    context.player,
+                    ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE,
+                    mapOf("crate" to result.id),
+                    withPrefix = true,
+                )
             }
             is CrateAdminOperations.Result.Missing -> {
                 GuiSounds.denied(context.player)

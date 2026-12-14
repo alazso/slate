@@ -12,6 +12,10 @@ import so.alaz.slate.crate.ReloadFileStatus
 internal object ProbabilityCommandSupport {
     private const val CRATE_FILE_SUFFIX = ".yml"
 
+    /** The refusal of a crate id that [isAllowedCrateId] rejects, a MiniMessage template with the id as `{crate}`. */
+    const val DISALLOWED_CRATE_ID_MESSAGE =
+        "<red>'{crate}' can't be a crate id: Slate skips crate files whose names start with a dot.</red>"
+
     data class SaveReloadResult(
         val success: Boolean,
         val message: String? = null,
@@ -41,6 +45,12 @@ internal object ProbabilityCommandSupport {
         }
         return candidates.firstOrNull { it.nameWithoutExtension.equals(crateId, ignoreCase = true) }
     }
+
+    /**
+     * Whether a new crate file may take the id [crateId]. An id that starts with a dot is refused, as the crate loader
+     * and [findCrateFile] skip a file whose name starts with one.
+     */
+    fun isAllowedCrateId(crateId: String): Boolean = !crateId.startsWith(".")
 
     private fun isCrateFileName(name: String): Boolean =
         !name.startsWith(".") && name.length > CRATE_FILE_SUFFIX.length &&

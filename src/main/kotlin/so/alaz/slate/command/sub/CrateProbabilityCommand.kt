@@ -14,6 +14,7 @@ import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bukkit.Bukkit
+import org.bukkit.command.CommandSender
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -134,6 +135,7 @@ object CrateProbabilityCommand {
                 Commands.argument("crate", StringArgumentType.word())
                     .executes { context ->
                         val crateId = StringArgumentType.getString(context, "crate")
+                        if (refuseDisallowedId(context.source.sender, crateId)) return@executes 0
                         val existing = ProbabilityCommandSupport.findCrateFile(crateId)
                         if (existing != null) {
                             CommandMessages.raw(context.source.sender, "<red>Crate '${crateId}' already exists.</red>")
@@ -174,6 +176,7 @@ object CrateProbabilityCommand {
                             .executes { context ->
                                 val sourceId = StringArgumentType.getString(context, "source")
                                 val targetId = StringArgumentType.getString(context, "target")
+                                if (refuseDisallowedId(context.source.sender, targetId)) return@executes 0
                                 val sourceFile = ProbabilityCommandSupport.findCrateFile(sourceId)
                                 if (sourceFile == null) {
                                     CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to sourceId))
@@ -212,6 +215,7 @@ object CrateProbabilityCommand {
                             .executes { context ->
                                 val oldId = StringArgumentType.getString(context, "old")
                                 val newId = StringArgumentType.getString(context, "new")
+                                if (refuseDisallowedId(context.source.sender, newId)) return@executes 0
                                 val file = ProbabilityCommandSupport.findCrateFile(oldId)
                                 if (file == null) {
                                     CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to oldId))
@@ -969,6 +973,16 @@ object CrateProbabilityCommand {
                     ),
             )
             .build()
+
+    /**
+     * Sends [sender] the refusal of [crateId] when [ProbabilityCommandSupport.isAllowedCrateId] rejects it, and returns
+     * whether it did.
+     */
+    private fun refuseDisallowedId(sender: CommandSender, crateId: String): Boolean {
+        if (ProbabilityCommandSupport.isAllowedCrateId(crateId)) return false
+        CommandMessages.raw(sender, ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE, mapOf("crate" to crateId))
+        return true
+    }
 
     private fun hasPermission(source: CommandSourceStack, permission: String): Boolean =
         source.sender.hasPermission(permission) ||

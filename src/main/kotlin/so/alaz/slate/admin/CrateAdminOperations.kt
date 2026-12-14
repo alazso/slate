@@ -22,6 +22,9 @@ object CrateAdminOperations {
     sealed class Result {
         data class Ok(val id: String) : Result()
         data class AlreadyExists(val id: String) : Result()
+
+        /** [id] is not one a new crate file may take, as [ProbabilityCommandSupport.isAllowedCrateId] decides. */
+        data class DisallowedId(val id: String) : Result()
         data class Missing(val id: String) : Result()
         data class ReloadFailed(val id: String, val reason: String?) : Result()
         data class IoFailed(val id: String, val cause: Throwable) : Result()
@@ -40,6 +43,7 @@ object CrateAdminOperations {
 
     fun createDefault(crateId: String): Result {
         if (crateId.isBlank()) return Result.IoFailed(crateId, IllegalArgumentException("blank id"))
+        if (!ProbabilityCommandSupport.isAllowedCrateId(crateId)) return Result.DisallowedId(crateId)
         val dir = cratesDir() ?: return Result.IoFailed(crateId, IllegalStateException("plugin not initialized"))
         if (ProbabilityCommandSupport.findCrateFile(crateId) != null) return Result.AlreadyExists(crateId)
         val file = File(dir, "${crateId}.yml")
@@ -65,6 +69,7 @@ object CrateAdminOperations {
 
     fun clone(sourceId: String, targetId: String): Result {
         if (targetId.isBlank()) return Result.IoFailed(targetId, IllegalArgumentException("blank id"))
+        if (!ProbabilityCommandSupport.isAllowedCrateId(targetId)) return Result.DisallowedId(targetId)
         val source = ProbabilityCommandSupport.findCrateFile(sourceId) ?: return Result.Missing(sourceId)
         if (ProbabilityCommandSupport.findCrateFile(targetId) != null) return Result.AlreadyExists(targetId)
         val targetFile = File(source.parentFile, "${targetId}.yml")
