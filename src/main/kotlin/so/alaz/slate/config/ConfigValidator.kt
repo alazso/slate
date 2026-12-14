@@ -32,11 +32,6 @@ class ConfigValidator {
             warnings += ValidationWarning(file.path, "id", "id does not match filename; filename will be used")
         }
 
-        val crateVersion = config.getInt("crate-version", 1)
-        if (crateVersion < 1) {
-            errors += ValidationError(file.path, "crate-version", "crate-version must be >= 1")
-        }
-
         val state = config.getString("state", "active")
         if (state !in setOf("active", "disabled", "hidden", "archived", "seasonal")) {
             errors += ValidationError(file.path, "state", "state must be active, disabled, hidden, archived, or seasonal")

@@ -5,6 +5,9 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.plugin.java.JavaPlugin
+import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.config.ConfigLoadException
+import so.alaz.taffy.config.ConfigLoader
 
 class ConfigManager(
     private val plugin: JavaPlugin,
@@ -13,10 +16,29 @@ class ConfigManager(
     private val configRef = AtomicReference(PluginConfig())
     val current: PluginConfig get() = configRef.get()
 
+    /**
+     * Loads `config.yml` through Taffy's [ConfigLoader]: a missing file is written from the jar, an older file is
+     * upgraded through [ConfigFileUpgrades] and gains every shipped key it lacks, with the previous file kept as
+     * `config.yml.v<N>.bak`, and a file newer than the shipped `config-version` is refused and left as it is. The
+     * settings in effect change only when the file loads and validates; otherwise the result holds the errors.
+     *
+     * An upgrade step that throws is also logged with its stack trace and reported under `config`.
+     */
+    @Synchronized
     fun load(): ValidationResult {
-        plugin.saveDefaultConfig()
-        val file = File(plugin.dataFolder, "config.yml")
-        val yaml = YamlConfiguration.loadConfiguration(file)
+        val file = File(plugin.dataFolder, ConfigLoader.FILE_NAME)
+        val yaml = try {
+            ConfigLoader(plugin.dataFolder.toPath(), { plugin.getResource(ConfigLoader.FILE_NAME) }, plugin.logger)
+                .upgrades(ConfigFileUpgrades.steps)
+                .refuseNewer()
+                .load()
+        } catch (failure: ConfigLoadException) {
+            val stepFailure = failure.cause as? RuntimeException
+            if (stepFailure != null) {
+                LogUtil.error("config", "Failed to upgrade ${file.path}", stepFailure)
+            }
+            return ValidationResult(listOf(ValidationError(file.path, "", failure.message.orEmpty())), emptyList())
+        }
         val result = validator.validate(file, yaml)
         if (result.isValid) {
             configRef.set(parsePluginConfig(yaml))

@@ -7,6 +7,7 @@ import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.crate.CrateDefinition
+import so.alaz.slate.crate.CrateFileUpgrades
 import so.alaz.slate.crate.ReloadFileStatus
 import so.alaz.slate.util.LogUtil
 
@@ -43,7 +44,7 @@ object CrateAdminOperations {
         if (ProbabilityCommandSupport.findCrateFile(crateId) != null) return Result.AlreadyExists(crateId)
         val file = File(dir, "${crateId}.yml")
         val yaml = YamlConfiguration().apply {
-            set("crate-version", 1)
+            set(CrateFileUpgrades.VERSION_KEY, CrateFileUpgrades.CURRENT_VERSION)
             set("name", crateId)
             set("selection.mode", "weighted")
             set("selection.structure", "flat")

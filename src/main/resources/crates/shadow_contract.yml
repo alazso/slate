@@ -1,6 +1,6 @@
 # Agency-pick demo crate — espionage / noir theme.
 id: shadow_contract
-crate-version: 1
+config-version: 1
 state: active
 language: en
 name: <gradient:#1f2937:#991b1b><bold>Shadow Contract</bold></gradient>

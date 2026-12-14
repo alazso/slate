@@ -40,6 +40,7 @@ object AdminActions {
 
     fun reload(): ReloadResult {
         val configResult = SlateAPI.configManager()?.reload()
+        configResult?.errors?.forEach(LogUtil::validationError)
         val summary = SlateAPI.crateManager()?.reload()
             ?: return ReloadResult(
                 success = false,

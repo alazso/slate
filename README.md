@@ -80,7 +80,7 @@ See `COMMANDS.md` for the full command, flag, and permission reference.
 
 ## Config versions
 
-- Root config now supports `config-version` (current `1`).
+- `config.yml` carries `config-version` (current `2`). An older file is upgraded when Slate loads it: it gains every new key with its comments, loses the retired `cluster.redis` section and `currency.ledger` setting, and the previous file is kept as `config.yml.v<N>.bak`. A file whose `config-version` is newer than the running build is refused and left as it is.
 - Root config includes `gui` settings (click cooldown, animation timeout, menu layout).
-- Crate files now support `crate-version` (current `1`), lifecycle/requirements, and optional `animation` / `preview` GUI sections.
+- Crate files carry `config-version` (current `1`), lifecycle/requirements, and optional `animation` / `preview` GUI sections. A crate file without `config-version` is upgraded before it is read, its `crate-version` key becomes `config-version`, and the previous file is kept as `<name>.yml.v0.bak` beside it. A crate file newer than the running build is refused and left as it is.
 - Probability editing commands remain file-backed (YAML is authoritative) and trigger a crate reload after each edit.

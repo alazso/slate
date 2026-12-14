@@ -21,7 +21,7 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 - Removed unused, unregistered `PendingCommand` and `StubCommand`; `/crates claim` remains the implemented pending-reward claim path.
 - First-pass quick-hit stub wiring for anchor teleport/cache refresh and crate/player/eligibility debug diagnostics.
 - Native crate-anchor display groups using Bukkit/Paper `TextDisplay` and `ItemDisplay`, managed through a shared display service/factory with PDC ownership tags, stale cleanup, reload handling, and Folia-aware scheduler boundaries.
-- Crate lifecycle/config foundation: `crate-version` and `config-version` parsing/validation, lifecycle states (`active`, `disabled`, `hidden`, `archived`, `seasonal`), centralized crate eligibility checks for open/list/preview paths, additive per-crate permission requirements, optional WorldGuard-backed region requirement abstraction, and YAML-authoritative probability edit guardrails with reload outcome enforcement.
+- Crate lifecycle/config foundation: `config-version` on `config.yml` and crate files, with older files upgraded on load (a `.bak` copy kept) and newer files refused, lifecycle states (`active`, `disabled`, `hidden`, `archived`, `seasonal`), centralized crate eligibility checks for open/list/preview paths, additive per-crate permission requirements, optional WorldGuard-backed region requirement abstraction, and YAML-authoritative probability edit guardrails with reload outcome enforcement.
 - Focused unit tests for storage persistence/migration behavior, opening behavior, open service, listeners, command registration/permissions/flags/target resolution, player key output, config validation, crate reload retention, crate display config parsing, key service behavior, probability calculations, messages/locales, item utilities, and weighted random selection.
 
 ## Todo
@@ -37,7 +37,6 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 
 ### Crate Configuration And Lifecycle
 
-- Add migration commands such as `/sla migrate configs` and `/sla migrate crate <crate>` for future schema revisions beyond the current `config-version: 1` and `crate-version: 1` baseline.
 - Revisit probability persistence architecture. Current policy keeps YAML authoritative with reload-enforced edits and archived-crate mutation blocking; storage-backed overrides remain deferred.
 - Expand WorldGuard integration beyond current optional allow/deny region checks (for example custom WG flags, anchor placement protections, and protected-area animation policies).
 

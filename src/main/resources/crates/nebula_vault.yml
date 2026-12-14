@@ -1,6 +1,6 @@
 # CSGO-scroll demo crate — void / end dimension theme.
 id: nebula_vault
-crate-version: 1
+config-version: 1
 state: active
 language: en
 name: <gradient:#7c3aed:#22d3ee><bold>Nebula Vault</bold></gradient>

@@ -23,7 +23,12 @@ import so.alaz.slate.probability.SelectionDefinition
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.config.ConfigLoadException
+import so.alaz.taffy.config.ConfigProblem
+import so.alaz.taffy.config.YamlFolder
 import so.alaz.taffy.platform.Durations
+
+private const val CRATE_FILE_SUFFIX = ".yml"
 
 class CrateManager(
     private val plugin: JavaPlugin,
@@ -38,79 +43,83 @@ class CrateManager(
 
     fun load(): ReloadSummary = reload()
 
+    /**
+     * Reads every crate file of the crates folder through [CrateFileUpgrades.folder], which upgrades a file older than
+     * [CrateFileUpgrades.CURRENT_VERSION] before it is parsed and refuses a newer one.
+     *
+     * A crate takes the id of its file name without the suffix, also in a subfolder, and every file of an id that more
+     * than one file gives fails. A file that fails keeps the crate it last loaded. The outcomes are keyed by the path
+     * of each file, as `File(cratesFolder, name).path` writes it. When the folder cannot be listed, the crates in
+     * effect stay and the outcome of the folder is [ReloadFileStatus.FAILED].
+     */
     fun reload(): ReloadSummary {
         val cratesDir = File(plugin.dataFolder, "crates").apply { mkdirs() }
-        val files = if (pluginConfigProvider().crateScanRecursive) {
-            cratesDir.walkTopDown().filter { it.isFile && it.extension.equals("yml", true) }.toList()
-        } else {
-            cratesDir.listFiles { file -> file.isFile && file.extension.equals("yml", true) }?.toList().orEmpty()
+        val results = mutableMapOf<String, ValidationResult>()
+        val parsed = sortedMapOf<String, CrateDefinition>()
+        val report = try {
+            CrateFileUpgrades.folder(cratesDir.toPath(), plugin.logger, pluginConfigProvider().crateScanRecursive, LogUtil::warn)
+                .loadReport { _, fileName, yaml ->
+                    val file = File(cratesDir, fileName)
+                    val crate = parseFile(file, crateIdOf(fileName), yaml, results)
+                    parsed[fileName] = crate
+                    YamlFolder.Parsed(crate, emptyList())
+                }
+        } catch (failure: ConfigLoadException) {
+            return folderUnreadable(cratesDir, failure.message.orEmpty())
         }
+
+        val failures = sortedMapOf<String, String>()
+        report.problems()
+            .filter { it.severity() == ConfigProblem.Severity.ERROR }
+            .forEach { problem ->
+                val name = problem.file() ?: return@forEach
+                failures.merge(name, problem.message().removePrefix("$name: ")) { first, next -> "$first; $next" }
+            }
+        val fileNames = (parsed.keys + failures.keys).toSortedSet()
+        fileNames.filter { it.endsWith(CRATE_FILE_SUFFIX, ignoreCase = true) }
+            .groupBy(::crateIdOf)
+            .filterValues { it.size > 1 }
+            .forEach { (id, names) ->
+                val line = "the crate id $id comes from more than one file (${names.joinToString(", ")}); " +
+                    "give each crate file its own name"
+                names.forEach { name ->
+                    parsed.remove(name)
+                    failures.merge(name, line) { own, duplicate -> "$own; $duplicate" }
+                }
+            }
 
         var filesUpdated = 0
         var filesRetained = 0
         var filesFailed = 0
-        val results = mutableMapOf<String, ValidationResult>()
         val fileOutcomes = mutableMapOf<String, ReloadFileOutcome>()
         val seenPaths = mutableSetOf<String>()
         val activeByFile = mutableMapOf<String, CrateDefinition>()
 
-        for (file in files) {
-            val filePath = file.path
+        for (fileName in fileNames) {
+            val filePath = File(cratesDir, fileName).path
             seenPaths += filePath
-            val yaml = YamlConfiguration.loadConfiguration(file)
-            val result = validator.validate(file, yaml)
-            results[filePath] = result
-            if (!result.isValid) {
-                val retained = lastKnownGoodByFile[filePath]
-                if (retained != null) {
-                    activeByFile[filePath] = retained
-                    filesRetained++
-                    fileOutcomes[filePath] = ReloadFileOutcome(
-                        status = ReloadFileStatus.RETAINED_LAST_GOOD,
-                        crateId = retained.id,
-                        details = result.errors.joinToString("; ") { it.message },
-                    )
-                } else {
-                    filesFailed++
-                    fileOutcomes[filePath] = ReloadFileOutcome(
-                        status = ReloadFileStatus.FAILED,
-                        details = result.errors.joinToString("; ") { it.message },
-                    )
-                }
+            val crate = parsed[fileName]
+            if (crate != null) {
+                lastKnownGoodByFile[filePath] = crate
+                activeByFile[filePath] = crate
+                filesUpdated++
+                fileOutcomes[filePath] = ReloadFileOutcome(status = ReloadFileStatus.UPDATED, crateId = crate.id)
                 continue
             }
-
-            runCatching { parseCrate(file, yaml) }
-                .onSuccess {
-                    lastKnownGoodByFile[filePath] = it
-                    activeByFile[filePath] = it
-                    filesUpdated++
-                    fileOutcomes[filePath] = ReloadFileOutcome(
-                        status = ReloadFileStatus.UPDATED,
-                        crateId = it.id,
-                    )
-                }
-                .onFailure { error ->
-                    if (error !is CrateConfigException) {
-                        LogUtil.error("reload", "Failed to parse crate file $filePath", error)
-                    }
-                    val retained = lastKnownGoodByFile[filePath]
-                    if (retained != null) {
-                        activeByFile[filePath] = retained
-                        filesRetained++
-                        fileOutcomes[filePath] = ReloadFileOutcome(
-                            status = ReloadFileStatus.RETAINED_LAST_GOOD,
-                            crateId = retained.id,
-                            details = error.message,
-                        )
-                    } else {
-                        filesFailed++
-                        fileOutcomes[filePath] = ReloadFileOutcome(
-                            status = ReloadFileStatus.FAILED,
-                            details = error.message,
-                        )
-                    }
-                }
+            val details = failures[fileName]
+            val retained = lastKnownGoodByFile[filePath]
+            if (retained != null) {
+                activeByFile[filePath] = retained
+                filesRetained++
+                fileOutcomes[filePath] = ReloadFileOutcome(
+                    status = ReloadFileStatus.RETAINED_LAST_GOOD,
+                    crateId = retained.id,
+                    details = details,
+                )
+            } else {
+                filesFailed++
+                fileOutcomes[filePath] = ReloadFileOutcome(status = ReloadFileStatus.FAILED, details = details)
+            }
         }
 
         val removedPaths = lastKnownGoodByFile.keys - seenPaths
@@ -135,7 +144,7 @@ class CrateManager(
         }
 
         return ReloadSummary(
-            filesTotal = files.size,
+            filesTotal = fileNames.size,
             filesUpdated = filesUpdated,
             filesRetained = filesRetained,
             filesFailed = filesFailed,
@@ -147,8 +156,52 @@ class CrateManager(
         )
     }
 
-    private fun parseCrate(file: File, yaml: YamlConfiguration): CrateDefinition {
-        val id = file.nameWithoutExtension
+    private fun folderUnreadable(cratesDir: File, reason: String): ReloadSummary {
+        LogUtil.warn("Reload failed for ${cratesDir.path} :: $reason; the loaded crates stay in effect")
+        return ReloadSummary(
+            filesTotal = 0,
+            filesUpdated = 0,
+            filesRetained = 0,
+            filesFailed = 1,
+            filesRemoved = 0,
+            cratesLoaded = crates.size,
+            cratesFailed = 1,
+            cratePerFileResults = emptyMap(),
+            fileOutcomes = mapOf(cratesDir.path to ReloadFileOutcome(status = ReloadFileStatus.FAILED, details = reason)),
+        )
+    }
+
+    /** The crate id of the file [fileName], its path from the crates folder: the last part without the suffix. */
+    private fun crateIdOf(fileName: String): String =
+        fileName.substringAfterLast('/').dropLast(CRATE_FILE_SUFFIX.length)
+
+    /**
+     * Validates and parses one crate file. A file that fails throws [ConfigLoadException] with the reasons joined by
+     * `; `. A [RuntimeException] other than [CrateConfigException] from the validator or the parser is also logged with
+     * its stack trace and reported under `reload`.
+     */
+    private fun parseFile(
+        file: File,
+        id: String,
+        yaml: YamlConfiguration,
+        results: MutableMap<String, ValidationResult>,
+    ): CrateDefinition {
+        return try {
+            val result = validator.validate(file, yaml)
+            results[file.path] = result
+            if (!result.isValid) {
+                throw ConfigLoadException(result.errors.joinToString("; ") { it.message })
+            }
+            parseCrate(id, yaml)
+        } catch (failure: CrateConfigException) {
+            throw ConfigLoadException(failure.message.orEmpty())
+        } catch (failure: RuntimeException) {
+            LogUtil.error("reload", "Failed to load crate file ${file.path}", failure)
+            throw ConfigLoadException(failure.message ?: failure.javaClass.simpleName)
+        }
+    }
+
+    private fun parseCrate(id: String, yaml: YamlConfiguration): CrateDefinition {
         val selection = SelectionDefinition(
             mode = SelectionMode.parse(yaml.getString("selection.mode")) ?: SelectionMode.WEIGHTED,
             structure = SelectionStructure.parse(yaml.getString("selection.structure")) ?: SelectionStructure.FLAT,
@@ -198,7 +251,7 @@ class CrateManager(
 
         val crate = CrateDefinition(
             id = id,
-            crateVersion = yaml.getInt("crate-version", 1),
+            crateVersion = yaml.getInt(CrateFileUpgrades.VERSION_KEY, CrateFileUpgrades.CURRENT_VERSION),
             name = yaml.getString("name", id).orEmpty(),
             type = CrateType.Unknown,
             requiredKeys = yaml.getInt("requiredKeys", 1),

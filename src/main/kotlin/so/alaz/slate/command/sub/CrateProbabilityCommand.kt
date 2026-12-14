@@ -21,6 +21,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.crate.CrateDefinition
+import so.alaz.slate.crate.CrateFileUpgrades
 import so.alaz.slate.gui.editor.CrateEditorGui
 import so.alaz.slate.gui.editor.CrateListGui
 import so.alaz.slate.gui.editor.EditorCrateAccess
@@ -141,7 +142,7 @@ object CrateProbabilityCommand {
                         val cratesDir = cratesDir() ?: return@executes 0
                         val file = File(cratesDir, "${crateId}.yml")
                         val yaml = YamlConfiguration().apply {
-                            set("crate-version", 1)
+                            set(CrateFileUpgrades.VERSION_KEY, CrateFileUpgrades.CURRENT_VERSION)
                             set("name", crateId)
                             set("selection.mode", "weighted")
                             set("selection.structure", "flat")

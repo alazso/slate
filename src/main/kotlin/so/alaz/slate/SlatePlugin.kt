@@ -93,8 +93,8 @@ class SlatePlugin : JavaPlugin() {
         configManager = ConfigManager(this, ConfigValidator())
         localeManager = LocaleManager(this)
 
-        val configResult = configManager.load()
         LogUtil.init(logger, errorReports) { configManager.current.debug }
+        val configResult = configManager.load()
         LogUtil.info("Running on ${ServerPlatform.of(scheduler.mode())}")
         if (!configResult.isValid) {
             configResult.errors.forEach(LogUtil::validationError)

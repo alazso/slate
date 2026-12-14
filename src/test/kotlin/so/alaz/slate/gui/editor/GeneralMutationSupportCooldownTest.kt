@@ -8,6 +8,7 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
 import java.nio.file.Files
+import java.util.logging.Logger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -111,6 +112,7 @@ class GeneralMutationSupportCooldownTest {
         crateFile.writeText(crateYaml())
         val plugin = mockk<SlatePlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
         val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
         manager.reload()
 

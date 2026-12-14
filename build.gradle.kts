@@ -32,6 +32,7 @@ dependencies {
     testImplementation(libs.paper.api)
 
     implementation(alaz.taffy.platform)
+    implementation(alaz.taffy.config)
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.exposed.core) {
         exclude(group = "org.slf4j")

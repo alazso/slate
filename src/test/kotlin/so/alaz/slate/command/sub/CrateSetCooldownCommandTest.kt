@@ -8,6 +8,7 @@ import io.mockk.unmockkObject
 import io.mockk.verify
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import java.nio.file.Files
+import java.util.logging.Logger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -98,6 +99,7 @@ class CrateSetCooldownCommandTest {
         )
         val plugin = mockk<SlatePlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
         val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
         manager.reload()
 

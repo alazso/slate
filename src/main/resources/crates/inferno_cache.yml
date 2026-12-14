@@ -1,6 +1,6 @@
 # CSGO-scroll demo crate — nether / blaze theme.
 id: inferno_cache
-crate-version: 1
+config-version: 1
 state: active
 language: en
 name: <gradient:#dc2626:#fbbf24><bold>Inferno Cache</bold></gradient>

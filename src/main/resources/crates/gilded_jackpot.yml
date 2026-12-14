@@ -1,6 +1,6 @@
 # Slot-machine demo crate — casino / luxury theme.
 id: gilded_jackpot
-crate-version: 1
+config-version: 1
 state: active
 language: en
 name: <gradient:#fbbf24:#fef08a><bold>Gilded Jackpot</bold></gradient>

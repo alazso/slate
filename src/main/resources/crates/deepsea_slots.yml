@@ -1,6 +1,6 @@
 # Slot-machine demo crate — ocean / treasure theme.
 id: deepsea_slots
-crate-version: 1
+config-version: 1
 state: active
 language: en
 name: <gradient:#0284c7:#2dd4bf><bold>Deepsea Slots</bold></gradient>

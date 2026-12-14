@@ -91,9 +91,14 @@ object LogUtil {
         }
     }
 
+    /**
+     * Logs [error] as `[Config] <file> :: <key> :: <message>`, without the key part when [ValidationError.keyPath] is
+     * blank.
+     */
     fun validationError(error: ValidationError) {
         val suggestion = error.suggestion?.let { " Suggestion: $it" }.orEmpty()
-        error("[Config] ${error.filePath} :: ${error.keyPath} :: ${error.message}$suggestion")
+        val key = error.keyPath.takeIf { it.isNotBlank() }?.let { "$it :: " }.orEmpty()
+        error("[Config] ${error.filePath} :: $key${error.message}$suggestion")
     }
 
     fun validationWarning(warning: ValidationWarning) {
