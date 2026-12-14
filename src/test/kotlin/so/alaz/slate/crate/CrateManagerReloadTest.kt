@@ -7,6 +7,10 @@ import io.mockk.unmockkObject
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.logging.Logger
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import org.bukkit.plugin.java.JavaPlugin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -19,6 +23,7 @@ import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.display.DisplayFactory
 import so.alaz.slate.item.ItemsAdderItemProvider
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.Durations
 import so.alaz.taffy.platform.ErrorReports
 
 class CrateManagerReloadTest {
@@ -211,6 +216,98 @@ class CrateManagerReloadTest {
         assertEquals(2, summary.cratesLoaded)
         assertEquals(CrateLeftClickAction.OPEN_PREVIEW, manager.byId("alpha")?.interaction?.leftClickAction)
         assertEquals(CrateLeftClickAction.OPEN_PREVIEW, manager.byId("beta")?.interaction?.leftClickAction)
+    }
+
+    @Test
+    fun `a 1d cooldown loads`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        cratesDir.toFile().mkdirs()
+        cratesDir.resolve("alpha.yml").toFile().writeText(validCrateYaml().replace("cooldown: 0s", "cooldown: 1d"))
+
+        val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+        val summary = manager.reload()
+
+        assertEquals(1, summary.cratesLoaded)
+        assertEquals(1.days, manager.byId("alpha")?.cooldown)
+    }
+
+    @Test
+    fun `crate files with s, m and h cooldowns load unchanged`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        cratesDir.toFile().mkdirs()
+        val cooldowns = mapOf(
+            "seconds" to ("45s" to 45.seconds),
+            "minutes" to ("30m" to 30.minutes),
+            "hours" to ("12h" to 12.hours),
+            "upper" to ("2H" to 2.hours),
+        )
+        val written = cooldowns.mapValues { (id, cooldown) ->
+            val file = cratesDir.resolve("$id.yml").toFile()
+            file.writeText(validCrateYaml().replace("cooldown: 0s", "cooldown: ${cooldown.first}"))
+            file to file.readText()
+        }
+
+        val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+        val summary = manager.reload()
+
+        assertEquals(cooldowns.size, summary.cratesLoaded)
+        assertEquals(0, summary.filesFailed)
+        cooldowns.forEach { (id, cooldown) -> assertEquals(cooldown.second, manager.byId(id)?.cooldown, id) }
+        written.forEach { (id, file) -> assertEquals(file.second, file.first.readText(), id) }
+    }
+
+    @Test
+    fun `bundled crate cooldowns load as written`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        cratesDir.toFile().mkdirs()
+        bundledDefaultCrates.forEach { fileName ->
+            val stream = checkNotNull(javaClass.classLoader.getResourceAsStream("crates/$fileName"))
+            cratesDir.resolve(fileName).toFile().writeText(stream.reader().readText())
+        }
+
+        val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+        manager.reload()
+
+        val expected = mapOf(
+            "nebula_vault" to 2.seconds,
+            "inferno_cache" to 3.seconds,
+            "gilded_jackpot" to 1.seconds,
+            "deepsea_slots" to 2.seconds,
+            "shadow_contract" to 2.seconds,
+            "verdant_choice" to 1.seconds,
+        )
+        expected.forEach { (id, cooldown) -> assertEquals(cooldown, manager.byId(id)?.cooldown, id) }
+    }
+
+    @Test
+    fun `a cooldown written in milliseconds loads`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        cratesDir.toFile().mkdirs()
+        cratesDir.resolve("alpha.yml").toFile().writeText(validCrateYaml().replace("cooldown: 0s", "cooldown: 5400000ms"))
+
+        val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+        val summary = manager.reload()
+
+        assertEquals(1, summary.cratesLoaded)
+        assertEquals(90.minutes, manager.byId("alpha")?.cooldown)
+    }
+
+    @Test
+    fun `a crate whose cooldown Durations rejects fails to load and names the accepted form`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        cratesDir.toFile().mkdirs()
+        val crateFile = cratesDir.resolve("alpha.yml").toFile()
+        crateFile.writeText(validCrateYaml().replace("cooldown: 0s", "cooldown: -5s"))
+
+        val summary = CrateManager(plugin, ConfigValidator()) { PluginConfig() }.reload()
+
+        assertEquals(1, summary.filesFailed)
+        assertEquals("cooldown must be ${Durations.EXPECTED}", summary.fileOutcomes[crateFile.path]?.details)
     }
 
     @Test

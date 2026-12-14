@@ -14,7 +14,7 @@ import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
-import so.alaz.slate.util.parseSimpleDurationOrNull
+import so.alaz.taffy.platform.Durations
 
 class ConfigValidator {
     fun validate(file: File, config: YamlConfiguration): ValidationResult {
@@ -58,12 +58,8 @@ class ConfigValidator {
         val maxPulls = config.getInt("maxPulls", -1)
         if (maxPulls < -1) errors += ValidationError(file.path, "maxPulls", "maxPulls must be -1 or greater")
 
-        val cooldownRaw = config.getString("cooldown", "0s").orEmpty()
-        val cooldown = cooldownRaw.parseSimpleDurationOrNull()
-        if (cooldown == null) {
-            errors += ValidationError(file.path, "cooldown", "cooldown must be a valid duration")
-        } else if (cooldown.inWholeMilliseconds < 0) {
-            errors += ValidationError(file.path, "cooldown", "cooldown cannot be negative")
+        if (Durations.parseOrNull(config.getString("cooldown", "0s")) == null) {
+            errors += ValidationError(file.path, "cooldown", "cooldown must be ${Durations.EXPECTED}")
         }
 
         val mode = SelectionMode.parse(config.getString("selection.mode"))

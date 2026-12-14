@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import so.alaz.taffy.platform.Durations
 
 class ConfigValidatorTest {
     private val validator = ConfigValidator()
@@ -25,6 +26,23 @@ class ConfigValidatorTest {
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
         assertTrue(result.errors.size >= 4)
+    }
+
+    @Test
+    fun `cooldown accepts every unit Durations reads`() {
+        listOf("0s", "250ms", "90s", "30m", "12h", "1d", "2H", " 45s ").forEach { cooldown ->
+            val result = validator.validate(createTempFile(suffix = ".yml").toFile(), crateWithCooldown(cooldown))
+            assertTrue(result.errors.none { it.keyPath == "cooldown" }, "$cooldown: ${result.errors}")
+        }
+    }
+
+    @Test
+    fun `cooldown rejects what Durations rejects and names the accepted form`() {
+        listOf("-5s", "+5s", "1.5h", "5 m", "90", "1h30m", "PT1H", "bad").forEach { cooldown ->
+            val result = validator.validate(createTempFile(suffix = ".yml").toFile(), crateWithCooldown(cooldown))
+            val error = result.errors.singleOrNull { it.keyPath == "cooldown" }
+            assertEquals("cooldown must be ${Durations.EXPECTED}", error?.message, cooldown)
+        }
     }
 
     @Test
@@ -497,5 +515,15 @@ class ConfigValidatorTest {
 
         val result = validator.validate(file, yaml)
         assertTrue(result.isValid)
+    }
+
+    private fun crateWithCooldown(cooldown: String): YamlConfiguration {
+        val yaml = YamlConfiguration()
+        yaml.set("name", "Demo")
+        yaml.set("cooldown", cooldown)
+        yaml.set("key.material", "TRIPWIRE_HOOK")
+        yaml.set("prizes.p1.weight", 1)
+        yaml.set("prizes.p1.messages", listOf("<green>ok</green>"))
+        return yaml
     }
 }

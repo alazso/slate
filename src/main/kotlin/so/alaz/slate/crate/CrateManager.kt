@@ -3,7 +3,8 @@ package so.alaz.slate.crate
 import java.io.File
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration
+import kotlin.time.toKotlinDuration
 import org.bukkit.Material
 import org.bukkit.Sound
 import org.bukkit.configuration.file.YamlConfiguration
@@ -22,7 +23,7 @@ import so.alaz.slate.probability.SelectionDefinition
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 import so.alaz.slate.util.LogUtil
-import so.alaz.slate.util.parseSimpleDurationOrNull
+import so.alaz.taffy.platform.Durations
 
 class CrateManager(
     private val plugin: JavaPlugin,
@@ -202,7 +203,7 @@ class CrateManager(
             type = CrateType.Unknown,
             requiredKeys = yaml.getInt("requiredKeys", 1),
             maxPulls = yaml.getInt("maxPulls", -1),
-            cooldown = yaml.getString("cooldown", "0s").orEmpty().parseSimpleDurationOrNull() ?: 0.seconds,
+            cooldown = Durations.parseOrNull(yaml.getString("cooldown", "0s"))?.toKotlinDuration() ?: Duration.ZERO,
             allowedWorlds = normalizeWorlds(yaml.getStringList("allowedWorlds").toSet()),
             lifecycle = parseLifecycle(yaml),
             requirements = parseRequirements(yaml),

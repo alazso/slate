@@ -1,11 +1,13 @@
 package so.alaz.slate.gui.editor
 
 import kotlin.time.Duration
-import org.bukkit.entity.Player
+import kotlin.time.toJavaDuration
+import kotlin.time.toKotlinDuration
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.crate.CrateState
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
+import so.alaz.taffy.platform.Durations
 
 /**
  * Mutations for the crate "General" tab.
@@ -66,20 +68,21 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptCooldown(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter cooldown duration (e.g. 30m, 1h, 5s).", io.messageService()) ?: return false
-        val duration = parseDuration(raw.trim())
-        if (duration == null) {
+        val raw = EditorPromptSupport.prompt(context, "Enter cooldown as ${Durations.EXPECTED}.", io.messageService()) ?: return false
+        val cooldown = parseCooldown(raw)
+        if (cooldown == null) {
             GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid duration. Use e.g. 30s, 5m, 2h, 1d.</red>", withPrefix = true)
+            CommandMessages.raw(context.player, "<red>Invalid duration: expected ${Durations.EXPECTED}.</red>", withPrefix = true)
             return false
         }
+        val written = formatCooldown(cooldown)
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
             successHotbarKey = "messages.gui.editor.general.cooldown_updated",
-            successPlaceholders = mapOf("duration" to raw),
+            successPlaceholders = mapOf("duration" to written),
         ) { _, yaml ->
-            yaml.set("cooldown", "${duration.inWholeMilliseconds}ms")
+            yaml.set("cooldown", written)
             EditorMutationSupport.MutationDecision.Apply
         }
     }
@@ -118,29 +121,9 @@ internal object GeneralMutationSupport {
         }
     }
 
-    private fun parseDuration(input: String): Duration? = runCatching {
-        Duration.parseOrNull(input) ?: parseShortForm(input)
-    }.getOrNull()
+    fun parseCooldown(raw: String): Duration? = Durations.parseOrNull(raw)?.toKotlinDuration()
 
-    private fun parseShortForm(input: String): Duration? {
-        val trimmed = input.trim().lowercase()
-        val regex = Regex("(\\d+)(ms|s|m|h|d)")
-        val matches = regex.findAll(trimmed).toList()
-        if (matches.isEmpty()) return null
-        var total = Duration.ZERO
-        for (match in matches) {
-            val value = match.groupValues[1].toLongOrNull() ?: return null
-            total += when (match.groupValues[2]) {
-                "ms" -> kotlin.time.Duration.parse("${value}ms")
-                "s" -> kotlin.time.Duration.parse("${value}s")
-                "m" -> kotlin.time.Duration.parse("${value}m")
-                "h" -> kotlin.time.Duration.parse("${value}h")
-                "d" -> kotlin.time.Duration.parse("${value}d")
-                else -> return null
-            }
-        }
-        return total
-    }
+    fun formatCooldown(cooldown: Duration): String = Durations.format(cooldown.toJavaDuration())
 
     private val io = so.alaz.slate.api.SlateAPI
 }

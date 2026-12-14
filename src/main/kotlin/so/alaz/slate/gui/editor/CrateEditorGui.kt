@@ -1,6 +1,5 @@
 package so.alaz.slate.gui.editor
 
-import kotlin.time.Duration.Companion.milliseconds
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
@@ -135,7 +134,7 @@ class CrateEditorGui(
         slot(27, fieldTile(Material.PAPER, "Name", crate.name) { ctx -> GeneralMutationSupport.promptName(ctx, crateId) })
         slot(28, fieldTile(stateDye(crate), "Status", crate.lifecycle.state.name) { ctx -> GeneralMutationSupport.cycleState(ctx, crateId) })
         slot(29, fieldTile(Material.TRIPWIRE_HOOK, "Required Keys", crate.requiredKeys.toString()) { ctx -> GeneralMutationSupport.promptRequiredKeys(ctx, crateId) })
-        slot(30, fieldTile(Material.CLOCK, "Cooldown", formatDuration(crate.cooldown.inWholeMilliseconds.milliseconds.inWholeMilliseconds)) { ctx -> GeneralMutationSupport.promptCooldown(ctx, crateId) })
+        slot(30, fieldTile(Material.CLOCK, "Cooldown", GeneralMutationSupport.formatCooldown(crate.cooldown)) { ctx -> GeneralMutationSupport.promptCooldown(ctx, crateId) })
         slot(31, fieldTile(Material.ENDER_PEARL, "Max Pulls", if (crate.maxPulls < 0) "∞" else crate.maxPulls.toString()) { ctx -> GeneralMutationSupport.promptMaxPulls(ctx, crateId) })
         slot(32, fieldTile(Material.GRASS_BLOCK, "Allowed Worlds", crate.allowedWorlds.joinToString(", ").ifBlank { "all" }) { ctx -> GeneralMutationSupport.promptAllowedWorlds(ctx, crateId) })
     }
@@ -417,21 +416,6 @@ class CrateEditorGui(
         val item = ItemStack(Material.GRAY_STAINED_GLASS_PANE)
         item.editMeta { meta -> meta.displayName(net.kyori.adventure.text.Component.empty()) }
         return item
-    }
-
-    private fun formatDuration(ms: Long): String {
-        if (ms <= 0L) return "off"
-        val seconds = ms / 1000
-        val days = seconds / 86_400
-        val hours = (seconds % 86_400) / 3600
-        val minutes = (seconds % 3600) / 60
-        val secs = seconds % 60
-        return buildString {
-            if (days > 0) append("${days}d ")
-            if (hours > 0) append("${hours}h ")
-            if (minutes > 0) append("${minutes}m ")
-            if (secs > 0) append("${secs}s")
-        }.trim().ifBlank { "${ms}ms" }
     }
 
     enum class Tab(val label: String, val material: Material) {

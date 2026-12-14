@@ -30,6 +30,7 @@ import so.alaz.slate.probability.SelectionStructure
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.probability.ChanceFormatter
 import so.alaz.slate.probability.ProbabilityEngine
+import so.alaz.taffy.platform.Durations
 
 object CrateProbabilityCommand {
     private const val MAX_SIMULATION_ROLLS = 250_000
@@ -329,13 +330,23 @@ object CrateProbabilityCommand {
                                             CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
                                             return@executes 0
                                         }
+                                        val value = if (path == "cooldown") {
+                                            val cooldown = Durations.parseOrNull(rawValue)
+                                            if (cooldown == null) {
+                                                CommandMessages.raw(context.source.sender, "<red>Invalid duration: expected ${Durations.EXPECTED}.</red>")
+                                                return@executes 0
+                                            }
+                                            Durations.format(cooldown)
+                                        } else {
+                                            parseYamlValue(rawValue)
+                                        }
                                         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                         if (loaded == null) {
                                             CommandMessages.raw(context.source.sender, "<red>Crate file for '${crateId}' is missing.</red>")
                                             return@executes 0
                                         }
                                         val (file, yaml) = loaded
-                                        yaml.set(path, parseYamlValue(rawValue))
+                                        yaml.set(path, value)
                                         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                         if (!reloadResult.success) {
                                             CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
