@@ -48,6 +48,7 @@ import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeGrant
 import so.alaz.slate.economy.CurrencyAmount
+import so.alaz.slate.economy.EconomyContext
 import so.alaz.slate.economy.EconomyMutationResult
 import so.alaz.slate.economy.SlateEconomyService
 import so.alaz.slate.event.CrateOpenPreEvent
@@ -589,21 +590,62 @@ class OpeningPipelineTest {
     }
 
     @Test
-    fun `a prize whose items do not fit is kept pending without paying its grants`() = runTest {
-        val dispatcher = FakeDispatcher()
-        val crate = testCrate(prize = itemPrize().copy(grants = grantPrize().grants))
+    fun `a prize kept pending because its items do not fit pays each grant once and not again when claimed`() = runTest {
+        assertKeptPendingPaysGrantsOnce(
+            prize = itemPrize().copy(grants = twoGrants()),
+            failPlayerStep = { every { inventory.addItem(*anyVararg()) } returns hashMapOf(0 to mockk<ItemStack>(relaxed = true)) },
+            fixPlayerStep = { every { inventory.addItem(*anyVararg()) } returns hashMapOf() },
+        )
+
+        assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `a prize kept pending because a reward command failed pays each grant once and not again when claimed`() = runTest {
+        assertKeptPendingPaysGrantsOnce(
+            prize = grantPrize().copy(commands = listOf("reward %player%"), grants = twoGrants()),
+            failPlayerStep = { every { Bukkit.dispatchCommand(any(), any()) } returns false },
+            fixPlayerStep = { every { Bukkit.dispatchCommand(any(), any()) } returns true },
+        )
+
+        assertEquals(listOf("opening"), reported.map { it.first })
+        assertEquals("Command delivery failed for 'reward %player%'", reported.single().second.message)
+    }
+
+    @Test
+    fun `a prize kept pending because a prize item is invalid pays each grant once and not again when claimed`() = runTest {
+        assertKeptPendingPaysGrantsOnce(
+            prize = itemPrize().copy(grants = twoGrants()),
+            failPlayerStep = { every { ItemUtil.expandPrizeItem(any()) } returns null },
+            fixPlayerStep = { every { ItemUtil.expandPrizeItem(any()) } returns listOf(mockk<ItemStack>(relaxed = true)) },
+        )
+
+        assertEquals(listOf("opening"), reported.map { it.first })
+        assertEquals("Invalid prize item 'DIAMOND' in prize 'p-item'", reported.single().second.message)
+    }
+
+    @Test
+    fun `a grant that fails to deposit keeps the prize pending with the player step failure suppressed`() = runTest {
+        val crate = testCrate(prize = itemPrize().copy(grants = twoGrants()))
         val prize = crate.prizes.single()
         val playerId = player.uniqueId
         val storage = mockk<StorageService>(relaxed = true)
         val economy = depositingEconomy()
+        coEvery { economy.deposit(any(), any(), any(), CurrencyAmount.ofMinorUnits(250), any()) } returns
+            EconomyMutationResult.Failed("vault", "deposit refused")
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher(), economy) {}
         every { inventory.addItem(*anyVararg()) } returns hashMapOf(0 to mockk<ItemStack>(relaxed = true))
-        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) {}
 
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id) }
-        coVerify(exactly = 0) { economy.deposit(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.updateOpenOperation(any(), OpenOperationState.RECOVERABLE, prize.id, any()) }
+        coVerify(exactly = 0) { storage.logOpen(any(), any(), any(), any(), any()) }
+        val (source, failure) = reported.single()
+        assertEquals("opening", source)
+        assertEquals("Currency reward grant failed for provider='vault', currency='money'", failure.message)
+        assertEquals(listOf(InventoryFullException::class), failure.suppressed.map { it::class })
     }
 
     @Test
@@ -714,6 +756,65 @@ class OpeningPipelineTest {
         coEvery { economy.deposit(any(), any(), any(), any(), any()) } returns EconomyMutationResult.Success(null, null, null)
         return economy
     }
+
+    /**
+     * Opens a crate whose only prize is [prize], with the player's step failing through [failPlayerStep], and checks
+     * that the prize is kept pending and that each grant of [twoGrants] is deposited once under the opening's
+     * operation. Then makes the player's step succeed through [fixPlayerStep], claims the prize and checks that the
+     * claim gives it and deposits nothing.
+     */
+    private suspend fun assertKeptPendingPaysGrantsOnce(
+        prize: Prize,
+        failPlayerStep: () -> Unit,
+        fixPlayerStep: () -> Unit,
+    ) {
+        val crate = testCrate(prize = prize)
+        val playerId = player.uniqueId
+        val storage = mockk<StorageService>(relaxed = true)
+        val economy = depositingEconomy()
+        val operationId = "grants-op"
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher(), economy) {}
+        failPlayerStep()
+
+        val result = pipeline.execute(player, crate, KeyType.Virtual, requestId = operationId)
+
+        assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
+        coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id) }
+        coVerify(exactly = 1) { storage.updateOpenOperation(operationId, OpenOperationState.RECOVERABLE, prize.id, any()) }
+        coVerify(exactly = 1) {
+            economy.deposit(
+                any(),
+                "vault",
+                "money",
+                CurrencyAmount.ofMinorUnits(500),
+                match<EconomyContext> { it.operationId == operationId && it.transactionKey == "reward:0" },
+            )
+        }
+        coVerify(exactly = 1) {
+            economy.deposit(
+                any(),
+                "vault",
+                "money",
+                CurrencyAmount.ofMinorUnits(250),
+                match<EconomyContext> { it.operationId == operationId && it.transactionKey == "reward:1" },
+            )
+        }
+        coVerify(exactly = 2) { economy.deposit(any(), any(), any(), any(), any()) }
+
+        fixPlayerStep()
+        val crateManager = mockk<CrateManager>()
+        every { crateManager.byId(crate.id) } returns crate
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize(crate.id, prize.id, Instant.now()))
+        val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
+        coVerify(exactly = 2) { economy.deposit(any(), any(), any(), any(), any()) }
+    }
+
+    private fun twoGrants() = listOf(
+        PrizeGrant.CurrencyGrant("vault", "money", CurrencyAmount.ofMinorUnits(500)),
+        PrizeGrant.CurrencyGrant("vault", "money", CurrencyAmount.ofMinorUnits(250)),
+    )
 
     private fun grantPrize() = Prize(
         id = "p-grant",

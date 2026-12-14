@@ -49,3 +49,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stopping the server during an opening no longer logs `IllegalPluginAccessException`, and an opening waiting on the player's thread or in its animation ends and records its prize as pending instead of waiting for good.
 - A crate opening or pending prize claim cancelled while it waits for the player's thread either gives the prize or keeps it pending, never both.
 - A pending prize claim that delivers nothing leaves the pending prizes and the time each was won as they were, and a claim running when the server stops finishes before storage closes, so it cannot lose the prizes it keeps pending.
+- A prize kept pending no longer loses its currency grants. An opening whose prize is kept pending because of a full inventory, a failed reward command or an invalid prize item pays the grants once, and claiming the prize later gives its items and commands without paying them again.

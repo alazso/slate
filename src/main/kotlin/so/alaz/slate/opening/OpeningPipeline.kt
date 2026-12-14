@@ -448,12 +448,15 @@ class OpeningPipeline(
 
     /**
      * Gives the items, runs the commands and sends the messages of the selected prize on the player's thread, a step
-     * skipped for a prize that has none of them, then deposits its currency grants without being cancellable.
+     * skipped for a prize that has none of them, then deposits its currency grants once, without being cancellable.
+     * Each deposit carries [operationId] and the transaction key `reward:<index>` of its grant.
      *
-     * When the player's step fails because the player's thread took no task ([EntityUnavailableException]) or the
-     * opening was cancelled before the step ran ([CancellationException]), the grants are still deposited and the
-     * failure is rethrown. When it fails for any other reason, such as a full inventory, a failed reward command or an
-     * invalid prize item, the grants are not deposited and the failure is rethrown.
+     * The grants are deposited also when the player's step fails, whatever the reason: the player's thread took no
+     * task ([EntityUnavailableException]), the opening was cancelled before the step ran ([CancellationException]), the
+     * inventory is full ([InventoryFullException]), a reward command failed or a prize item is invalid. The prize is
+     * then kept pending, and claiming it gives its items and runs its commands only, so its grants are paid here or not
+     * at all. The player's step failure is rethrown after the deposits. When a deposit fails, its failure is thrown
+     * instead, with the player's step failure added to it as suppressed.
      */
     private suspend fun deliverPrize(session: OpeningSession, operationId: String) {
         val prize = requireNotNull(session.selectedPrize) { "Prize must be selected before delivery" }
@@ -461,12 +464,6 @@ class OpeningPipeline(
             null
         } else {
             runCatching { deliverOnPlayerThread(session, prize) }.exceptionOrNull()
-        }
-        if (playerStepFailure != null &&
-            playerStepFailure !is EntityUnavailableException &&
-            playerStepFailure !is CancellationException
-        ) {
-            throw playerStepFailure
         }
         try {
             withContext(NonCancellable) { depositGrants(session, prize, operationId) }
