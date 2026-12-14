@@ -36,6 +36,7 @@ import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.Dispatcher
 import so.alaz.taffy.platform.EntityUnavailableException
+import so.alaz.taffy.platform.InventoryFit
 import so.alaz.taffy.platform.TaskGate
 import java.util.UUID
 
@@ -449,14 +450,15 @@ class OpeningPipeline(
     /**
      * Gives the items, runs the commands and sends the messages of the selected prize on the player's thread, a step
      * skipped for a prize that has none of them, then deposits its currency grants once, without being cancellable.
-     * Each deposit carries [operationId] and the transaction key `reward:<index>` of its grant.
+     * Each deposit carries [operationId] and the transaction key `reward:<index>` of its grant. The player's step gives
+     * no item and runs no command unless every item stack of the prize fits in the player's inventory.
      *
      * The grants are deposited also when the player's step fails, whatever the reason: the player's thread took no
      * task ([EntityUnavailableException]), the opening was cancelled before the step ran ([CancellationException]), the
-     * inventory is full ([InventoryFullException]), a reward command failed or a prize item is invalid. The prize is
-     * then kept pending, and claiming it gives its items and runs its commands only, so its grants are paid here or not
-     * at all. The player's step failure is rethrown after the deposits. When a deposit fails, its failure is thrown
-     * instead, with the player's step failure added to it as suppressed.
+     * item stacks do not all fit ([InventoryFullException]), a reward command failed or a prize item is invalid. The
+     * prize is then kept pending, and claiming it gives its items and runs its commands only, so its grants are paid
+     * here or not at all. The player's step failure is rethrown after the deposits. When a deposit fails, its failure is
+     * thrown instead, with the player's step failure added to it as suppressed.
      */
     private suspend fun deliverPrize(session: OpeningSession, operationId: String) {
         val prize = requireNotNull(session.selectedPrize) { "Prize must be selected before delivery" }
@@ -483,7 +485,11 @@ class OpeningPipeline(
                     ?: throw IllegalStateException("Invalid prize item '${prizeItem.material}' in prize '${prize.id}'")
             }
             if (rewardStacks.isNotEmpty()) {
-                val overflow = session.player.inventory.addItem(*rewardStacks.toTypedArray())
+                val inventory = session.player.inventory
+                if (!InventoryFit.fits(inventory.storageContents, inventory.maxStackSize, rewardStacks)) {
+                    throw InventoryFullException(prize.id)
+                }
+                val overflow = inventory.addItem(*rewardStacks.toTypedArray())
                 if (overflow.isNotEmpty()) {
                     throw InventoryFullException(prize.id)
                 }

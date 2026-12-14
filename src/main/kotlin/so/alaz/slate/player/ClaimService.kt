@@ -15,6 +15,7 @@ import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.Dispatcher
 import so.alaz.taffy.platform.EntityUnavailableException
+import so.alaz.taffy.platform.InventoryFit
 import so.alaz.taffy.platform.TaskGate
 
 class ClaimService(
@@ -25,9 +26,10 @@ class ClaimService(
     private val claims = TaskGate()
 
     /**
-     * Delivers [player]'s pending prizes and keeps the ones that fail pending. Storage is rewritten only when at least
-     * one prize was delivered. A claim cancelled while it runs gives no further prize and still removes the ones it
-     * gave from storage, so no prize is both given and kept pending. Returns an empty summary, and touches nothing,
+     * Delivers [player]'s pending prizes and keeps the ones that fail pending. A prize whose item stacks do not all fit
+     * in the player's inventory gives no item, runs no command and stays pending. Storage is rewritten only when at
+     * least one prize was delivered. A claim cancelled while it runs gives no further prize and still removes the ones
+     * it gave from storage, so no prize is both given and kept pending. Returns an empty summary, and touches nothing,
      * once [close] has begun.
      */
     suspend fun claimPending(player: Player): ClaimSummary {
@@ -102,7 +104,11 @@ class ClaimService(
                     ?: throw IllegalStateException("Invalid prize item '${item.material}' in prize '${prize.id}'")
             }
             if (stacks.isNotEmpty()) {
-                val overflow = player.inventory.addItem(*stacks.toTypedArray())
+                val inventory = player.inventory
+                if (!InventoryFit.fits(inventory.storageContents, inventory.maxStackSize, stacks)) {
+                    throw InventoryFullException(prize.id)
+                }
+                val overflow = inventory.addItem(*stacks.toTypedArray())
                 if (overflow.isNotEmpty()) {
                     throw InventoryFullException(prize.id)
                 }
