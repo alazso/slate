@@ -18,6 +18,7 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 - Player commands for crate list, preview, open, claim, locate, history, pity, and key balances.
 - Admin commands for help, health, version, reload, key mutation, anchor set/remove/list, probability inspection and mutation, debug utilities, audit listing, backup, restore, and pity management.
 - SQLite backup and restore on a running server: `/sla backup` copies the database with `VACUUM INTO`, and `/sla restore` closes storage, replaces the database with a file of `plugins/Slate/backups` and starts storage again, keeping a copy of the database it replaced. MySQL, MariaDB and PostgreSQL are backed up with the database server's own tools.
+- CI runs the `databaseTest` storage suites, which cover `TaffyStorage` on SQLite and, in Docker, on MySQL 8.4, MariaDB 11.4 and PostgreSQL 17, on every push and pull request.
 - `README.md` and `COMMANDS.md` command references aligned with the registered `/slate`/`/sla`, `/crates`, and `/keys` command surface.
 - Removed unused, unregistered `PendingCommand` and `StubCommand`; `/crates claim` remains the implemented pending-reward claim path.
 - First-pass quick-hit stub wiring for anchor teleport/cache refresh and crate/player/eligibility debug diagnostics.
@@ -95,7 +96,6 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 
 ### Reliability, Testing, And Release Readiness
 
-- Run the `databaseTest` storage suites, which cover `TaffyStorage` on SQLite and, in Docker, on MySQL, MariaDB and PostgreSQL, in CI.
 - Add a real server smoke-test path for Paper/Purpur/Folia command registration and plugin startup, ideally CI-backed.
 - Add tests for pending reward claim edge cases: missing crate/prize, mixed deliverable and undeliverable queues, and command/message placeholder rendering on claim.
 - Add integration tests or explicit compatibility documentation for reflected external item providers.

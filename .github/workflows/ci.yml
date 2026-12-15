@@ -27,6 +27,22 @@ jobs:
       - name: Build, test and coverage gate
         run: ./gradlew build --no-configuration-cache --stacktrace
 
+      # SQLite runs in a temporary folder; MySQL, MariaDB and PostgreSQL run in Testcontainers on the runner's Docker.
+      - name: Storage suites on SQLite, MySQL, MariaDB and PostgreSQL
+        id: database
+        timeout-minutes: 30
+        run: ./gradlew databaseTest --no-configuration-cache --stacktrace
+
+      - name: Upload storage suite reports
+        if: failure() && steps.database.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: database-test-reports
+          path: |
+            build/reports/tests/databaseTest/
+            build/test-results/databaseTest/
+          if-no-files-found: warn
+
       - name: Resolve plugin jar
         id: jar
         run: |

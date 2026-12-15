@@ -28,6 +28,8 @@ Slate builds with Gradle 9.9.3 (through the wrapper) on Java 25.
 .\gradlew build
 ```
 
+`.\gradlew databaseTest` runs the storage suites on SQLite and, in Docker containers, on MySQL 8.4, MariaDB 11.4 and PostgreSQL 17, so it needs a running Docker engine. `build` runs the SQLite suites but not the MySQL, MariaDB and PostgreSQL ones. CI runs both tasks on every push and pull request.
+
 Build outputs:
 
 - `build/libs/slate-<version>.jar`: the shaded plugin jar to install, with `<version>` taken from `gradle.properties`
