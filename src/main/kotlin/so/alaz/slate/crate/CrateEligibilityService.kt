@@ -1,6 +1,7 @@
 package so.alaz.slate.crate
 
 import java.time.Instant
+import org.bukkit.Location
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import so.alaz.slate.command.SlatePermissions
@@ -61,18 +62,24 @@ class CrateEligibilityService(
         }
         val regionRequirements = crate.requirements.regions
         if (regionRequirements.allow.isNotEmpty() || regionRequirements.deny.isNotEmpty()) {
-            val regions = regionAccessService.regionsAt(player)?.map(String::lowercase)?.toSet()
-            if (regions == null) {
-                return CrateOpenEligibility(false, FailureReason.WORLDGUARD_UNAVAILABLE)
-            }
-            if (regionRequirements.deny.map(String::lowercase).any { it in regions }) {
-                return CrateOpenEligibility(false, FailureReason.REGION_RESTRICTED)
-            }
-            if (regionRequirements.allow.isNotEmpty() && regionRequirements.allow.map(String::lowercase).none { it in regions }) {
-                return CrateOpenEligibility(false, FailureReason.REGION_RESTRICTED)
-            }
+            regionFailure(regionRequirements, player.location)?.let { return CrateOpenEligibility(false, it) }
         }
         return CrateOpenEligibility(true)
+    }
+
+    /**
+     * The reason [location] fails [requirements], or null when it passes. Region ids match ignoring case. A failed
+     * lookup counts as no regions, so a deny list passes and an allow list fails with
+     * [FailureReason.REGION_RESTRICTED]. The lookup may run on any thread. Call with a location read on the thread
+     * that owns the player.
+     */
+    private fun regionFailure(requirements: CrateRegionRequirements, location: Location): FailureReason? {
+        if (!regionAccessService.available) return FailureReason.WORLDGUARD_UNAVAILABLE
+        val regions = regionAccessService.regionsAt(location)
+        val covers = { id: String -> regions.any { it.equals(id, ignoreCase = true) } }
+        if (requirements.deny.any(covers)) return FailureReason.REGION_RESTRICTED
+        if (requirements.allow.isNotEmpty() && requirements.allow.none(covers)) return FailureReason.REGION_RESTRICTED
+        return null
     }
 
     private fun hasRequiredPermissions(sender: CommandSender, required: Set<String>): Boolean =

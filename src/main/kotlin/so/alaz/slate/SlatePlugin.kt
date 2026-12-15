@@ -63,6 +63,7 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var crateEligibilityService: CrateEligibilityService
         private set
+    val regionAccess = WorldGuardRegionAccessService()
     lateinit var storageService: TaffyStorage
         private set
     lateinit var keyService: KeyServiceImpl
@@ -156,8 +157,9 @@ class SlatePlugin : JavaPlugin() {
             deliverHeld = ::deliverHeldKeyGives,
         )
         detectCustomItems()
+        detectRegions()
         crateManager = CrateManager(this, ConfigValidator()) { configManager.current }
-        crateEligibilityService = CrateEligibilityService(WorldGuardRegionAccessService())
+        crateEligibilityService = CrateEligibilityService(regionAccess)
         keyService = KeyServiceImpl(crateManager, storageService, globalDispatcher)
         val prizeEngine = PrizeEngineImpl()
         val pityTracker = StorageBackedPityTracker(storageService)
@@ -269,6 +271,11 @@ class SlatePlugin : JavaPlugin() {
         SlateCustomItems.detect(this, errorReports) { plugin ->
             if (this::itemPluginLoads.isInitialized) itemPluginLoads.itemsLoaded(plugin)
         }
+    }
+
+    /** Detects WorldGuard through [WorldGuardRegionAccessService.detect]. Call on the server thread while Slate is enabled. */
+    internal fun detectRegions() {
+        regionAccess.detect(this, errorReports)
     }
 
     /** Gives every held physical key give whose item plugin has loaded its items, through [HeldKeyGives.deliverReady]. */

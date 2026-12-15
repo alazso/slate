@@ -259,6 +259,7 @@ messages:
       storage_line: "<gray>{label}:</gray> <white>{value}</white>"
       scheduler_summary: "<green>Scheduler:</green> <gray>platform={platform} globalDispatcher={dispatcher}</gray>"
       integrations_summary: "<green>Integrations:</green> <gray>{states}</gray>"
+      integrations_line: "<gray>{line}</gray>"
       dump_header: "<green>Loaded crates:</green> <gray>{count}</gray>"
       dump_line: "<gray>{crate} rewards={rewards} mode={mode}</gray>"
       crates_header: "<green>Crates:</green> <gray>loaded={count}</gray>"

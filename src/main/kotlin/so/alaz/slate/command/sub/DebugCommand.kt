@@ -259,6 +259,9 @@ object DebugCommand {
                         val defaultCurrency = SlateAPI.configManager()?.current?.currency?.defaultCurrency ?: "n/a"
                         val states = "plugins[$pluginStates] providers[$providerStates] probes[$probeStates] currency[$currencyProviders default=$defaultProvider/$defaultCurrency]"
                         CommandMessages.chat(sender, MessageKeys.DEBUG_INTEGRATIONS_SUMMARY, mapOf("states" to states))
+                        plugin.regionAccess.status()?.let { status ->
+                            CommandMessages.chat(sender, MessageKeys.DEBUG_INTEGRATIONS_LINE, mapOf("line" to status.line()))
+                        }
                         Command.SINGLE_SUCCESS
                     },
             )

@@ -46,14 +46,15 @@ object AdminActions {
     )
 
     /**
-     * Reloads `config.yml`, detects the custom item plugins again through [SlateCustomItems.detect], then reloads the
-     * crates, the probability variables, the messages and the crate displays, and gives the held physical key gives
-     * whose item plugin has loaded its items.
+     * Reloads `config.yml`, detects the custom item plugins again through [SlateCustomItems.detect] and WorldGuard
+     * through [so.alaz.slate.SlatePlugin.detectRegions], then reloads the crates, the probability variables, the
+     * messages and the crate displays, and gives the held physical key gives whose item plugin has loaded its items.
      */
     fun reload(): ReloadResult {
         val configResult = SlateAPI.configManager()?.reload()
         configResult?.errors?.forEach(LogUtil::validationError)
         SlateAPI.plugin()?.detectCustomItems()
+        SlateAPI.plugin()?.detectRegions()
         val summary = SlateAPI.crateManager()?.reload()
             ?: return ReloadResult(
                 success = false,
