@@ -9,11 +9,12 @@ import kotlinx.coroutines.launch
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object AuditCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("audit")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_AUDIT) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_AUDIT))
             .executes { context ->
                 listRecent(context.source, 20)
             }

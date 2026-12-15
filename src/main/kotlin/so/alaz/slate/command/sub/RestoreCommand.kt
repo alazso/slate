@@ -11,11 +11,12 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.config.DatabaseType
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object RestoreCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("restore")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_RESTORE) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_RESTORE))
             .then(
                 Commands.argument("backupFile", StringArgumentType.greedyString())
                     .executes { context ->

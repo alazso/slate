@@ -26,13 +26,14 @@ import so.alaz.slate.probability.ProbabilityVariableService
 import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.WorldRestrictionUtil
+import so.alaz.taffy.platform.CommandHelpers
 
 object DebugCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("debug")
             .then(
                 Commands.literal("helditem")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_ITEM) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_ITEM))
                     .executes { context ->
                         val player = context.source.sender as? Player
                         if (player == null) {
@@ -71,7 +72,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("key")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_ITEM) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_ITEM))
                     .executes { context ->
                         val player = context.source.sender as? Player
                         if (player == null) {
@@ -121,15 +122,13 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("crate")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_CRATE) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_CRATE))
                     .executes { context ->
                         debugCrates(context.source, crateId = null)
                     }
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context ->
                                 debugCrates(context.source, StringArgumentType.getString(context, "crate"))
                             },
@@ -137,7 +136,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("player")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_PLAYER) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_PLAYER))
                     .executes { context ->
                         val player = context.source.sender as? Player
                         if (player == null) {
@@ -149,12 +148,10 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("eligibility")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_ELIGIBILITY) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_ELIGIBILITY))
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context ->
                                 debugEligibility(context.source, StringArgumentType.getString(context, "crate"))
                             },
@@ -162,12 +159,10 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("placeholder")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_PLACEHOLDER) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_PLACEHOLDER))
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context ->
                                 val crateId = StringArgumentType.getString(context, "crate")
                                 val vars = ProbabilityVariableService.crateVariables(crateId)
@@ -194,7 +189,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("database")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_DATABASE) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_DATABASE))
                     .executes { context ->
                         val cfg = SlateAPI.configManager()?.current
                         if (cfg == null) {
@@ -215,7 +210,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("scheduler")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_SCHEDULER) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_SCHEDULER))
                     .executes { context ->
                         val plugin = SlateAPI.plugin()
                         if (plugin == null) {
@@ -235,7 +230,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("integrations")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_INTEGRATIONS) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_INTEGRATIONS))
                     .executes { context ->
                         val sender = context.source.sender
                         val plugin = SlateAPI.plugin()
@@ -264,7 +259,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("dump")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_DUMP) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_DUMP))
                     .executes { context ->
                         val crateManager = SlateAPI.crateManager()
                         if (crateManager == null) {
@@ -289,7 +284,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("toggle")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_TOGGLE) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_TOGGLE))
                     .executes { context ->
                         val config = SlateAPI.configManager()?.current
                         if (config == null) {

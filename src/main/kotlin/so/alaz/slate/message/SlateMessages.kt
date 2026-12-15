@@ -99,6 +99,9 @@ class SlateMessages private constructor(
     /** The template under [key], with nothing filled in, or the marker `<red>missing:<key>` when no file has it. */
     fun template(key: String): String = messages.template(null, key)
 
+    /** Whether a locale file or the bundled English text has a message under [key]. */
+    fun has(key: String): Boolean = messages.has(null, key)
+
     /** Renders the message under [key] for no viewer. */
     fun render(key: String, values: Map<String, Any?> = emptyMap()): Component = renderTemplate(template(key), values)
 

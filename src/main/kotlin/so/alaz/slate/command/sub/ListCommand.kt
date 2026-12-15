@@ -8,11 +8,12 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.crate.CrateVisibility
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object ListCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("list")
-            .requires { it.sender.hasPermission(SlatePermissions.PLAYER_LIST) }
+            .requires(CommandHelpers.permission(SlatePermissions.PLAYER_LIST))
             .executes { context ->
                 val crateManager = SlateAPI.crateManager()
                 val eligibilityService = SlateAPI.crateEligibilityService()

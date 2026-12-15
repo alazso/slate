@@ -102,6 +102,12 @@ object MessageKeys {
     const val HELP_EMPTY = "messages.chat.help.empty"
     const val HELP_PAGE_INVALID = "messages.chat.help.page_invalid"
 
+    /**
+     * The start of the key of a command's description in `/slate help`: the key is this prefix followed by the
+     * literal names along the command's path below `/slate`, joined by dots, such as `key.give`.
+     */
+    const val HELP_COMMAND_PREFIX = "messages.chat.help.commands."
+
     const val CRATE_CHANCES_HEADER = "messages.chat.crate.chances_header"
     const val CRATE_CHANCES_EMPTY = "messages.chat.crate.chances_empty"
     const val CRATE_CHANCES_LINE = "messages.chat.crate.chances_line"

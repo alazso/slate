@@ -13,18 +13,17 @@ import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object AnchorCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("anchor")
             .then(
                 Commands.literal("set")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_ANCHOR_SET) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_ANCHOR_SET))
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context ->
                                 val sender = context.source.sender as? Player
                                 if (sender == null) {
@@ -68,7 +67,7 @@ object AnchorCommand {
             )
             .then(
                 Commands.literal("remove")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_ANCHOR_REMOVE) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_ANCHOR_REMOVE))
                     .executes { context ->
                         val sender = context.source.sender as? Player
                         if (sender == null) {
@@ -109,7 +108,7 @@ object AnchorCommand {
             )
             .then(
                 Commands.literal("list")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_ANCHOR_LIST) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_ANCHOR_LIST))
                     .executes { context ->
                         val anchorService = SlateAPI.anchorService()
                         val scope = SlateAPI.pluginScope()
@@ -134,12 +133,10 @@ object AnchorCommand {
             )
             .then(
                 Commands.literal("tp")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_ANCHOR_TP) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_ANCHOR_TP))
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context ->
                                 teleportToAnchor(context.source, StringArgumentType.getString(context, "crate"))
                             },
@@ -147,7 +144,7 @@ object AnchorCommand {
             )
             .then(
                 Commands.literal("refresh")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_ANCHOR_REFRESH) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_ANCHOR_REFRESH))
                     .executes { context ->
                         refreshAnchors(context.source)
                     },

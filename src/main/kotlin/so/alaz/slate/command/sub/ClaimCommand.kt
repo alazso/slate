@@ -10,11 +10,12 @@ import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object ClaimCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("claim")
-            .requires { it.sender.hasPermission(SlatePermissions.PLAYER_CLAIM) }
+            .requires(CommandHelpers.permission(SlatePermissions.PLAYER_CLAIM))
             .executes { context ->
                 val player = context.source.sender as? Player
                 if (player == null) {

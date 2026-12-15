@@ -10,7 +10,6 @@ import org.bukkit.event.inventory.ClickType
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
-import so.alaz.slate.command.sub.CommandTargetResolver
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
@@ -21,11 +20,12 @@ import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.CommandHelpers
 
 /**
  * Admin Key Manager.
  *
- *   - Slot 10: player selector (chat prompt for name, resolved via CommandTargetResolver)
+ *   - Slot 10: player selector (chat prompt for a name or UUID, resolved through Taffy's CommandHelpers.target)
  *   - Slot 12: crate selector (left-click cycles forwards, right-click cycles backwards)
  *   - Slots 19/21/23/25: give/take/set/clear actions (chat prompt amount; clear is shift-click)
  *   - Slot 31: live balance for the selected player+crate
@@ -106,13 +106,13 @@ class KeyManagerGui(
         return StaticSlot(item) { context ->
             val raw = EditorPromptSupport.prompt(context, "Enter player name to manage.")
                 ?: return@StaticSlot
-            val uuid = CommandTargetResolver.resolveUuid(raw.trim())
-            if (uuid == null) {
+            val target = CommandHelpers.target(Bukkit.getServer(), raw.trim())
+            if (target == null) {
                 GuiSounds.denied(context.player)
                 CommandMessages.chat(context.player, MessageKeys.KEYS_PLAYER_NOT_FOUND)
             } else {
-                selectedPlayerId = uuid
-                selectedPlayerName = Bukkit.getOfflinePlayer(uuid).name ?: raw.trim()
+                selectedPlayerId = target.uniqueId
+                selectedPlayerName = target.name ?: raw.trim()
                 GuiSounds.click(context.player)
             }
         }

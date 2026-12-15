@@ -7,21 +7,25 @@ import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
+import java.util.function.Predicate
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
+import so.alaz.taffy.platform.CommandHelpers
 
 object RewardProbabilityCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("reward")
-            .requires {
-                it.sender.hasPermission(SlatePermissions.ADMIN_REWARD) ||
-                    it.sender.hasPermission(SlatePermissions.ADMIN_PROBABILITY) ||
-                    it.sender.hasPermission(SlatePermissions.REWARD_WEIGHT) ||
-                    it.sender.hasPermission(SlatePermissions.REWARD_CHANCE) ||
-                    it.sender.hasPermission(SlatePermissions.REWARD_TIER)
-            }
+            .requires(
+                SlatePermissions.anyOf(
+                    SlatePermissions.ADMIN_REWARD,
+                    SlatePermissions.ADMIN_PROBABILITY,
+                    SlatePermissions.REWARD_WEIGHT,
+                    SlatePermissions.REWARD_CHANCE,
+                    SlatePermissions.REWARD_TIER,
+                ),
+            )
             .then(weightNode())
             .then(chanceNode())
             .then(tierNode())
@@ -29,12 +33,10 @@ object RewardProbabilityCommand {
 
     private fun weightNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("weight")
-            .requires { hasPermission(it, SlatePermissions.REWARD_WEIGHT) }
+            .requires(requirement(SlatePermissions.REWARD_WEIGHT))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("reward", StringArgumentType.word())
                             .then(
@@ -95,12 +97,10 @@ object RewardProbabilityCommand {
 
     private fun chanceNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("chance")
-            .requires { hasPermission(it, SlatePermissions.REWARD_CHANCE) }
+            .requires(requirement(SlatePermissions.REWARD_CHANCE))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("reward", StringArgumentType.word())
                             .then(
@@ -165,12 +165,10 @@ object RewardProbabilityCommand {
 
     private fun tierNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("tier")
-            .requires { hasPermission(it, SlatePermissions.REWARD_TIER) }
+            .requires(requirement(SlatePermissions.REWARD_TIER))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("reward", StringArgumentType.word())
                             .then(
@@ -238,8 +236,6 @@ object RewardProbabilityCommand {
             )
             .build()
 
-    private fun hasPermission(source: CommandSourceStack, permission: String): Boolean =
-        source.sender.hasPermission(permission) ||
-            source.sender.hasPermission(SlatePermissions.ADMIN_PROBABILITY) ||
-            source.sender.hasPermission(SlatePermissions.ADMIN_REWARD)
+    private fun requirement(permission: String): Predicate<CommandSourceStack> =
+        SlatePermissions.anyOf(permission, SlatePermissions.ADMIN_PROBABILITY, SlatePermissions.ADMIN_REWARD)
 }

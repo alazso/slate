@@ -16,16 +16,15 @@ import so.alaz.slate.probability.ChanceFormatter
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.probability.ProbabilityEngine
 import so.alaz.slate.probability.SelectionStructure
+import so.alaz.taffy.platform.CommandHelpers
 
 object PreviewCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("preview")
-            .requires { it.sender.hasPermission(SlatePermissions.PLAYER_PREVIEW) }
+            .requires(CommandHelpers.permission(SlatePermissions.PLAYER_PREVIEW))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         val crateId = StringArgumentType.getString(context, "crate")
                         if (!context.source.sender.hasPermission("${SlatePermissions.PREVIEW_CRATE_PREFIX}$crateId")) {

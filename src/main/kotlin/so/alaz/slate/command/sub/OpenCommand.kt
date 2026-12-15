@@ -15,16 +15,15 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.opening.OpenBatchResult
+import so.alaz.taffy.platform.CommandHelpers
 
 object OpenCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("open")
-            .requires { it.sender.hasPermission(SlatePermissions.PLAYER_OPEN) }
+            .requires(CommandHelpers.permission(SlatePermissions.PLAYER_OPEN))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         execute(context, 1)
                     }

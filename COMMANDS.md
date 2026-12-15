@@ -18,7 +18,7 @@ This document describes all currently registered command paths, flags, and permi
 
 | Command | Permission | Notes |
 |---|---|---|
-| `/sla help` | `slate.admin.help` | Shows condensed command help text. |
+| `/sla help [page]` | `slate.admin.help` | Lists every `/slate` command the sender has the permission for, read from the registered commands, 8 per page. |
 | `/sla version` | `slate.admin.version` | Shows plugin version. |
 | `/sla health` | `slate.admin.health` | Shows basic runtime health summary. |
 | `/sla reload` | `slate.admin.reload` | Reloads config + crates, clears probability cache. |

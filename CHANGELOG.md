@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `locales.add-missing-keys` in `config.yml`, on by default: when Slate enables, every message `locales/en.yml` lacks is added at the end of the file with its shipped text. The owner's own lines stay as they are. The start that adds them still logs the warning that lists the messages the file lacks, before the line that counts the messages added.
 - `placeholders.formatted-output` in `config.yml`, off by default: when on, the color, decoration, gradient, rainbow and reset tags in PlaceholderAPI output are read in hologram lines and menu titles. Click, hover and other tags in that output, and every tag in PlaceholderAPI output in chat messages, are shown as written. Reward commands fill in `%player%` alone and no PlaceholderAPI placeholder.
 - Messages for the crate editor's notices after a change, for its General, Costs, Eligibility, Animation, Rewards and Preview tab tiles, and for the opening animation's menu title.
+- Messages under `messages.chat.help.commands` that describe each `/slate` command in `/slate help`, named by the command's path, such as `messages.chat.help.commands.key.give`.
 
 ### Changed
 
@@ -51,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled crate detail tier tile colors the tier name with `<tier_color>`. A locale file that writes the color as `<{tierColor}>` still shows it.
 - The bundled messages for a cloned or renamed crate and a renamed tier write `→` in place of `->`.
 - The bundled crate files and the crate files the editor and `/slate crate create` write carry `config-version: 1` in place of `crate-version: 1`.
+- `/slate help` lists every `/slate` command the sender has the permission for, read from the registered commands each time it runs, so `/slate editor`, `crate create`, `clone`, `rename`, `get`, `set` and `unset`, `audit`, `backup`, `restore`, `pity` and the other commands it left out are listed. Each line starts with `/slate`, writes a required argument as `<name>` and the optional rest of a command in brackets, and shows the command's description from `messages.chat.help.commands`. The bundled help messages name `/slate help` in place of `/sla help`.
+- `/slate key`, `/slate pity` and the key manager menu's player prompt take a player as a UUID with dashes, the exact name of an online player or a name the server has cached. `/slate pity` also accepts a UUID and an online player the server has not cached, and suggests player names.
+- Player name suggestions list only the online players the sender can see.
 
 ### Removed
 
@@ -78,4 +82,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pending prize claim that delivers nothing leaves the pending prizes and the time each was won as they were, and a claim running when the server stops finishes before storage closes, so it cannot lose the prizes it keeps pending.
 - A prize kept pending no longer loses its currency grants. An opening whose prize is kept pending because of a full inventory, a failed reward command or an invalid prize item pays the grants once, and claiming the prize later gives its items and commands without paying them again.
 - An opening or a pending prize claim whose prize items do not all fit in the player's inventory gives none of them, runs none of the prize's reward commands and keeps the whole prize pending. It no longer gives the stacks that fit and then gives them again when the prize is claimed.
+- A flag suggestion of `/slate key` and `/slate crate delete` replaces the flag being typed instead of every flag typed before it.
 - A cooldown set in the crate editor is saved in the largest unit that divides it exactly, such as `90s` or `1d`, and the crate reloads with it. The editor no longer saves it in milliseconds in a form that failed validation, which kept the crate's previous version until a restart and then stopped the crate from loading. A crate file holding a cooldown in milliseconds, such as `5400000ms`, loads.

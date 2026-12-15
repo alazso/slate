@@ -7,11 +7,12 @@ import io.papermc.paper.command.brigadier.Commands
 import so.alaz.slate.admin.AdminActions
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object ReloadCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("reload")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_RELOAD) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_RELOAD))
             .executes { context ->
                 val result = AdminActions.reload()
                 val summary = result.crateSummary

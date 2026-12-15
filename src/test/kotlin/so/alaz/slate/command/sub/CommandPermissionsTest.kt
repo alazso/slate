@@ -3,7 +3,13 @@ package so.alaz.slate.command.sub
 import io.mockk.every
 import io.mockk.mockk
 import io.papermc.paper.command.brigadier.CommandSourceStack
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.extension
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.readText
 import org.bukkit.command.CommandSender
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -109,11 +115,58 @@ class CommandPermissionsTest {
         assertNotNull(editor.getChild("crate"))
     }
 
+    @Test
+    fun `an aggregate permission passes every node of its namespace`() {
+        val crate = CrateProbabilityCommand.node()
+        assertTrue(crate.requirement.test(sourceWith("slate.admin.crate")))
+        assertTrue(crate.getChild("delete").requirement.test(sourceWith("slate.admin.probability")))
+        assertFalse(crate.getChild("delete").requirement.test(sourceWith("slate.crate.create")))
+
+        val tier = TierProbabilityCommand.node()
+        assertTrue(tier.getChild("rename").requirement.test(sourceWith("slate.admin.probability")))
+        assertFalse(tier.getChild("rename").requirement.test(sourceWith("slate.admin.reward")))
+    }
+
+    @Test
+    fun `no command file calls hasPermission inside a requires block`() {
+        val folder = Path.of("src", "main", "kotlin", "so", "alaz", "slate", "command")
+        val files = Files.walk(folder).use { paths -> paths.filter { it.isRegularFile() && it.extension == "kt" }.toList() }
+
+        val offenders = files.flatMap { file ->
+            val text = file.readText()
+            REQUIRES.findAll(text)
+                .map { argumentOf(text, it.range.last + 1) }
+                .filter { "hasPermission" in it }
+                .map { "${file.fileName}: requires$it" }
+                .toList()
+        }
+
+        assertTrue(files.size > 20, "Found only ${files.size} command files under $folder")
+        assertEquals(emptyList<String>(), offenders)
+    }
+
+    /** The bracketed text that opens at the first `(` or `{` from [from] in [text], up to its closing bracket. */
+    private fun argumentOf(text: String, from: Int): String {
+        val open = (from until text.length).first { text[it] == '(' || text[it] == '{' }
+        var depth = 0
+        for (index in open until text.length) {
+            when (text[index]) {
+                '(', '{' -> depth++
+                ')', '}' -> if (--depth == 0) return text.substring(open, index + 1)
+            }
+        }
+        return text.substring(open)
+    }
+
     private fun sourceWith(vararg permissions: String): CommandSourceStack {
         val sender = mockk<CommandSender>()
         every { sender.hasPermission(any<String>()) } answers { permissions.contains(firstArg<String>()) }
         val source = mockk<CommandSourceStack>()
         every { source.sender } returns sender
         return source
+    }
+
+    private companion object {
+        val REQUIRES = Regex("""\.requires\b""")
     }
 }

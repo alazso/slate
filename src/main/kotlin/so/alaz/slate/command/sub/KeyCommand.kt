@@ -18,6 +18,7 @@ import so.alaz.slate.crate.CrateConfigException
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateText
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.CommandHelpers
 
 object KeyCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
@@ -31,25 +32,19 @@ object KeyCommand {
 
     private fun giveNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("give")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_KEY_GIVE) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_KEY_GIVE))
             .then(
                 Commands.argument("player", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestOnlinePlayers(context.source, builder)
-                    }
+                    .suggests { context, builder -> CommandHelpers.suggest(builder, CommandCandidates.playerNames(context.source.sender)) }
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .then(
                                 Commands.argument("amount", IntegerArgumentType.integer(1))
                                     .executes { context -> mutate(context, MutationType.GIVE, null) }
                                     .then(
                                         Commands.argument("flags", StringArgumentType.greedyString())
-                                            .suggests { context, builder ->
-                                                CommandSuggestions.suggestKeyMutationFlags(context.source, builder)
-                                            }
+                                            .suggests { _, builder -> CommandCandidates.suggestFlags(builder, CommandCandidates.KEY_MUTATION_FLAGS) }
                                             .executes { context -> mutate(context, MutationType.GIVE, StringArgumentType.getString(context, "flags")) },
                                     ),
                             ),
@@ -59,25 +54,19 @@ object KeyCommand {
 
     private fun takeNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("take")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_KEY_TAKE) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_KEY_TAKE))
             .then(
                 Commands.argument("player", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestOnlinePlayers(context.source, builder)
-                    }
+                    .suggests { context, builder -> CommandHelpers.suggest(builder, CommandCandidates.playerNames(context.source.sender)) }
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .then(
                                 Commands.argument("amount", IntegerArgumentType.integer(1))
                                     .executes { context -> mutate(context, MutationType.TAKE, null) }
                                     .then(
                                         Commands.argument("flags", StringArgumentType.greedyString())
-                                            .suggests { context, builder ->
-                                                CommandSuggestions.suggestKeyMutationFlags(context.source, builder)
-                                            }
+                                            .suggests { _, builder -> CommandCandidates.suggestFlags(builder, CommandCandidates.KEY_MUTATION_FLAGS) }
                                             .executes { context -> mutate(context, MutationType.TAKE, StringArgumentType.getString(context, "flags")) },
                                     ),
                             ),
@@ -87,25 +76,19 @@ object KeyCommand {
 
     private fun setNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("set")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_KEY_SET) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_KEY_SET))
             .then(
                 Commands.argument("player", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestOnlinePlayers(context.source, builder)
-                    }
+                    .suggests { context, builder -> CommandHelpers.suggest(builder, CommandCandidates.playerNames(context.source.sender)) }
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .then(
                                 Commands.argument("amount", IntegerArgumentType.integer(0))
                                     .executes { context -> mutate(context, MutationType.SET, null) }
                                     .then(
                                         Commands.argument("flags", StringArgumentType.greedyString())
-                                            .suggests { context, builder ->
-                                                CommandSuggestions.suggestKeyMutationFlags(context.source, builder)
-                                            }
+                                            .suggests { _, builder -> CommandCandidates.suggestFlags(builder, CommandCandidates.KEY_MUTATION_FLAGS) }
                                             .executes { context -> mutate(context, MutationType.SET, StringArgumentType.getString(context, "flags")) },
                                     ),
                             ),
@@ -115,24 +98,18 @@ object KeyCommand {
 
     private fun clearNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("clear")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_KEY_CLEAR) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_KEY_CLEAR))
             .then(
                 Commands.argument("player", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestOnlinePlayers(context.source, builder)
-                    }
+                    .suggests { context, builder -> CommandHelpers.suggest(builder, CommandCandidates.playerNames(context.source.sender)) }
                     .executes { context -> clear(context, null, null) }
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context -> clear(context, StringArgumentType.getString(context, "crate"), null) }
                             .then(
                                 Commands.argument("flags", StringArgumentType.greedyString())
-                                    .suggests { context, builder ->
-                                        CommandSuggestions.suggestKeyClearFlags(context.source, builder)
-                                    }
+                                    .suggests { _, builder -> CommandCandidates.suggestFlags(builder, CommandCandidates.KEY_CLEAR_FLAGS) }
                                     .executes { context ->
                                         clear(context, StringArgumentType.getString(context, "crate"), StringArgumentType.getString(context, "flags"))
                                     },
@@ -140,9 +117,7 @@ object KeyCommand {
                     )
                     .then(
                         Commands.argument("flags", StringArgumentType.greedyString())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestKeyClearFlags(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandCandidates.suggestFlags(builder, CommandCandidates.KEY_CLEAR_FLAGS) }
                             .executes { context -> clear(context, null, StringArgumentType.getString(context, "flags")) },
                     ),
             )
@@ -150,18 +125,14 @@ object KeyCommand {
 
     private fun balanceNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("balance")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_KEY_BALANCE) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_KEY_BALANCE))
             .then(
                 Commands.argument("player", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestOnlinePlayers(context.source, builder)
-                    }
+                    .suggests { context, builder -> CommandHelpers.suggest(builder, CommandCandidates.playerNames(context.source.sender)) }
                     .executes { context -> balance(context, null) }
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context -> balance(context, StringArgumentType.getString(context, "crate")) },
                     ),
             )
@@ -182,7 +153,7 @@ object KeyCommand {
             return 0
         }
 
-        val targetUuid = CommandTargetResolver.resolveUuid(playerArg)
+        val targetUuid = CommandHelpers.target(Bukkit.getServer(), playerArg)?.uniqueId
         if (targetUuid == null) {
             CommandMessages.chat(sender, MessageKeys.KEYS_PLAYER_NOT_FOUND)
             return 0
@@ -289,7 +260,7 @@ object KeyCommand {
             return 0
         }
         val reason = CommandFlagUtil.extractReason(rawFlags)
-        val targetUuid = CommandTargetResolver.resolveUuid(playerArg)
+        val targetUuid = CommandHelpers.target(Bukkit.getServer(), playerArg)?.uniqueId
         if (targetUuid == null) {
             CommandMessages.chat(sender, MessageKeys.KEYS_PLAYER_NOT_FOUND)
             return 0
@@ -327,7 +298,7 @@ object KeyCommand {
     private fun balance(context: CommandContext<CommandSourceStack>, crateId: String?): Int {
         val sender = context.source.sender
         val playerArg = StringArgumentType.getString(context, "player")
-        val targetUuid = CommandTargetResolver.resolveUuid(playerArg)
+        val targetUuid = CommandHelpers.target(Bukkit.getServer(), playerArg)?.uniqueId
         if (targetUuid == null) {
             CommandMessages.chat(sender, MessageKeys.KEYS_PLAYER_NOT_FOUND)
             return 0

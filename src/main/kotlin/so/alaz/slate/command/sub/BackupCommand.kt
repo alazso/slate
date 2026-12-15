@@ -7,11 +7,12 @@ import io.papermc.paper.command.brigadier.Commands
 import so.alaz.slate.admin.AdminActions
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object BackupCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("backup")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_BACKUP) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_BACKUP))
             .executes { context ->
                 val sender = context.source.sender
                 when (val result = AdminActions.backup()) {

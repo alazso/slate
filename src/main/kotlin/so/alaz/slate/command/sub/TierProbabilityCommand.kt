@@ -6,26 +6,30 @@ import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
+import java.util.function.Predicate
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
 import so.alaz.slate.probability.ChanceFormatter
 import so.alaz.slate.probability.ProbabilityEngine
 import so.alaz.slate.probability.SelectionStructure
+import so.alaz.taffy.platform.CommandHelpers
 
 object TierProbabilityCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("tier")
-            .requires {
-                it.sender.hasPermission(SlatePermissions.ADMIN_PROBABILITY) ||
-                    it.sender.hasPermission(SlatePermissions.TIER_LIST) ||
-                    it.sender.hasPermission(SlatePermissions.TIER_CREATE) ||
-                    it.sender.hasPermission(SlatePermissions.TIER_DELETE) ||
-                    it.sender.hasPermission(SlatePermissions.TIER_RENAME) ||
-                    it.sender.hasPermission(SlatePermissions.TIER_WEIGHT) ||
-                    it.sender.hasPermission(SlatePermissions.TIER_INFO) ||
-                    it.sender.hasPermission(SlatePermissions.TIER_REWARDS)
-            }
+            .requires(
+                SlatePermissions.anyOf(
+                    SlatePermissions.ADMIN_PROBABILITY,
+                    SlatePermissions.TIER_LIST,
+                    SlatePermissions.TIER_CREATE,
+                    SlatePermissions.TIER_DELETE,
+                    SlatePermissions.TIER_RENAME,
+                    SlatePermissions.TIER_WEIGHT,
+                    SlatePermissions.TIER_INFO,
+                    SlatePermissions.TIER_REWARDS,
+                ),
+            )
             .then(listNode())
             .then(createNode())
             .then(deleteNode())
@@ -37,12 +41,10 @@ object TierProbabilityCommand {
 
     private fun listNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("list")
-            .requires { hasPermission(it, SlatePermissions.TIER_LIST) }
+            .requires(requirement(SlatePermissions.TIER_LIST))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         val crateId = StringArgumentType.getString(context, "crate")
                         val crate = ProbabilityCommandSupport.requireCrate(crateId)
@@ -63,12 +65,10 @@ object TierProbabilityCommand {
 
     private fun createNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("create")
-            .requires { hasPermission(it, SlatePermissions.TIER_CREATE) }
+            .requires(requirement(SlatePermissions.TIER_CREATE))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("tier", StringArgumentType.word())
                             .executes { context ->
@@ -114,12 +114,10 @@ object TierProbabilityCommand {
 
     private fun deleteNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("delete")
-            .requires { hasPermission(it, SlatePermissions.TIER_DELETE) }
+            .requires(requirement(SlatePermissions.TIER_DELETE))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("tier", StringArgumentType.word())
                             .executes { context ->
@@ -169,12 +167,10 @@ object TierProbabilityCommand {
 
     private fun renameNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("rename")
-            .requires { hasPermission(it, SlatePermissions.TIER_RENAME) }
+            .requires(requirement(SlatePermissions.TIER_RENAME))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("old-tier", StringArgumentType.word())
                             .then(
@@ -232,12 +228,10 @@ object TierProbabilityCommand {
 
     private fun weightNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("weight")
-            .requires { hasPermission(it, SlatePermissions.TIER_WEIGHT) }
+            .requires(requirement(SlatePermissions.TIER_WEIGHT))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("tier", StringArgumentType.word())
                             .then(
@@ -290,12 +284,10 @@ object TierProbabilityCommand {
 
     private fun infoNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("info")
-            .requires { hasPermission(it, SlatePermissions.TIER_INFO) }
+            .requires(requirement(SlatePermissions.TIER_INFO))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("tier", StringArgumentType.word())
                             .executes { context ->
@@ -333,12 +325,10 @@ object TierProbabilityCommand {
 
     private fun rewardsNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("rewards")
-            .requires { hasPermission(it, SlatePermissions.TIER_REWARDS) }
+            .requires(requirement(SlatePermissions.TIER_REWARDS))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("tier", StringArgumentType.word())
                             .executes { context ->
@@ -373,6 +363,6 @@ object TierProbabilityCommand {
             )
             .build()
 
-    private fun hasPermission(source: CommandSourceStack, permission: String): Boolean =
-        source.sender.hasPermission(permission) || source.sender.hasPermission(SlatePermissions.ADMIN_PROBABILITY)
+    private fun requirement(permission: String): Predicate<CommandSourceStack> =
+        SlatePermissions.anyOf(permission, SlatePermissions.ADMIN_PROBABILITY)
 }

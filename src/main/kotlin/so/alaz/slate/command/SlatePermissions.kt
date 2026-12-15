@@ -1,5 +1,9 @@
 package so.alaz.slate.command
 
+import io.papermc.paper.command.brigadier.CommandSourceStack
+import java.util.function.Predicate
+import so.alaz.taffy.platform.CommandHelpers
+
 object SlatePermissions {
     const val PLAYER_MENU = "slate.player.menu"
     const val PLAYER_LIST = "slate.player.list"
@@ -74,4 +78,13 @@ object SlatePermissions {
     const val ADMIN_PITY = "slate.admin.pity"
     const val ADMIN_BACKUP = "slate.admin.backup"
     const val ADMIN_RESTORE = "slate.admin.restore"
+
+    /**
+     * The requirement of a command node that passes when the sender holds any of [nodes], each tested through
+     * [CommandHelpers.permission].
+     */
+    fun anyOf(vararg nodes: String): Predicate<CommandSourceStack> {
+        require(nodes.isNotEmpty()) { "anyOf needs at least one permission node" }
+        return nodes.map(CommandHelpers::permission).reduce { either, other -> either.or(other) }
+    }
 }

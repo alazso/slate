@@ -12,18 +12,19 @@ import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.gui.menu.CrateMenuGui
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
+import so.alaz.taffy.platform.CommandHelpers
 
 object CratesCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("crates")
-            .requires { it.sender.hasPermission(SlatePermissions.PLAYER_MENU) }
+            .requires(CommandHelpers.permission(SlatePermissions.PLAYER_MENU))
             .executes { context ->
                 CommandMessages.chat(context.source.sender, MessageKeys.HELP)
                 Command.SINGLE_SUCCESS
             }
             .then(
                 Commands.literal("menu")
-                    .requires { it.sender.hasPermission(SlatePermissions.PLAYER_MENU) }
+                    .requires(CommandHelpers.permission(SlatePermissions.PLAYER_MENU))
                     .executes { context ->
                         val player = context.source.sender as? Player ?: return@executes 0
                         val guiService = SlateAPI.guiService()
@@ -44,7 +45,7 @@ object CratesCommand {
             .then(ClaimCommand.node())
             .then(
                 Commands.literal("locate")
-                    .requires { it.sender.hasPermission(SlatePermissions.PLAYER_LOCATE) }
+                    .requires(CommandHelpers.permission(SlatePermissions.PLAYER_LOCATE))
                     .executes { context ->
                         locateNearest(context.source.sender as? Player ?: return@executes 0)
                         Command.SINGLE_SUCCESS
@@ -52,16 +53,14 @@ object CratesCommand {
             )
             .then(
                 Commands.literal("history")
-                    .requires { it.sender.hasPermission(SlatePermissions.PLAYER_HISTORY) }
+                    .requires(CommandHelpers.permission(SlatePermissions.PLAYER_HISTORY))
                     .executes { context ->
                         history(context.source.sender as? Player ?: return@executes 0, 10)
                         Command.SINGLE_SUCCESS
                     }
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context ->
                                 history(
                                     context.source.sender as? Player ?: return@executes 0,
@@ -74,16 +73,14 @@ object CratesCommand {
             )
             .then(
                 Commands.literal("pity")
-                    .requires { it.sender.hasPermission(SlatePermissions.PLAYER_PITY) }
+                    .requires(CommandHelpers.permission(SlatePermissions.PLAYER_PITY))
                     .executes { context ->
                         pity(context.source.sender as? Player ?: return@executes 0, null)
                         Command.SINGLE_SUCCESS
                     }
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context ->
                                 pity(
                                     context.source.sender as? Player ?: return@executes 0,
