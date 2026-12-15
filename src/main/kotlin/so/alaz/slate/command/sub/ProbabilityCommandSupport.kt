@@ -1,5 +1,6 @@
 package so.alaz.slate.command.sub
 
+import com.mojang.brigadier.StringReader
 import java.io.File
 import java.nio.file.Files
 import java.time.Instant
@@ -47,10 +48,20 @@ internal object ProbabilityCommandSupport {
     }
 
     /**
-     * Whether a new crate file may take the id [crateId]. An id that starts with a dot is refused, as the crate loader
-     * and [findCrateFile] skip a file whose name starts with one.
+     * Whether a new crate file may take the id [crateId]. The id must be one or more of the characters Brigadier's
+     * `word()` argument accepts (ASCII letters, digits, `_`, `-`, `.` and `+`), so it holds no path separator, and must
+     * not start with a dot, as the crate loader and [findCrateFile] skip a file whose name starts with one. When
+     * [cratesDir] is given, the crate file of [crateId] in [folder], [cratesDir] itself by default, must also sit inside
+     * [cratesDir] once both paths are made absolute and normalized.
      */
-    fun isAllowedCrateId(crateId: String): Boolean = !crateId.startsWith(".")
+    fun isAllowedCrateId(crateId: String, cratesDir: File? = null, folder: File? = cratesDir): Boolean {
+        if (crateId.isEmpty() || crateId.startsWith(".")) return false
+        if (!crateId.all(StringReader::isAllowedInUnquotedString)) return false
+        if (cratesDir == null) return true
+        val root = cratesDir.toPath().toAbsolutePath().normalize()
+        val file = File(folder ?: cratesDir, crateId + CRATE_FILE_SUFFIX).toPath().toAbsolutePath().normalize()
+        return file.startsWith(root)
+    }
 
     private fun isCrateFileName(name: String): Boolean =
         !name.startsWith(".") && name.length > CRATE_FILE_SUFFIX.length &&

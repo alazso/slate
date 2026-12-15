@@ -121,18 +121,21 @@ open class CrateManagerGui(
                 }
                 handleResult(context, CrateAdminOperations.delete(crate.id), "Delete")
             }
-            ClickType.RIGHT -> {
-                val newId = EditorPromptSupport.prompt(
-                    context,
-                    "Enter a new crate id to clone '${crate.id}' into.",
-                ) ?: return
-                handleResult(context, CrateAdminOperations.clone(crate.id, newId.trim()), "Clone")
-            }
+            ClickType.RIGHT -> promptClone(context, crate)
             else -> {
                 GuiSounds.navigate(context.player)
                 EditorNavigationSupport.openGui(context, CrateEditorGui(crate))
             }
         }
+    }
+
+    /** Prompts [context]'s player for the id of a copy of [crate] and creates it through [CrateAdminOperations.clone]. */
+    internal suspend fun promptClone(context: GuiClickContext, crate: CrateDefinition) {
+        val newId = EditorPromptSupport.prompt(
+            context,
+            "Enter a new crate id to clone '${crate.id}' into.",
+        ) ?: return
+        handleResult(context, CrateAdminOperations.clone(crate.id, newId.trim()), "Clone")
     }
 
     private fun createTile(): StaticSlot {

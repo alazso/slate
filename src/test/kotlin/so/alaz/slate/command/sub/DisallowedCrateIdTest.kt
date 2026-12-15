@@ -59,7 +59,7 @@ class DisallowedCrateIdTest {
     }
 
     @Test
-    fun `only an id that starts with a dot is refused`() {
+    fun `an id that starts with a dot is refused and a dot after its first character is accepted`() {
         assertFalse(ProbabilityCommandSupport.isAllowedCrateId(".gold"))
         assertFalse(ProbabilityCommandSupport.isAllowedCrateId("."))
         assertTrue(ProbabilityCommandSupport.isAllowedCrateId("gold"))
