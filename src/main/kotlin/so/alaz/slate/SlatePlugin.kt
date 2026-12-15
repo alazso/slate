@@ -21,6 +21,9 @@ import so.alaz.slate.display.DisplayService
 import so.alaz.slate.economy.EconomyProviderResolver
 import so.alaz.slate.economy.EconomyCurrencyFormatter
 import so.alaz.slate.economy.SlateEconomyService
+import so.alaz.slate.economy.VaultStatus
+import so.alaz.slate.economy.provider.VaultEconomyProvider
+import so.alaz.slate.integration.IntegrationStatuses
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.listener.CrateInteractListener
 import so.alaz.slate.listener.DisplayLifecycleListener
@@ -36,6 +39,7 @@ import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.placeholder.PlaceholderQuitListener
 import so.alaz.slate.placeholder.PlaceholderResolverService
+import so.alaz.slate.placeholder.SlatePlaceholderHook
 import so.alaz.slate.prize.PrizeEngineImpl
 import so.alaz.slate.prize.StorageBackedPityTracker
 import so.alaz.slate.scheduler.GlobalDispatcher
@@ -45,6 +49,7 @@ import so.alaz.slate.storage.TaffyStorage
 import so.alaz.slate.storage.toStorageSettings
 import so.alaz.slate.util.LogUtil
 import so.alaz.slate.util.createPluginScope
+import so.alaz.taffy.hooks.VaultOptions
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Scheduler
 import so.alaz.taffy.platform.Text
@@ -94,7 +99,11 @@ class SlatePlugin : JavaPlugin() {
         private set
     private lateinit var itemPluginLoads: ItemPluginLoads
     private lateinit var openingPipeline: OpeningPipeline
-    private var placeholderExpansionHandle: Any? = null
+    private val placeholderHook = SlatePlaceholderHook()
+
+    /** The state of every integration, for `/slate debug integrations` and the startup log. */
+    lateinit var integrations: IntegrationStatuses
+        private set
 
     override fun onLoad() {
         SlateKeys.init(this)
@@ -164,6 +173,20 @@ class SlatePlugin : JavaPlugin() {
         )
         detectCustomItems()
         detectRegions()
+        val vaultStatus = VaultStatus(
+            options = { switchedOn ->
+                VaultOptions.of(this, errorReports, scheduler.mode() == Scheduler.Mode.FOLIA).switchedOn(switchedOn)
+            },
+            switchedOnAtEnable = configManager.current.currency.vaultEnabled,
+            switchedOnInConfig = { configManager.current.currency.vaultEnabled },
+            paysThroughVault = { economyService.provider() is VaultEconomyProvider },
+        )
+        integrations = IntegrationStatuses(
+            economy = vaultStatus::lookUp,
+            regions = regionAccess::status,
+            placeholders = placeholderHook::status,
+            customItems = SlateCustomItems::statuses,
+        )
         crateManager = CrateManager(this, ConfigValidator()) { configManager.current }
         crateEligibilityService = CrateEligibilityService(regionAccess)
         keyService = KeyServiceImpl(crateManager, storageService, globalDispatcher)
@@ -257,7 +280,10 @@ class SlatePlugin : JavaPlugin() {
         )
         val quitListener = PlaceholderQuitListener(placeholders) { scheduler.delayedGlobal(it, ONE_TICK) }
         server.pluginManager.registerEvents(quitListener, this)
-        registerPlaceholderExpansion()
+        placeholderHook.register(this)
+        if (!scheduler.global { integrations.summaries().forEach(LogUtil::info) }) {
+            LogUtil.warn("The integration states are not logged on the first tick")
+        }
     }
 
     /** Disables every part [onEnable] built, through [shutDownSlate]. */
@@ -266,7 +292,7 @@ class SlatePlugin : JavaPlugin() {
         shutDownSlate(
             logger = logger,
             errors = errorReports,
-            unregisterPlaceholders = ::unregisterPlaceholderExpansion,
+            unregisterPlaceholders = placeholderHook::unregister,
             clearPlaceholders = { if (this::placeholders.isInitialized) placeholders.clear() },
             guiService = if (this::guiService.isInitialized) guiService else null,
             displayService = if (this::displayService.isInitialized) displayService else null,
@@ -359,41 +385,6 @@ class SlatePlugin : JavaPlugin() {
             saveResource("crates/$fileName", false)
         }
         LogUtil.info("Seeded ${defaultCrates.size} default crates into crates/")
-    }
-
-    private fun registerPlaceholderExpansion() {
-        if (server.pluginManager.getPlugin("PlaceholderAPI") == null) {
-            LogUtil.info("PlaceholderAPI not detected; %slate_*% placeholders disabled")
-            return
-        }
-        val expansion = runCatching {
-            val expansionClass = Class.forName("so.alaz.slate.placeholder.SlatePlaceholderExpansion")
-            val constructor = expansionClass.getConstructor(SlatePlugin::class.java)
-            constructor.newInstance(this)
-        }.onFailure {
-            LogUtil.error("placeholder", "PlaceholderAPI detected but Slate expansion class failed to load", it)
-        }.getOrNull() ?: return
-
-        val registered = runCatching {
-            val registerMethod = expansion.javaClass.getMethod("register")
-            registerMethod.invoke(expansion) as? Boolean ?: false
-        }.onFailure {
-            LogUtil.error("placeholder", "PlaceholderAPI detected but Slate expansion registration failed", it)
-        }.getOrDefault(false)
-
-        if (!registered) {
-            LogUtil.warn("PlaceholderAPI detected but Slate expansion failed to register")
-            return
-        }
-
-        placeholderExpansionHandle = expansion
-        LogUtil.info("Registered PlaceholderAPI expansion: %slate_*%")
-    }
-
-    private fun unregisterPlaceholderExpansion() {
-        val expansion = placeholderExpansionHandle ?: return
-        placeholderExpansionHandle = null
-        expansion.javaClass.getMethod("unregister").invoke(expansion)
     }
 
     private companion object {

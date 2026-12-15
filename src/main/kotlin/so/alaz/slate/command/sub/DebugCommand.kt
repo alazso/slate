@@ -17,7 +17,6 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemFactory
-import so.alaz.slate.item.SlateCustomItems
 import so.alaz.slate.item.toItemBuildRequest
 import so.alaz.slate.key.PhysicalKeyUtil
 import so.alaz.slate.message.MessageKeys
@@ -243,12 +242,6 @@ object DebugCommand {
                             CommandMessages.notInitialized(sender)
                             return@executes 0
                         }
-                        val plugins = plugin.pluginMeta.pluginSoftDependencies.sorted()
-                        val pluginStates = plugins.joinToString(", ") { name ->
-                            val enabled = plugin.server.pluginManager.getPlugin(name)?.isEnabled == true
-                            "$name=${if (enabled) "on" else "off"}"
-                        }
-                        val providerStates = itemProviderStates()
                         val probeStates = resolverProbeStates()
                         val economyService = SlateAPI.economyService()
                         val currencyProviders = economyService?.providers()
@@ -257,10 +250,10 @@ object DebugCommand {
                             .ifBlank { "none" }
                         val defaultProvider = SlateAPI.configManager()?.current?.currency?.defaultProvider ?: "n/a"
                         val defaultCurrency = SlateAPI.configManager()?.current?.currency?.defaultCurrency ?: "n/a"
-                        val states = "plugins[$pluginStates] providers[$providerStates] probes[$probeStates] currency[$currencyProviders default=$defaultProvider/$defaultCurrency]"
+                        val states = "probes[$probeStates] currency[$currencyProviders default=$defaultProvider/$defaultCurrency]"
                         CommandMessages.chat(sender, MessageKeys.DEBUG_INTEGRATIONS_SUMMARY, mapOf("states" to states))
-                        plugin.regionAccess.status()?.let { status ->
-                            CommandMessages.chat(sender, MessageKeys.DEBUG_INTEGRATIONS_LINE, mapOf("line" to status.line()))
+                        plugin.integrations.lines().forEach { line ->
+                            CommandMessages.chat(sender, MessageKeys.DEBUG_INTEGRATIONS_LINE, mapOf("line" to line))
                         }
                         Command.SINGLE_SUCCESS
                     },
@@ -479,11 +472,6 @@ object DebugCommand {
         }
         return Command.SINGLE_SUCCESS
     }
-
-    private fun itemProviderStates(): String =
-        SlateCustomItems.statuses()
-            .joinToString(", ") { status -> "${status.plugin()}=${status.state().name.lowercase()}" }
-            .ifBlank { "none" }
 
     private fun resolverProbeStates(): String {
         val crateManager = SlateAPI.crateManager() ?: return "crate-manager=unavailable"

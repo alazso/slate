@@ -109,7 +109,7 @@ Aggregate access accepted by this namespace:
 | `/sla debug database` | `slate.admin.debug.database` | Shows current database type, pool size, and timeout. |
 | `/sla debug storage` | `slate.admin.debug.database` | Shows the database, whether storage is open, the connections of each pool in use and idle, the threads waiting for one and the pool's maximum, and the JDBC driver name and version. Shows no host, user, password or file path. |
 | `/sla debug scheduler` | `slate.admin.debug.scheduler` | Shows detected scheduler platform and dispatcher. |
-| `/sla debug integrations` | `slate.admin.debug.integrations` | Shows optional integration plugin enabled states. |
+| `/sla debug integrations` | `slate.admin.debug.integrations` | Shows the item resolution probes and currency providers, then one line per integration: the Vault economy, WorldGuard, PlaceholderAPI and each custom item plugin. A line reads `<plugin> on`, or names the state with the reason and how to fix it, such as Vault with no economy plugin registered. |
 | `/sla debug dump` | `slate.admin.debug.dump` | Dumps a truncated loaded-crate summary. |
 | `/sla debug toggle` | `slate.admin.debug.toggle` | Toggles debug mode in memory. |
 
