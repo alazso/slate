@@ -7,6 +7,13 @@ import so.alaz.slate.crate.CrateDefinition
 
 interface KeyService {
     suspend fun countKeys(player: Player, crate: CrateDefinition, type: KeyType): Int
+
+    /**
+     * The number of physical keys of [crate] in the inventory of [player], read on the calling thread. Call on the
+     * thread that owns [player].
+     */
+    fun countPhysicalKeys(player: Player, crate: CrateDefinition): Int
+
     suspend fun hasKey(player: Player, crate: CrateDefinition, type: KeyType): Boolean
     suspend fun consumeKey(player: Player, crate: CrateDefinition, type: KeyType): Boolean
     suspend fun givePhysicalKeys(player: Player, crate: CrateDefinition, amount: Int): Int

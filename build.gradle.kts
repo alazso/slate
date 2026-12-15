@@ -38,6 +38,7 @@ dependencies {
     implementation(libs.kotlin.coroutines.core)
     compileOnly(alaz.hikari)
     compileOnly(alaz.placeholderapi)
+    testImplementation(alaz.placeholderapi)
     compileOnly(alaz.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }

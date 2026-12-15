@@ -48,7 +48,8 @@ object AdminActions {
     /**
      * Reloads `config.yml`, detects the custom item plugins again through [SlateCustomItems.detect] and WorldGuard
      * through [so.alaz.slate.SlatePlugin.detectRegions], then reloads the crates, the probability variables, the
-     * messages and the crate displays, and gives the held physical key gives whose item plugin has loaded its items.
+     * messages and the crate displays, clears the placeholder cache, and gives the held physical key gives whose item
+     * plugin has loaded its items.
      */
     fun reload(): ReloadResult {
         val configResult = SlateAPI.configManager()?.reload()
@@ -66,6 +67,7 @@ object AdminActions {
         ProbabilityVariableService.clearCache()
         SlateAPI.messages()?.reload()
         SlateAPI.displayService()?.reloadDisplays()
+        SlateAPI.plugin()?.clearPlaceholderCache()
         SlateAPI.plugin()?.deliverHeldKeyGives()
         val failedFiles = summary.fileOutcomes
             .filterValues { it.status == ReloadFileStatus.FAILED }

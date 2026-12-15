@@ -18,11 +18,12 @@ import so.alaz.taffy.platform.Shutdown
 internal val SETTLE_WAIT: Duration = Duration.ofSeconds(5)
 
 /**
- * Disables Slate's parts in the order Taffy documents: the PlaceholderAPI expansion, the open menus, the crate
- * displays, the scheduler, the running crate openings, the running prize claims, the physical key gives still held
- * through [closeHeldKeyGives], the custom item integrations through [closeCustomItems], storage, then [scope]. A part
- * that is null was never built, and its step is skipped. Each step runs through [Shutdown.closeQuietly], so a step
- * that throws is logged as a warning with its stack trace and reported under `shutdown`, and the next step still runs.
+ * Disables Slate's parts in the order Taffy documents: the PlaceholderAPI expansion, the placeholder cache through
+ * [clearPlaceholders], the open menus, the crate displays, the scheduler, the running crate openings, the running
+ * prize claims, the physical key gives still held through [closeHeldKeyGives], the custom item integrations through
+ * [closeCustomItems], storage, then [scope]. A part that is null was never built, and its step is skipped. Each step
+ * runs through [Shutdown.closeQuietly], so a step that throws is logged as a warning with its stack trace and
+ * reported under `shutdown`, and the next step still runs.
  *
  * Closing the menus ends every animation, and closing the scheduler fails every dispatch that has not started, so an
  * opening or claim waiting on either resumes. The openings and claims steps refuse new ones and wait up to
@@ -33,6 +34,7 @@ internal fun shutDownSlate(
     logger: Logger,
     errors: ErrorReports,
     unregisterPlaceholders: () -> Unit,
+    clearPlaceholders: () -> Unit,
     guiService: GuiService?,
     displayService: DisplayService?,
     scheduler: Scheduler?,
@@ -47,6 +49,7 @@ internal fun shutDownSlate(
     fun step(what: String, run: () -> Unit) = Shutdown.closeQuietly(what, { run() }, logger, errors)
 
     step("unregister the PlaceholderAPI expansion", unregisterPlaceholders)
+    step("clear the placeholder cache", clearPlaceholders)
     guiService?.let { step("close the open menus") { it.closeAll() } }
     displayService?.let { step("remove the crate displays") { it.removeAllOwnedDisplaysImmediate() } }
     scheduler?.let { step("close the scheduler") { it.close() } }

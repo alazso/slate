@@ -207,11 +207,6 @@ class SqliteBackupRestoreTest {
             val (restore, queued) = withRestoreCopying(storage, copy) {
                 val read = withContext(Dispatchers.IO) { withTimeout(WAIT) { storage.getVirtualKeys(ALEX, "alpha") } }
                 assertEquals(2, read)
-                assertEquals(2, withContext(TaffyStorage.NoRestoreWait) { storage.getVirtualKeys(ALEX, "alpha") })
-                val write = runCatching {
-                    withContext(TaffyStorage.NoRestoreWait) { storage.addVirtualKeys(ALEX, "alpha", 1) }
-                }.exceptionOrNull()
-                assertInstanceOf(TaffyStorage.RestoreRunningException::class.java, write)
             }
 
             assertInstanceOf(RestoreResult.Restored::class.java, restore.await())

@@ -34,6 +34,8 @@ import so.alaz.slate.item.SlateCustomItems
 import so.alaz.slate.key.HeldKeyGives
 import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.opening.OpenService
+import so.alaz.slate.placeholder.PlaceholderQuitListener
+import so.alaz.slate.placeholder.PlaceholderResolverService
 import so.alaz.slate.prize.PrizeEngineImpl
 import so.alaz.slate.prize.StorageBackedPityTracker
 import so.alaz.slate.scheduler.GlobalDispatcher
@@ -85,6 +87,10 @@ class SlatePlugin : JavaPlugin() {
     lateinit var playerCrateQueryService: PlayerCrateQueryService
         private set
     internal lateinit var heldKeyGives: HeldKeyGives
+        private set
+
+    /** Answers the `%slate_*%` placeholders from a cache, for [so.alaz.slate.placeholder.SlatePlaceholderExpansion]. */
+    internal lateinit var placeholders: PlaceholderResolverService
         private set
     private lateinit var itemPluginLoads: ItemPluginLoads
     private lateinit var openingPipeline: OpeningPipeline
@@ -238,6 +244,19 @@ class SlatePlugin : JavaPlugin() {
             playerCrateQueryService,
         )
 
+        placeholders = PlaceholderResolverService(
+            crates = crateManager::byId,
+            keys = keyService,
+            storage = storageService,
+            anchors = anchorService,
+            eligibility = crateEligibilityService,
+            dispatcher = scheduler,
+            scope = pluginScope,
+            logger = logger,
+            errors = errorReports,
+        )
+        val quitListener = PlaceholderQuitListener(placeholders) { scheduler.delayedGlobal(it, ONE_TICK) }
+        server.pluginManager.registerEvents(quitListener, this)
         registerPlaceholderExpansion()
     }
 
@@ -248,6 +267,7 @@ class SlatePlugin : JavaPlugin() {
             logger = logger,
             errors = errorReports,
             unregisterPlaceholders = ::unregisterPlaceholderExpansion,
+            clearPlaceholders = { if (this::placeholders.isInitialized) placeholders.clear() },
             guiService = if (this::guiService.isInitialized) guiService else null,
             displayService = if (this::displayService.isInitialized) displayService else null,
             scheduler = if (this::scheduler.isInitialized) scheduler else null,
@@ -276,6 +296,11 @@ class SlatePlugin : JavaPlugin() {
     /** Detects WorldGuard through [WorldGuardRegionAccessService.detect]. Call on the server thread while Slate is enabled. */
     internal fun detectRegions() {
         regionAccess.detect(this, errorReports)
+    }
+
+    /** Drops every value the placeholder cache keeps, so the next request of each placeholder reads it again. */
+    internal fun clearPlaceholderCache() {
+        if (this::placeholders.isInitialized) placeholders.clear()
     }
 
     /** Gives every held physical key give whose item plugin has loaded its items, through [HeldKeyGives.deliverReady]. */
@@ -373,5 +398,6 @@ class SlatePlugin : JavaPlugin() {
 
     private companion object {
         val STORAGE_START_TIMEOUT = 30.seconds
+        val ONE_TICK: java.time.Duration = java.time.Duration.ofMillis(50)
     }
 }

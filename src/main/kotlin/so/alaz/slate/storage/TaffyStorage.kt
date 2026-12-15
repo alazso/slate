@@ -16,11 +16,9 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
-import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -61,8 +59,7 @@ import so.alaz.taffy.storage.TxWork
  * [backup] called from the moment a [restore] begins to copy the database waits until the restore has ended and then
  * runs on the storage it left running. A read waits the same way only from the moment the restore begins to close
  * storage, and before that runs on the storage being copied. Work that the restore's close refused before it ran is
- * submitted again once the restore has ended. In a coroutine context that holds [NoRestoreWait], work that would wait
- * for a restore fails with [RestoreRunningException] instead.
+ * submitted again once the restore has ended.
  *
  * On MySQL, MariaDB and PostgreSQL writes run at the same time, so a write that depends on a stored value changes it
  * with one conditional or relative statement or an upsert, and no row count is read where MySQL and MariaDB count 0
@@ -511,16 +508,14 @@ class TaffyStorage(
     /**
      * The result of the future [submit] gives for the running storage. It first waits for the gate [held] gives, which
      * a running restore sets, to complete, and submits again on the storage a restore left running when the restore
-     * closed the storage it submitted to before the work ran, which [RejectedExecutionException] tells. In a context
-     * that holds [NoRestoreWait] it throws [RestoreRunningException] in place of each wait.
+     * closed the storage it submitted to before the work ran, which [RejectedExecutionException] tells.
      */
     private suspend fun <T> onStorage(
         held: () -> CompletableDeferred<Unit>?,
         submit: (Storage) -> CompletableFuture<T>,
     ): T {
-        val waits = currentCoroutineContext()[NoRestoreWait] == null
         while (true) {
-            held()?.let { gate -> if (waits) gate.await() else throw RestoreRunningException() }
+            held()?.await()
             // A restore sets storage before it clears its gates, so the two are read in the opposite order.
             val current = storage
             if (current == null) {
@@ -741,18 +736,6 @@ class TaffyStorage(
         "PHYSICAL" -> KeyType.Physical
         else -> KeyType.Virtual
     }
-
-    /**
-     * The coroutine context element of a caller that blocks a thread until its database work ends. Under it, work that
-     * would wait for a running [restore] fails with [RestoreRunningException] instead.
-     */
-    object NoRestoreWait : CoroutineContext.Element, CoroutineContext.Key<NoRestoreWait> {
-        override val key: CoroutineContext.Key<*>
-            get() = this
-    }
-
-    /** Thrown in place of a wait for a running [restore] by database work called under [NoRestoreWait]. */
-    class RestoreRunningException : IllegalStateException("a restore of Slate's database is running")
 
     companion object {
         /** Slate's schema steps. Each has a script under `db/migration/<dialect>/` for SQLite, MySQL, MariaDB and PostgreSQL. */

@@ -15,14 +15,15 @@ class KeyServiceImpl(
     private val globalDispatcher: GlobalDispatcher,
 ) : KeyService {
     override suspend fun countKeys(player: Player, crate: CrateDefinition, type: KeyType): Int = when (type) {
-        KeyType.Physical -> withContext(globalDispatcher) {
-            player.inventory.contents
-                .filterNotNull()
-                .filter { getCrateForKey(it)?.id == crate.id }
-                .sumOf { it.amount }
-        }
+        KeyType.Physical -> withContext(globalDispatcher) { countPhysicalKeys(player, crate) }
         KeyType.Virtual -> getVirtualKeys(player.uniqueId, crate.id)
     }
+
+    override fun countPhysicalKeys(player: Player, crate: CrateDefinition): Int =
+        player.inventory.contents
+            .filterNotNull()
+            .filter { getCrateForKey(it)?.id == crate.id }
+            .sumOf { it.amount }
 
     override suspend fun hasKey(player: Player, crate: CrateDefinition, type: KeyType): Boolean =
         countKeys(player, crate, type) >= crate.requiredKeys

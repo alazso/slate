@@ -68,7 +68,7 @@ class SlateShutdownTest {
         shutDown()
 
         assertEquals(
-            listOf("placeholders", "menus", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope"),
+            listOf("placeholders", "placeholder cache", "menus", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope"),
             steps.toList(),
         )
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -83,7 +83,7 @@ class SlateShutdownTest {
         shutDown()
 
         assertEquals(
-            listOf("placeholders", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope"),
+            listOf("placeholders", "placeholder cache", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope"),
             steps.toList(),
         )
         assertEquals(listOf("shutdown" to failure), reported.toList())
@@ -98,6 +98,7 @@ class SlateShutdownTest {
             logger = logger,
             errors = errors,
             unregisterPlaceholders = { steps += "placeholders" },
+            clearPlaceholders = { steps += "placeholder cache" },
             guiService = null,
             displayService = null,
             scheduler = null,
@@ -110,13 +111,14 @@ class SlateShutdownTest {
             settleWait = Duration.ZERO,
         )
 
-        assertEquals(listOf("placeholders", "held key gives", "custom items", "scope"), steps.toList())
+        assertEquals(listOf("placeholders", "placeholder cache", "held key gives", "custom items", "scope"), steps.toList())
     }
 
     private fun shutDown() = shutDownSlate(
         logger = logger,
         errors = errors,
         unregisterPlaceholders = { steps += "placeholders" },
+        clearPlaceholders = { steps += "placeholder cache" },
         guiService = guiService,
         displayService = displayService,
         scheduler = scheduler,
