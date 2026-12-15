@@ -186,6 +186,69 @@ class CrateItemChecksTest {
         verify(exactly = 3) { items.build("nexo:ruby") }
     }
 
+    @Test
+    fun `crates keyed by oraxen, mmoitems and headdatabase items load and check their key through custom items`() {
+        val keys = listOf(
+            Triple("oraxen", "ruby_key", "oraxen:ruby_key"),
+            Triple("mmoitems", "MISCELLANEOUS:CRATE_KEY", "mmoitems:MISCELLANEOUS:CRATE_KEY"),
+            Triple("hdb", "1234", "headdatabase:1234"),
+        )
+        every { items.build(any()) } returns CustomItems.Built(mockk<ItemStack>(relaxed = true), null)
+        keys.forEach { (provider, id, _) -> cratesDir.resolve("$provider.yml").writeText(keyedCrateYaml(provider, id)) }
+        val manager = manager()
+
+        val summary = manager.reload()
+
+        assertEquals(0, summary.filesFailed)
+        assertEquals(KeyProvider.Oraxen, manager.byId("oraxen")?.keyDefinition?.provider)
+        assertEquals(KeyProvider.MMOItems, manager.byId("mmoitems")?.keyDefinition?.provider)
+        assertEquals(KeyProvider.HeadDatabase, manager.byId("hdb")?.keyDefinition?.provider)
+        keys.forEach { (provider, _, reference) ->
+            assertEquals(emptyList<CrateItemProblem>(), manager.itemProblems(provider), provider)
+            verify { items.build(reference) }
+        }
+        assertEquals(emptyList<LogRecord>(), warnings())
+    }
+
+    @Test
+    fun `an unknown oraxen, mmoitems or headdatabase key id is warned about with the reason`() {
+        every { items.build(any()) } returns CustomItems.Built(null, CustomItems.Built.Reason.UNKNOWN_ID)
+        cratesDir.resolve("oraxen.yml").writeText(keyedCrateYaml("oraxen", "ruby_key"))
+        cratesDir.resolve("mmoitems.yml").writeText(keyedCrateYaml("mmoitems", "MISCELLANEOUS:CRATE_KEY"))
+        cratesDir.resolve("hdb.yml").writeText(keyedCrateYaml("hdb", "1234"))
+        val manager = manager()
+
+        manager.reload()
+
+        assertEquals(
+            listOf(
+                "[Config] ${cratesDir.resolve("hdb.yml").path} :: key.providerItemId :: headdatabase:1234 was not built: " +
+                    "HeadDatabase has no item with that id (UNKNOWN_ID); menus show a placeholder in its place",
+                "[Config] ${cratesDir.resolve("mmoitems.yml").path} :: key.providerItemId :: " +
+                    "mmoitems:MISCELLANEOUS:CRATE_KEY was not built: " +
+                    "MMOItems has no item with that id (UNKNOWN_ID); menus show a placeholder in its place",
+                "[Config] ${cratesDir.resolve("oraxen.yml").path} :: key.providerItemId :: oraxen:ruby_key was not built: " +
+                    "Oraxen has no item with that id (UNKNOWN_ID); menus show a placeholder in its place",
+            ),
+            warnings().map { it.message }.sorted(),
+        )
+        listOf("oraxen", "mmoitems", "hdb").forEach { id -> assertNotNull(manager.byId(id), id) }
+    }
+
+    private fun keyedCrateYaml(provider: String, providerItemId: String): String = """
+        config-version: 1
+        name: Keyed
+        key:
+          material: TRIPWIRE_HOOK
+          provider: $provider
+          providerItemId: "$providerItemId"
+        prizes:
+          p1:
+            weight: 1
+            messages:
+              - "<green>ok</green>"
+    """.trimIndent() + "\n"
+
     private fun manager(): CrateManager {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()

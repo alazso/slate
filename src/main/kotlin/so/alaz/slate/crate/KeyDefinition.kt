@@ -27,22 +27,46 @@ data class KeyDefinition(
     }
 }
 
+/**
+ * What a physical key is built from: its key material, or an item of one [CustomItemPlugin]. There is one provider
+ * for each [CustomItemPlugin], in the order the key editor offers them.
+ */
 enum class KeyProvider(
+    /** The value `key.provider` is saved as. */
     val providerId: String,
     /** The item plugin a key of this provider is built by, or null for a vanilla key. */
     val plugin: CustomItemPlugin?,
 ) {
     Vanilla("vanilla", null),
-    Nexo("nexo", CustomItemPlugin.NEXO),
-    CraftEngine("craftengine", CustomItemPlugin.CRAFTENGINE),
-    ItemsAdder("itemsadder", CustomItemPlugin.ITEMSADDER),
+    Nexo(CustomItemPlugin.NEXO),
+    ItemsAdder(CustomItemPlugin.ITEMSADDER),
+    Oraxen(CustomItemPlugin.ORAXEN),
+    CraftEngine(CustomItemPlugin.CRAFTENGINE),
+    MMOItems(CustomItemPlugin.MMOITEMS),
+    HeadDatabase(CustomItemPlugin.HEADDATABASE),
     ;
 
+    constructor(plugin: CustomItemPlugin) : this(plugin.key(), plugin)
+
     companion object {
+        /**
+         * Reads a `key.provider` value: `vanilla`, or a [CustomItemPlugin] key or alias such as `ia` or `hdb`, in any
+         * letter case and with surrounding white space ignored. A null or blank value is [Vanilla].
+         *
+         * @return the provider, or null when the value names none
+         */
         fun parse(raw: String?): KeyProvider? {
             val normalized = raw?.trim()?.lowercase()
             if (normalized.isNullOrBlank()) return Vanilla
-            return entries.firstOrNull { it.providerId == normalized }
+            if (normalized == Vanilla.providerId) return Vanilla
+            val plugin = CustomItemPlugin.byKey(normalized) ?: return null
+            return of(plugin)
         }
+
+        /** The provider of keys built by [plugin], or null when Slate has none for it. */
+        fun of(plugin: CustomItemPlugin): KeyProvider? = entries.firstOrNull { it.plugin == plugin }
+
+        /** The values [parse] accepts, written for a message, such as `vanilla, nexo, itemsadder (or ia), ...`. */
+        fun accepted(): String = "${Vanilla.providerId}, ${CustomItemReference.pluginKeys(entries.mapNotNull { it.plugin })}"
     }
 }

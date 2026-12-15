@@ -457,7 +457,7 @@ class ConfigValidator {
             errors += ValidationError(
                 file.path,
                 "key.provider",
-                "key.provider must be one of: ${KeyProvider.entries.joinToString(", ") { it.providerId }}",
+                "key.provider must be one of: ${KeyProvider.accepted()}",
             )
         }
         val providerItemId = config.getString("key.providerItemId")?.trim().orEmpty()

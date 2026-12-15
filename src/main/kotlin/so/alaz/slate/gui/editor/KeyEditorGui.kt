@@ -4,8 +4,8 @@ import org.bukkit.Material
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.crate.CrateDefinition
-import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.gui.GuiClickContext
+import so.alaz.slate.gui.GuiText
 import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
@@ -52,10 +52,17 @@ class KeyEditorGui(
             draft.glowing = !draft.glowing
             dirty = true
         })
-        slot(23, EditorTileFactory.actionTile(Material.COMPASS, "<yellow>Cycle Provider</yellow>", "<gray>${draft.provider.providerId}</gray>") {
-            draft.provider = nextProvider(draft.provider)
+        val (providerDetailsKey, providerDetailsValues) = draft.providerDetails()
+        val providerTile = EditorTileFactory.actionTile(
+            Material.COMPASS,
+            "<yellow>Cycle Provider</yellow>",
+            "<gray>${draft.provider.providerId}</gray>",
+            details = GuiText.lore(providerDetailsKey, providerDetailsValues),
+        ) {
+            draft.provider = KeyEditorDraft.nextProvider(draft.provider)
             dirty = true
-        })
+        }
+        slot(23, providerTile)
         slot(24, EditorTileFactory.actionTile(Material.PAPER, "<yellow>Edit Provider Item Id</yellow>", "<gray>${draft.providerItemId ?: "none"}</gray>") {
             val value = prompt(context = it, prompt = "Enter provider item id (blank clears).")
             if (value != null) {
@@ -169,12 +176,6 @@ class KeyEditorGui(
         } else {
             CommandMessages.raw(context.player, "<red>Saved, but crate could not be reloaded into runtime.</red>", withPrefix = true)
         }
-    }
-
-    private fun nextProvider(current: KeyProvider): KeyProvider {
-        val values = KeyProvider.entries
-        val idx = values.indexOf(current)
-        return values[(idx + 1).mod(values.size)]
     }
 
     override suspend fun onClick(context: GuiClickContext, session: so.alaz.slate.gui.GuiSession, slot: so.alaz.slate.gui.GuiSlot?) {

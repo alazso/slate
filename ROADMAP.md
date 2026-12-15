@@ -12,7 +12,7 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 - Crate YAML loading with validation, filename-derived ids, optional recursive scanning, and last-known-good retention on reload failures.
 - Persistent SQLite, MySQL, MariaDB and PostgreSQL storage, selected by `database.type` in `config.yml`, for virtual keys, pity, cooldowns, open logs, pending prizes, crate anchors, and open-operation audit records.
 - Dialect-specific SQL migrations `V1` to `V7` for SQLite, MySQL, MariaDB and PostgreSQL. The first start on a SQLite or PostgreSQL database of 0.6.0 or earlier takes over its `slate_schema_version` table, keeping every row, and refuses a database that lacks a table or column of the schema version that table records.
-- Virtual keys and physical Slate keys, including strict PDC matching, amount-aware key counting for multi-key crates, and physical keys made of a vanilla item or a Nexo, ItemsAdder or CraftEngine item.
+- Virtual keys and physical Slate keys, including strict PDC matching, amount-aware key counting for multi-key crates, and physical keys made of a vanilla item or a Nexo, ItemsAdder, Oraxen, CraftEngine, MMOItems or HeadDatabase item.
 - Reward item delivery for vanilla items, and for Nexo, ItemsAdder, Oraxen, CraftEngine, MMOItems and HeadDatabase items built through Taffy CustomItems.
 - Opening pipeline with idempotent operation records, fresh per-command batch request ids, amount-aware key consumption/failure reasons, cooldown/max-pulls/world checks, events, pity handling, item/command/message delivery, pending-prize queueing, and open history logging.
 - Player commands for crate list, preview, open, claim, locate, history, pity, and key balances.

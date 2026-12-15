@@ -255,6 +255,85 @@ class ConfigValidatorTest {
     }
 
     @Test
+    fun `a key of every provider and alias passes in each id form`() {
+        val keys = listOf(
+            "nexo" to "ruby_key",
+            "itemsadder" to "keys:ruby_key",
+            "ia" to "ia:keys:ruby_key",
+            "oraxen" to "ruby_key",
+            "oraxen" to "oraxen:ruby_key",
+            "craftengine" to "default:ruby_key",
+            "mmoitems" to "MISCELLANEOUS:CRATE_KEY",
+            "mmoitems" to "mmoitems:MISCELLANEOUS:CRATE_KEY",
+            "headdatabase" to "1234",
+            "hdb" to "1234",
+            "hdb" to "hdb:1234",
+            "HeadDatabase" to "headdatabase:1234",
+        )
+        keys.forEach { (provider, id) ->
+            val yaml = crateWithCooldown("0s")
+            yaml.set("key.provider", provider)
+            yaml.set("key.providerItemId", id)
+
+            val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+            assertTrue(result.errors.none { it.keyPath.startsWith("key.") }, "$provider $id: ${result.errors}")
+        }
+    }
+
+    @Test
+    fun `an oraxen, mmoitems or headdatabase key without an id names the expected form`() {
+        val expected = mapOf(
+            "oraxen" to "oraxen:<id>",
+            "mmoitems" to "mmoitems:<TYPE>:<ID>",
+            "hdb" to "hdb:<id>",
+        )
+        expected.forEach { (provider, form) ->
+            val yaml = crateWithCooldown("0s")
+            yaml.set("key.provider", provider)
+
+            val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+            val error = result.errors.single { it.keyPath == "key.providerItemId" }
+            assertEquals(
+                "key.providerItemId is required when key.provider is '${provider.replace("hdb", "headdatabase")}'; expected $form",
+                error.message,
+            )
+        }
+    }
+
+    @Test
+    fun `an mmoitems key id without a type is a load error naming the expected form`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.provider", "mmoitems")
+        yaml.set("key.providerItemId", "CRATE_KEY")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "key.providerItemId" }
+        assertEquals(
+            "key.providerItemId: 'mmoitems:CRATE_KEY' has no item type; expected mmoitems:<TYPE>:<ID>, " +
+                "such as mmoitems:SWORD:CUTLASS",
+            error.message,
+        )
+    }
+
+    @Test
+    fun `an unknown key provider names every provider and alias`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.provider", "mythic")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "key.provider" }
+        assertEquals(
+            "key.provider must be one of: vanilla, nexo, itemsadder (or ia), oraxen, craftengine, mmoitems, " +
+                "headdatabase (or hdb)",
+            error.message,
+        )
+    }
+
+    @Test
     fun `a reward craftengine id without a namespace is a load error naming the expected form`() {
         val yaml = crateWithCooldown("0s")
         yaml.set("prizes.p1.items", listOf(mapOf("adapter" to "craftengine", "itemId" to "topaz")))

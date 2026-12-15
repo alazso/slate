@@ -657,5 +657,10 @@ messages:
       save_lore: "<gray>Writes draft to YAML and reloads.</gray>"
       save_ok: "<green>Reward saved & reloaded ({crate}).</green>"
 
+    key_editor:
+      provider:
+        lore: "<gray>Providers:</gray> <white>{providers}</white>\n<gray>Item id:</gray> <white>{form}</white>"
+        vanilla_lore: "<gray>Providers:</gray> <white>{providers}</white>\n<gray>Built from the key material.</gray>"
+
     animation:
       title: "<gold>Opening...</gold>"

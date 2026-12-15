@@ -103,8 +103,12 @@ data class CustomItemReference(val plugin: CustomItemPlugin, val id: String) {
                 else -> "${plugin.key()}:<id>"
             }
 
-        private fun pluginKeys(): String =
-            CustomItemPlugin.entries.joinToString(", ") { plugin ->
+        /**
+         * The keys of [plugins] with their aliases, written for a message, such as
+         * `itemsadder (or ia), nexo, oraxen`.
+         */
+        fun pluginKeys(plugins: List<CustomItemPlugin> = CustomItemPlugin.entries): String =
+            plugins.joinToString(", ") { plugin ->
                 when (plugin) {
                     CustomItemPlugin.ITEMSADDER -> "itemsadder (or ia)"
                     CustomItemPlugin.HEADDATABASE -> "headdatabase (or hdb)"

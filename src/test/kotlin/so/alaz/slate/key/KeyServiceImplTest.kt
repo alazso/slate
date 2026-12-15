@@ -297,6 +297,74 @@ class KeyServiceImplTest {
     }
 
     @Test
+    fun `oraxen, mmoitems and headdatabase physical keys are built through custom items`() {
+        val keys = listOf(
+            Triple(KeyProvider.Oraxen, "ruby_key", CustomItemReference(CustomItemPlugin.ORAXEN, "ruby_key")),
+            Triple(
+                KeyProvider.MMOItems,
+                "MISCELLANEOUS:CRATE_KEY",
+                CustomItemReference(CustomItemPlugin.MMOITEMS, "MISCELLANEOUS:CRATE_KEY"),
+            ),
+            Triple(KeyProvider.HeadDatabase, "hdb:1234", CustomItemReference(CustomItemPlugin.HEADDATABASE, "1234")),
+        )
+        val item = mockk<ItemStack>(relaxed = true)
+        val requests = mutableListOf<ItemBuildRequest>()
+
+        mockkObject(ItemFactory)
+        try {
+            every { ItemFactory.buildOutcome(capture(requests)) } returns ItemBuildOutcome(item)
+
+            keys.forEach { (provider, id, _) ->
+                assertEquals(item, KeyItems.mint(strictCrate(provider = provider, providerItemId = id), 3))
+            }
+
+            assertEquals(keys.map { it.third }, requests.map { it.customItem })
+            requests.forEach { request ->
+                assertNull(request.material)
+                assertEquals(3, request.amount)
+            }
+        } finally {
+            unmockkObject(ItemFactory)
+        }
+    }
+
+    @Test
+    fun `an oraxen, mmoitems or headdatabase key whose item is not built names the plugin and the reason`() {
+        val crate = strictCrate(provider = KeyProvider.HeadDatabase, providerItemId = "1234")
+
+        mockkObject(ItemFactory)
+        try {
+            every { ItemFactory.buildOutcome(any()) } returns
+                ItemBuildOutcome(null, CustomItems.Built.Reason.UNKNOWN_ID)
+
+            val refused = assertThrows<CrateConfigException> { KeyItems.mint(crate, 1) }
+
+            assertEquals(
+                "key.providerItemId of crate '${crate.id}': headdatabase:1234 was not built: " +
+                    "HeadDatabase has no item with that id (UNKNOWN_ID)",
+                refused.message,
+            )
+        } finally {
+            unmockkObject(ItemFactory)
+        }
+    }
+
+    @Test
+    fun `an oraxen, mmoitems or headdatabase key opens by its crate tag`() {
+        ensureSlateKeysInitialized()
+        listOf(KeyProvider.Oraxen, KeyProvider.MMOItems, KeyProvider.HeadDatabase).forEach { provider ->
+            val crate = strictCrate(provider = provider, providerItemId = "MISCELLANEOUS:CRATE_KEY")
+            val crateManager = mockk<CrateManager>()
+            val service = KeyServiceImpl(crateManager, mockk<StorageService>(relaxed = true), globalDispatcher())
+            every { crateManager.byId(crate.id) } returns crate
+
+            val item = mockKeyItem(crate, amount = 1, material = Material.PLAYER_HEAD)
+
+            assertEquals(crate.id, service.getCrateForKey(item)?.id, provider.name)
+        }
+    }
+
+    @Test
     fun `physical key overlays resolve crate placeholders`() {
         val crate = strictCrate(provider = KeyProvider.ItemsAdder, providerItemId = "itemsadder:keys/strict_key").copy(
             name = "<gold>Astral Reliquary</gold>",

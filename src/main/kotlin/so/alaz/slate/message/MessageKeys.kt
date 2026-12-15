@@ -435,6 +435,10 @@ object MessageKeys {
     const val GUI_EDITOR_SAVE_OK = "messages.gui.editor.save_ok"
     const val GUI_EDITOR_DISCARD_OK = "messages.gui.editor.discard_ok"
 
+    // ---- GUI: key editor -------------------------------------------------------------------
+    const val GUI_KEY_EDITOR_PROVIDER_LORE = "messages.gui.key_editor.provider.lore"
+    const val GUI_KEY_EDITOR_PROVIDER_VANILLA_LORE = "messages.gui.key_editor.provider.vanilla_lore"
+
     // ---- GUI: reward editor ----------------------------------------------------------------
     const val GUI_REWARD_EDITOR_TITLE = "messages.gui.reward_editor.title"
     const val GUI_REWARD_EDITOR_HEADER_NAME = "messages.gui.reward_editor.header.name"
