@@ -119,8 +119,8 @@ Aggregate access accepted by this namespace:
 |---|---|---|
 | `/sla pity get <player> <crate>` | `slate.admin.pity` | Reads stored pity count for target player/crate. |
 | `/sla pity reset <player> <crate>` | `slate.admin.pity` | Resets pity count to 0 for target player/crate. |
-| `/sla backup` | `slate.admin.backup` | Creates sqlite backup file under `plugins/Slate/backups`. |
-| `/sla restore <backupFile>` | `slate.admin.restore` | Restores sqlite database from backup file. |
+| `/sla backup` | `slate.admin.backup` | Copies the running SQLite database to `plugins/Slate/backups/manual-admin-<time>.db` and keeps the newest 10 of those copies. On MySQL, MariaDB and PostgreSQL it names the database server's own tools instead. |
+| `/sla restore <backupFile>` | `slate.admin.restore` | Restores the SQLite database from a `manual-`, `data-` or `slate-<seconds>.db.bak` file in `plugins/Slate/backups` while the server runs, first copying the database as it is to `manual-pre-restore-<time>.db`. Database writes wait until it ends. Any other path is refused. On MySQL, MariaDB and PostgreSQL it names the database server's own tools instead. |
 | `/sla audit [limit]` | `slate.admin.audit` | Lists recent operation-ledger state transitions. |
 
 ---

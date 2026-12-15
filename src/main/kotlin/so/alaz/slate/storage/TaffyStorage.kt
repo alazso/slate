@@ -1,5 +1,11 @@
 package so.alaz.slate.storage
 
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.SQLException
@@ -9,8 +15,15 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.bukkit.plugin.Plugin
 import so.alaz.slate.crate.anchor.CrateAnchor
@@ -19,6 +32,7 @@ import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Redaction
 import so.alaz.taffy.storage.Baseline
+import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.Migration
 import so.alaz.taffy.storage.Row
 import so.alaz.taffy.storage.Storage
@@ -34,13 +48,21 @@ import so.alaz.taffy.storage.TxWork
  * `db/migration/<dialect>/V<n>__<name>.sql` of [MIGRATIONS], first taking over a database that Slate 0.6.0 or earlier
  * set up, as [BASELINE] describes. It fails with what the future of [Storage.start] fails with, and a coroutine
  * cancelled while it waits cancels that future, so the storage the start builds closes itself.
- * [shutdown] cancels a start still running and closes the storage a start built, on the calling thread, waiting up to
- * [CLOSE_DRAIN] for the work already queued. It does nothing when [initialize] was never called.
- * [diagnostics] gives the state of storage for the server owner.
+ * [shutdown] cancels a start still running, waits for a [restore] that is running to end and closes the storage the
+ * latest start built, on the calling thread, waiting up to [CLOSE_DRAIN] for the work already queued. It does nothing
+ * when [initialize] was never called. [diagnostics] gives the state of storage for the server owner.
+ *
+ * On SQLite, [backup] copies the running database into [backupFolder], and [restore] replaces the database with a
+ * copy and starts storage on it again. The same [TaffyStorage] serves every caller before and after a restore.
  *
  * Every other method runs one transaction: a read through [Storage.read] and a write through [Storage.async]. The
  * calling coroutine resumes on its own dispatcher once the transaction has ended. A write runs and is awaited even
- * when the calling coroutine is cancelled, so the caller gets the result of every write it submits.
+ * when the calling coroutine is cancelled, so the caller gets the result of every write it submits. A write or a
+ * [backup] called from the moment a [restore] begins to copy the database waits until the restore has ended and then
+ * runs on the storage it left running. A read waits the same way only from the moment the restore begins to close
+ * storage, and before that runs on the storage being copied. Work that the restore's close refused before it ran is
+ * submitted again once the restore has ended. In a coroutine context that holds [NoRestoreWait], work that would wait
+ * for a restore fails with [RestoreRunningException] instead.
  *
  * On MySQL, MariaDB and PostgreSQL writes run at the same time, so a write that depends on a stored value changes it
  * with one conditional or relative statement or an upsert, and no row count is read where MySQL and MariaDB count 0
@@ -63,12 +85,105 @@ class TaffyStorage(
     @Volatile
     private var driverRead: CompletableFuture<String>? = null
 
+    /**
+     * Completes when the running [restore] ends. Set from the restore's copy of the database until it ends, and null
+     * otherwise. Writes and backups wait for it.
+     */
+    @Volatile
+    private var writesHeld: CompletableDeferred<Unit>? = null
+
+    /** [writesHeld] from the restore's close of storage until the restore ends, and null otherwise. Reads wait for it. */
+    @Volatile
+    private var readsHeld: CompletableDeferred<Unit>? = null
+
+    @Volatile
+    private var closed = false
+
+    /** Held by a [restore] while it runs and by [shutdown] while it closes storage. */
+    private val lifecycle = Mutex()
+
+    /** The database this storage runs on. */
+    val dialect: Dialect
+        get() = settings.dialect()
+
+    /** The name of [dialect] for the server owner: `SQLite`, `MySQL`, `MariaDB` or `PostgreSQL`. */
+    val databaseName: String
+        get() = when (dialect) {
+            Dialect.SQLITE -> "SQLite"
+            Dialect.MYSQL -> "MySQL"
+            Dialect.MARIADB -> "MariaDB"
+            Dialect.POSTGRES -> "PostgreSQL"
+        }
+
+    /** The folder of the plugin's data path that [Storage] writes the copies of a SQLite database into. */
+    val backupFolder: Path
+        get() = plugin.dataPath.resolve(BACKUP_FOLDER)
+
+    /** Whether a [restore] holds writes now, from its copy of the database until it ends. */
+    internal val restoreHoldsWrites: Boolean
+        get() = writesHeld != null
+
     override suspend fun initialize() {
         val start = Storage.start(plugin, errors, settings, MIGRATIONS, BASELINE, clock)
         starting = start
-        val started = start.await()
-        storage = started
-        driverRead = started.read(TxWork { it.driverNameAndVersion() })
+        opened(start.await())
+    }
+
+    /**
+     * Copies the SQLite database into [backupFolder] with [Storage.backup], as
+     * `manual-<label>-<UTC yyyyMMdd-HHmmss>.db` with the time of the storage clock, and keeps the newest
+     * [MANUAL_BACKUP_KEEP] copies under [label]. The copy is taken on the writer thread with `VACUUM INTO`, behind the
+     * writes submitted before it, so it holds each of them and no part of a later one. Reads keep running while it is
+     * taken.
+     *
+     * @param label 1 to 64 ASCII letters, digits, dots, underscores and hyphens
+     * @return the file of the copy
+     * @throws IllegalStateException if storage runs on MySQL, MariaDB or PostgreSQL, or is not running
+     * @throws IllegalArgumentException if the label is out of its range
+     */
+    suspend fun backup(label: String): Path {
+        check(dialect == Dialect.SQLITE) {
+            "a backup copies a SQLite database file, and this storage runs on $databaseName"
+        }
+        return onStorage({ writesHeld }) { it.backup(label, MANUAL_BACKUP_KEEP) }
+    }
+
+    /**
+     * Replaces the SQLite database with [backup], a SQLite database file, and starts storage on it again, as the
+     * taffy-storage package documentation describes a restore. It runs on a thread of [Dispatchers.IO], and once
+     * begun it runs to its end even when the calling coroutine is cancelled. In order, it:
+     *
+     * 1. copies [backup] beside the database file, under the file's name followed by `.restoring`;
+     * 2. copies the running database with [Storage.backup] under the label [PRE_RESTORE_LABEL], keeping the newest
+     *    [MANUAL_BACKUP_KEEP] of those copies;
+     * 3. closes storage with [Storage.close], waiting up to [CLOSE_DRAIN] for the work already queued;
+     * 4. deletes the `-wal` and `-shm` files of the database and moves the file of step 1 over the database file;
+     * 5. starts storage again, which brings the schema up to date and takes over a database of Slate 0.6.0 or earlier.
+     *
+     * When step 1 or 2 fails, or work is still running once the drain of step 3 has run out, the database is left as it
+     * is and storage runs on it, started again after step 3. When step 4 fails the database file is left as it is,
+     * and when step 5 fails the copy of step 2 is put in its place the same way, and storage starts again on it.
+     * When Slate disables during the restore, the database file is left as it is, or the copy of step 2 is put in its
+     * place once step 4 has run, and storage does not start again.
+     *
+     * @param started called in the calling coroutine once no other restore runs and storage runs, before step 1
+     * @return [RestoreResult.Restored] with the copy of step 2, [RestoreResult.Busy] when another restore is running,
+     *     [RestoreResult.NotRestored] when storage runs on the database as it was, and [RestoreResult.Stopped] when
+     *     storage was not running, could not start again or Slate disabled during the restore
+     * @throws IllegalStateException if storage runs on MySQL, MariaDB or PostgreSQL
+     */
+    suspend fun restore(backup: Path, started: () -> Unit = {}): RestoreResult {
+        check(dialect == Dialect.SQLITE) {
+            "a restore replaces a SQLite database file, and this storage runs on $databaseName"
+        }
+        if (!lifecycle.tryLock()) return RestoreResult.Busy
+        try {
+            if (closed || storage == null) return RestoreResult.Stopped(IllegalStateException(NOT_RUNNING))
+            started()
+            return withContext(Dispatchers.IO + NonCancellable) { replaceWith(backup) }
+        } finally {
+            lifecycle.unlock()
+        }
     }
 
     /**
@@ -76,10 +191,11 @@ class TaffyStorage(
      * safe on any thread.
      *
      * Before [initialize] it is the one line `State: not started`. After it, it is the lines [Storage.diagnostics]
-     * gives for the start of [initialize]: the database, `State` with `open` or `closed` and the connections of each
-     * pool, or the one `State` line of a start that is running, was cancelled or failed. Storage that started adds the
-     * line `Driver` with the name and version of the JDBC driver of its connections, as [DatabaseMetaData] gives them,
-     * read in a [Storage.read] when the start completed, or with `being read` or `could not be read` and the reason.
+     * gives for the latest start, of [initialize] or of a [restore]: the database, `State` with `open` or `closed` and
+     * the connections of each pool, or the one `State` line of a start that is running, was cancelled or failed.
+     * Storage that started adds the line `Driver` with the name and version of the JDBC driver of its connections, as
+     * [DatabaseMetaData] gives them, read in a [Storage.read] when the start completed, or with `being read` or
+     * `could not be read` and the reason.
      *
      * The lines hold no host, user, password, connection URL or file path. The message of a failed start and of a
      * failed driver read pass through [Redaction.hide], and in them each occurrence of the configured server host, in
@@ -95,10 +211,15 @@ class TaffyStorage(
     }
 
     override suspend fun shutdown() {
-        val start = starting ?: return
-        start.cancel(false)
-        // A start that completed after the coroutine of initialize was cancelled left its storage unassigned.
-        if (start.isDone && !start.isCompletedExceptionally) start.join().close(CLOSE_DRAIN)
+        closed = true
+        // Cancelling a start that a running restore waits for ends that restore without starting storage again.
+        (starting ?: return).cancel(false)
+        lifecycle.withLock {
+            val start = starting ?: return@withLock
+            start.cancel(false)
+            // A start that completed after the coroutine of initialize was cancelled left its storage unassigned.
+            if (start.isDone && !start.isCompletedExceptionally) start.join().close(CLOSE_DRAIN)
+        }
     }
 
     override suspend fun getVirtualKeys(uuid: UUID, crateId: String): Int = read { tx ->
@@ -382,12 +503,142 @@ class TaffyStorage(
         }
     }
 
-    private suspend fun <T> read(work: (Tx) -> T): T = started().read(TxWork { work(it) }).await()
+    private suspend fun <T> read(work: (Tx) -> T): T = onStorage({ readsHeld }) { it.read(TxWork { work(it) }) }
 
     private suspend fun <T> write(work: (Tx) -> T): T =
-        withContext(NonCancellable) { started().async(TxWork { work(it) }).await() }
+        withContext(NonCancellable) { onStorage({ writesHeld }) { it.async(TxWork { work(it) }) } }
 
-    private fun started(): Storage = checkNotNull(storage) { "Slate's storage has not started" }
+    /**
+     * The result of the future [submit] gives for the running storage. It first waits for the gate [held] gives, which
+     * a running restore sets, to complete, and submits again on the storage a restore left running when the restore
+     * closed the storage it submitted to before the work ran, which [RejectedExecutionException] tells. In a context
+     * that holds [NoRestoreWait] it throws [RestoreRunningException] in place of each wait.
+     */
+    private suspend fun <T> onStorage(
+        held: () -> CompletableDeferred<Unit>?,
+        submit: (Storage) -> CompletableFuture<T>,
+    ): T {
+        val waits = currentCoroutineContext()[NoRestoreWait] == null
+        while (true) {
+            held()?.let { gate -> if (waits) gate.await() else throw RestoreRunningException() }
+            // A restore sets storage before it clears its gates, so the two are read in the opposite order.
+            val current = storage
+            if (current == null) {
+                if (held() == null && storage == null) throw IllegalStateException(NOT_RUNNING)
+                continue
+            }
+            try {
+                return submit(current).await()
+            } catch (refused: RejectedExecutionException) {
+                if (held() == null && storage === current) throw refused
+            }
+        }
+    }
+
+    private fun opened(started: Storage) {
+        storage = started
+        driverRead = started.read(TxWork { it.driverNameAndVersion() })
+    }
+
+    /** The steps of [restore], on a thread of [Dispatchers.IO] in a [NonCancellable] context. */
+    private suspend fun replaceWith(backup: Path): RestoreResult {
+        val current = storage
+        if (closed || current == null) return RestoreResult.Stopped(IllegalStateException(NOT_RUNNING))
+        val database = plugin.dataPath.resolve(settings.sqliteFile())
+        val staged = database.resolveSibling(database.fileName.toString() + STAGED_SUFFIX)
+        try {
+            stage(backup, staged)
+        } catch (failure: Exception) {
+            return RestoreResult.NotRestored(failure.discarding(staged))
+        }
+        val gate = CompletableDeferred<Unit>()
+        writesHeld = gate
+        try {
+            val previous = try {
+                current.backup(PRE_RESTORE_LABEL, MANUAL_BACKUP_KEEP).await()
+            } catch (failure: Exception) {
+                return RestoreResult.NotRestored(failure.discarding(staged))
+            }
+            readsHeld = gate
+            if (!current.close(CLOSE_DRAIN)) {
+                val failure = IllegalStateException(
+                    "database work was still running ${CLOSE_DRAIN.toSeconds()} seconds after the restore closed " +
+                        "storage, so the database was not replaced",
+                )
+                return startAgainAfter(failure.discarding(staged))
+            }
+            storage = null
+            if (closed) return RestoreResult.Stopped(IllegalStateException(DISABLED_BEFORE_REPLACE).discarding(staged))
+            try {
+                install(staged, database)
+            } catch (failure: Exception) {
+                return startAgainAfter(failure.discarding(staged))
+            }
+            val failure = startAgain() ?: return RestoreResult.Restored(previous)
+            try {
+                stage(previous, staged)
+                install(staged, database)
+            } catch (rollback: Exception) {
+                failure.addSuppressed(rollback.discarding(staged))
+                return RestoreResult.Stopped(failure)
+            }
+            return startAgainAfter(failure)
+        } finally {
+            readsHeld = null
+            writesHeld = null
+            gate.complete(Unit)
+        }
+    }
+
+    /**
+     * Starts storage on the database file as it is, after [failure] left it as it was or put the copy taken before the
+     * restore in its place.
+     */
+    private suspend fun startAgainAfter(failure: Throwable): RestoreResult {
+        val again = startAgain() ?: return RestoreResult.NotRestored(failure)
+        failure.addSuppressed(again)
+        return RestoreResult.Stopped(failure)
+    }
+
+    /** Starts storage after a restore closed it. Returns what the start failed with, or null once storage runs. */
+    private suspend fun startAgain(): Throwable? {
+        if (closed) return IllegalStateException("Slate disabled during the restore, before storage started again")
+        val start = Storage.start(plugin, errors, settings, MIGRATIONS, BASELINE, clock)
+        driverRead = null
+        starting = start
+        return try {
+            opened(start.await())
+            null
+        } catch (failure: Exception) {
+            failure
+        }
+    }
+
+    /** Copies [source] to [staged], replacing a file left there, and writes the copy through to the disk. */
+    private fun stage(source: Path, staged: Path) {
+        Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING)
+        FileChannel.open(staged, StandardOpenOption.WRITE).use { it.force(true) }
+    }
+
+    /**
+     * Deletes the `-wal` and `-shm` files of [database], which belong to the database being replaced, and then moves
+     * [staged] over [database] in one step.
+     */
+    private fun install(staged: Path, database: Path) {
+        val name = database.fileName.toString()
+        Files.deleteIfExists(database.resolveSibling("$name-wal"))
+        Files.deleteIfExists(database.resolveSibling("$name-shm"))
+        Files.move(staged, database, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    }
+
+    /** This failure, after deleting [staged], with a failure of that delete as a suppressed exception. */
+    private fun <T : Throwable> T.discarding(staged: Path): T = apply {
+        try {
+            Files.deleteIfExists(staged)
+        } catch (undeleted: IOException) {
+            addSuppressed(undeleted)
+        }
+    }
 
     private fun driverLine(read: CompletableFuture<String>): DiagnosticReport.Line = when (read.state()) {
         Future.State.RUNNING -> DiagnosticReport.Line(DRIVER, "being read")
@@ -491,6 +742,18 @@ class TaffyStorage(
         else -> KeyType.Virtual
     }
 
+    /**
+     * The coroutine context element of a caller that blocks a thread until its database work ends. Under it, work that
+     * would wait for a running [restore] fails with [RestoreRunningException] instead.
+     */
+    object NoRestoreWait : CoroutineContext.Element, CoroutineContext.Key<NoRestoreWait> {
+        override val key: CoroutineContext.Key<*>
+            get() = this
+    }
+
+    /** Thrown in place of a wait for a running [restore] by database work called under [NoRestoreWait]. */
+    class RestoreRunningException : IllegalStateException("a restore of Slate's database is running")
+
     companion object {
         /** Slate's schema steps. Each has a script under `db/migration/<dialect>/` for SQLite, MySQL, MariaDB and PostgreSQL. */
         val MIGRATIONS: List<Migration> = listOf(
@@ -521,8 +784,24 @@ class TaffyStorage(
          */
         val BASELINE: Baseline = Baseline.versionTable("slate_schema_version").takeOverSameName().checkSchema()
 
-        /** How long [shutdown] waits for the database work already queued. */
+        /** How long [shutdown] and [restore] wait for the database work already queued. */
         val CLOSE_DRAIN: Duration = Duration.ofSeconds(10)
+
+        /** How many copies [backup] keeps under each label. */
+        const val MANUAL_BACKUP_KEEP = 10
+
+        /** The label of the copy of the database [restore] takes before it replaces the database. */
+        const val PRE_RESTORE_LABEL = "pre-restore"
+
+        /** The folder of the plugin's data path that [Storage] writes the copies of a SQLite database into. */
+        const val BACKUP_FOLDER = "backups"
+
+        /** What [restore] adds to the name of the database file for the copy it moves over that file. */
+        private const val STAGED_SUFFIX = ".restoring"
+
+        private const val NOT_RUNNING = "Slate's storage is not running"
+
+        private const val DISABLED_BEFORE_REPLACE = "Slate disabled during the restore, before the database was replaced"
 
         /**
          * Whether [failure], a failure of [initialize], is a failure of the database or its settings: a

@@ -11,6 +11,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.probability.ProbabilityVariableService
+import so.alaz.slate.storage.TaffyStorage
 import so.alaz.slate.util.LogUtil
 
 class PlaceholderResolverService(
@@ -18,9 +19,16 @@ class PlaceholderResolverService(
 ) {
     private val cache = ConcurrentHashMap<String, CachedValue>()
 
+    /**
+     * The value of the placeholder `%slate_<params>%`, or null when [params] names no Slate placeholder or resolving it
+     * failed. It blocks the calling thread while it reads the database, but does not wait for a running
+     * [TaffyStorage.restore] that holds database reads: a placeholder cached before then gives its cached value, and
+     * any other that reads the database gives `N/A`.
+     */
     fun resolve(player: Player?, params: String): String? {
         val request = PlaceholderRequestParser.parse(params) ?: return null
         return runCatching { resolveRequest(player, request) }
+            .recoverCatching { if (it is TaffyStorage.RestoreRunningException) "N/A" else throw it }
             .onFailure { LogUtil.error("placeholder", "Failed to resolve placeholder %slate_${request.key}%", it) }
             .getOrNull()
     }
@@ -181,7 +189,11 @@ class PlaceholderResolverService(
         if (cached != null && now - cached.createdAt <= cacheTtl.toMillis()) {
             return cached.value
         }
-        val value = block()
+        val value = try {
+            block()
+        } catch (restoring: TaffyStorage.RestoreRunningException) {
+            return cached?.value ?: throw restoring
+        }
         cache[key] = CachedValue(value = value, createdAt = now)
         return value
     }
@@ -221,7 +233,7 @@ class PlaceholderResolverService(
     }
 
     private fun <T> blocking(block: suspend () -> T): T =
-        runBlocking { block() }
+        runBlocking(TaffyStorage.NoRestoreWait) { block() }
 
     private data class CachedValue(
         val value: String,

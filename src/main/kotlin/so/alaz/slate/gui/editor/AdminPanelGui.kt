@@ -166,7 +166,13 @@ class AdminPanelGui : SlateGui(
             meta.lore(GuiText.lore(MessageKeys.GUI_ADMIN_BACKUP_LORE))
         }
         return StaticSlot(item) { context ->
-            when (val result = AdminActions.backup()) {
+            val storage = SlateAPI.plugin()?.storageService
+            if (storage == null) {
+                GuiSounds.denied(context.player)
+                CommandMessages.notInitialized(context.player)
+                return@StaticSlot
+            }
+            when (val result = AdminActions.backup(storage)) {
                 is AdminActions.BackupResult.Created -> {
                     GuiSounds.success(context.player)
                     CommandMessages.chat(
@@ -175,22 +181,17 @@ class AdminPanelGui : SlateGui(
                         mapOf("file" to result.file.fileName),
                     )
                 }
-                is AdminActions.BackupResult.SqliteOnly -> {
+                is AdminActions.BackupResult.ServerDatabase -> {
                     GuiSounds.denied(context.player)
-                    CommandMessages.chat(context.player, MessageKeys.BACKUP_SQLITE_ONLY)
-                }
-                is AdminActions.BackupResult.DatabaseMissing -> {
-                    GuiSounds.denied(context.player)
-                    CommandMessages.chat(context.player, MessageKeys.BACKUP_DB_MISSING)
+                    CommandMessages.chat(
+                        context.player,
+                        MessageKeys.BACKUP_SERVER_DATABASE,
+                        mapOf("database" to result.database),
+                    )
                 }
                 is AdminActions.BackupResult.Failed -> {
                     GuiSounds.denied(context.player)
-                    CommandMessages.raw(
-                        context.player,
-                        "<red>Backup failed:</red> <gray>{error}</gray>",
-                        mapOf("error" to (result.error.message ?: result.error.javaClass.simpleName)),
-                        withPrefix = true,
-                    )
+                    CommandMessages.chat(context.player, MessageKeys.BACKUP_FAILED)
                 }
             }
         }

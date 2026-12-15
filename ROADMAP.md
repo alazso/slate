@@ -17,6 +17,7 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 - Opening pipeline with idempotent operation records, fresh per-command batch request ids, amount-aware key consumption/failure reasons, cooldown/max-pulls/world checks, events, pity handling, item/command/message delivery, pending-prize queueing, and open history logging.
 - Player commands for crate list, preview, open, claim, locate, history, pity, and key balances.
 - Admin commands for help, health, version, reload, key mutation, anchor set/remove/list, probability inspection and mutation, debug utilities, audit listing, backup, restore, and pity management.
+- SQLite backup and restore on a running server: `/sla backup` copies the database with `VACUUM INTO`, and `/sla restore` closes storage, replaces the database with a file of `plugins/Slate/backups` and starts storage again, keeping a copy of the database it replaced. MySQL, MariaDB and PostgreSQL are backed up with the database server's own tools.
 - `README.md` and `COMMANDS.md` command references aligned with the registered `/slate`/`/sla`, `/crates`, and `/keys` command surface.
 - Removed unused, unregistered `PendingCommand` and `StubCommand`; `/crates claim` remains the implemented pending-reward claim path.
 - First-pass quick-hit stub wiring for anchor teleport/cache refresh and crate/player/eligibility debug diagnostics.
@@ -33,7 +34,6 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 - Add safe reload modes: `/sla reload config`, `crates`, `messages`, `displays`, and `all`, plus `/sla reload --check` preflight output for config validity, crate validity counts, invalid crate files, and last-known-good behavior.
 - Add admin crate import/export tooling: `/sla crate export <crate>`, `/sla crate import <file>`, `/sla crate clone <crate> <newId>`, and `/sla crate diff <crate> <file>`.
 - Add generated crate templates such as `/sla crate template basic`, `tiered`, `percent`, and `seasonal`.
-- Harden backup/restore. Current commands are SQLite-only and restore by replacing the database file while warning for restart; define safe operational behavior for live servers.
 
 ### Crate Configuration And Lifecycle
 

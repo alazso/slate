@@ -180,14 +180,21 @@ messages:
       reset_result: "<green>Pity reset:</green> <gray>{player} {crate} = 0</gray>"
 
     backup:
-      sqlite_only: "<yellow>Backup command currently supports sqlite mode only.</yellow>"
-      db_missing: "<yellow>No sqlite database file found yet.</yellow>"
+      server_database: "<yellow>Slate keeps its data on a {database} server. Back it up with the database server's own tools.</yellow>"
       created: "<green>Backup created:</green> <gray>{file}</gray>"
+      failed: "<red>The backup failed. The console log has the reason.</red>"
 
     restore:
-      sqlite_only: "<yellow>Restore command currently supports sqlite mode only.</yellow>"
+      server_database: "<yellow>Slate keeps its data on a {database} server. Restore it with the database server's own tools.</yellow>"
+      outside_backups: "<red>{file} is not a file name in plugins/Slate/backups. Give the name of a file in that folder.</red>"
+      not_a_backup: "<red>{file} is not a backup Slate restores. Give the name of a manual-, data- or slate- backup file in plugins/Slate/backups.</red>"
       backup_missing: "<red>Backup file not found: {file}</red>"
-      complete: "<green>Database restored from</green> <gray>{file}</gray> <yellow>(restart plugin/server to ensure clean handles)</yellow>"
+      not_sqlite: "<red>{file} is not a SQLite database.</red>"
+      started: "<yellow>Restoring the database from</yellow> <gray>{file}</gray><yellow>. Crate openings and other database work wait until the restore ends.</yellow>"
+      restored: "<green>Restored the database from</green> <gray>{file}</gray><green>. The database it replaced is saved as</green> <gray>{previous}</gray><green>.</green>"
+      busy: "<yellow>Another restore is running, so this one did not start.</yellow>"
+      not_restored: "<red>The database was not restored from {file} and is as it was. The console log has the reason.</red>"
+      stopped: "<red>The restore from {file} failed and Slate's database could not start again. The console log has the reason. Restart the server.</red>"
 
     audit:
       loading: "<gray>Loading audit operations...</gray>"

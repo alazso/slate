@@ -1,10 +1,23 @@
 package so.alaz.slate.storage
 
+import com.mojang.brigadier.CommandDispatcher
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.verify
+import io.papermc.paper.command.brigadier.CommandSourceStack
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.runTest
+import org.bukkit.command.CommandSender
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -15,7 +28,13 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import so.alaz.slate.SlatePlugin
+import so.alaz.slate.admin.AdminActions
+import so.alaz.slate.api.SlateAPI
+import so.alaz.slate.command.SlateCommands
 import so.alaz.slate.key.KeyType
+import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.SlateMessages
 import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.storage.Dialect
@@ -344,6 +363,80 @@ abstract class StorageServiceSuite {
         assertTrue(lines.single().plain().startsWith("State: failed to start: ")) { lines.toString() }
         assertHoldsNoServerValue(lines, refused)
         storage.shutdown()
+    }
+
+    @Test
+    fun `slate backup copies a SQLite database, and on a database server names the server's own tools`() = runTest {
+        withStorage { storage ->
+            storage.setVirtualKeys(UUID.randomUUID(), "alpha", 3)
+
+            val (sender, messages) = runSlateCommand("slate backup", storage)
+
+            if (database.dialect == Dialect.SQLITE) {
+                val copies = dataPath.resolve("backups").listDirectoryEntries()
+                assertEquals(1, copies.size) { copies.toString() }
+                assertTrue(copies.single().name.matches(Regex("""manual-admin-\d{8}-\d{6}\.db"""))) { copies.toString() }
+                verify { messages.send(sender, MessageKeys.BACKUP_CREATED, mapOf("file" to copies.single().fileName)) }
+            } else {
+                val name = DATABASE_NAMES.getValue(database.dialect)
+                verify { messages.send(sender, MessageKeys.BACKUP_SERVER_DATABASE, mapOf("database" to name)) }
+                assertFalse(Files.exists(dataPath.resolve("backups")))
+            }
+        }
+    }
+
+    @Test
+    fun `slate restore restores a SQLite backup, and on a database server names the server's own tools`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.setVirtualKeys(playerId, "alpha", 9)
+            val copy = if (database.dialect == Dialect.SQLITE) storage.backup(AdminActions.BACKUP_LABEL) else null
+            storage.setVirtualKeys(playerId, "alpha", 2)
+            val name = copy?.name ?: "slate-1765793700.db.bak"
+
+            val (sender, messages) = runSlateCommand("slate restore $name", storage)
+
+            if (copy != null) {
+                verify { messages.send(sender, MessageKeys.RESTORE_STARTED, mapOf("file" to name)) }
+                verify { messages.send(sender, MessageKeys.RESTORE_RESTORED, match { it["file"] == name }) }
+                assertEquals(9, storage.getVirtualKeys(playerId, "alpha"))
+            } else {
+                val serverName = DATABASE_NAMES.getValue(database.dialect)
+                verify { messages.send(sender, MessageKeys.RESTORE_SERVER_DATABASE, mapOf("database" to serverName)) }
+                assertEquals(2, storage.getVirtualKeys(playerId, "alpha"))
+            }
+        }
+    }
+
+    /**
+     * Runs [command] through Slate's command tree as a sender with every permission, with [storage] as the storage of
+     * the enabled Slate, and waits for the coroutines the command launched. Returns the sender and the messages Slate
+     * sent through.
+     */
+    private suspend fun runSlateCommand(command: String, storage: TaffyStorage): Pair<CommandSender, SlateMessages> {
+        val messages = mockk<SlateMessages>(relaxed = true)
+        val plugin = mockk<SlatePlugin>()
+        every { plugin.storageService } returns storage
+        val sender = mockk<CommandSender>()
+        every { sender.hasPermission(any<String>()) } returns true
+        val source = mockk<CommandSourceStack>()
+        every { source.sender } returns sender
+        val launched = SupervisorJob()
+        mockkObject(SlateAPI)
+        try {
+            every { SlateAPI.plugin() } returns plugin
+            every { SlateAPI.messages() } returns messages
+            every { SlateAPI.pluginScope() } returns CoroutineScope(launched + Dispatchers.IO)
+            every { SlateAPI.anchorService() } returns null
+            every { SlateAPI.displayService() } returns null
+            val dispatcher = CommandDispatcher<CommandSourceStack>()
+            dispatcher.root.addChild(SlateCommands.adminRoot())
+            dispatcher.execute(command, source)
+            launched.children.toList().forEach { it.join() }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+        return sender to messages
     }
 
     /** Settings the database refuses: on SQLite a database file that is a folder, on a server a wrong password. */
