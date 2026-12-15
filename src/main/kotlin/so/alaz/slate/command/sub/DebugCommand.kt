@@ -6,7 +6,6 @@ import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.bukkit.Material
 import org.bukkit.attribute.Attribute
 import org.bukkit.command.CommandSender
@@ -26,6 +25,7 @@ import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.WorldRestrictionUtil
 import so.alaz.taffy.platform.CommandHelpers
+import so.alaz.taffy.platform.EntityUnavailableException
 
 object DebugCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
@@ -428,8 +428,7 @@ object DebugCommand {
         val keyService = SlateAPI.keyService()
         val storage = SlateAPI.storageService()
         val scope = SlateAPI.pluginScope()
-        val plugin = SlateAPI.plugin()
-        if (crateManager == null || keyService == null || storage == null || scope == null || plugin == null) {
+        if (crateManager == null || keyService == null || storage == null || scope == null) {
             CommandMessages.notInitialized(player)
             return 0
         }
@@ -440,21 +439,26 @@ object DebugCommand {
         }
 
         CommandMessages.chat(player, MessageKeys.DEBUG_ELIGIBILITY_CHECKING, mapOf("crate" to crate.id))
+        val worldAllowed = WorldRestrictionUtil.isAllowed(player.world, crate.allowedWorlds)
+        val permitted = player.hasPermission("${SlatePermissions.OPEN_CRATE_PREFIX}${crate.id}")
         scope.launch {
-            val worldAllowed = WorldRestrictionUtil.isAllowed(player.world, crate.allowedWorlds)
             val cooldown = storage.getCooldown(player.uniqueId, crate.id)
             val opens = storage.countOpens(player.uniqueId, crate.id)
             val pity = storage.getPityCount(player.uniqueId, crate.id)
             val virtualKeys = keyService.getVirtualKeys(player.uniqueId, crate.id)
             val hasVirtual = keyService.hasKey(player, crate, so.alaz.slate.key.KeyType.Virtual)
-            val hasPhysical = keyService.hasKey(player, crate, so.alaz.slate.key.KeyType.Physical)
-            withContext(plugin.globalDispatcher) {
+            val hasPhysical = try {
+                keyService.hasKey(player, crate, so.alaz.slate.key.KeyType.Physical)
+            } catch (_: EntityUnavailableException) {
+                return@launch
+            }
+            CommandMessages.dispatchForSender(player) {
                 CommandMessages.chat(player, MessageKeys.DEBUG_ELIGIBILITY_HEADER, mapOf("crate" to crate.id))
                 CommandMessages.chat(
                     player,
                     MessageKeys.DEBUG_ELIGIBILITY_PERMISSION,
                     mapOf(
-                        "permission" to player.hasPermission("${SlatePermissions.OPEN_CRATE_PREFIX}${crate.id}"),
+                        "permission" to permitted,
                         "worldAllowed" to worldAllowed,
                     ),
                 )

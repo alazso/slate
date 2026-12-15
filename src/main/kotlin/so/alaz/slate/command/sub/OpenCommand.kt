@@ -8,7 +8,6 @@ import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import net.kyori.adventure.text.Component
 import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
@@ -69,7 +68,7 @@ object OpenCommand {
         CommandMessages.chat(sender, MessageKeys.OPEN_ATTEMPT, mapOf("crate" to crateId, "amount" to amount))
         scope.launch {
             val result = openService.openById(player, crateId, amount)
-            withContext(plugin.globalDispatcher) {
+            CommandMessages.dispatchForSender(sender) {
                 when (result) {
                     is OpenBatchResult.MissingCrate -> {
                         CommandMessages.chat(sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to crateId))

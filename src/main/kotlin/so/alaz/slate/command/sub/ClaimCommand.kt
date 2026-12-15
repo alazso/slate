@@ -5,7 +5,6 @@ import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
@@ -41,7 +40,7 @@ object ClaimCommand {
         CommandMessages.chat(target, MessageKeys.CLAIM_PROCESSING)
         scope.launch {
             val summary = claimService.claimPending(target)
-            withContext(checkNotNull(SlateAPI.plugin()).globalDispatcher) {
+            CommandMessages.dispatchForSender(target) {
                 CommandMessages.chat(
                     target,
                     MessageKeys.CLAIM_RESULT,

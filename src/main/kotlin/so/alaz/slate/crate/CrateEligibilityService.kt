@@ -22,6 +22,7 @@ class CrateEligibilityService(
     private val regionAccessService: RegionAccessService = NoopRegionAccessService,
     private val clock: () -> Instant = { Instant.now() },
 ) {
+    /** Whether [crate] is listed for [sender]. Reads the permissions of [sender], so call on the thread that owns it. */
     fun visibilityFor(sender: CommandSender?, crate: CrateDefinition): CrateVisibility {
         if (crate.lifecycle.state == CrateState.ARCHIVED) return CrateVisibility.HIDDEN
         if (crate.lifecycle.state == CrateState.HIDDEN) return CrateVisibility.HIDDEN
@@ -34,6 +35,7 @@ class CrateEligibilityService(
         return CrateVisibility.VISIBLE
     }
 
+    /** Whether [sender] may preview [crate]. Reads the permissions of [sender], so call on the thread that owns it. */
     fun canPreview(sender: CommandSender, crate: CrateDefinition): CrateOpenEligibility {
         if (crate.lifecycle.state == CrateState.ARCHIVED) return CrateOpenEligibility(false, FailureReason.CRATE_ARCHIVED)
         if (crate.lifecycle.state == CrateState.SEASONAL && !crate.lifecycle.isOpenInSeason(clock())) {
@@ -45,6 +47,10 @@ class CrateEligibilityService(
         return CrateOpenEligibility(true)
     }
 
+    /**
+     * Whether [player] may open [crate]: its state, the permissions of [player], its allowed worlds and its region
+     * lists. Reads the permissions, world and location of [player], so call on the thread that owns [player].
+     */
     fun canOpen(player: Player, crate: CrateDefinition): CrateOpenEligibility {
         if (crate.lifecycle.state == CrateState.ARCHIVED) return CrateOpenEligibility(false, FailureReason.CRATE_ARCHIVED)
         if (crate.lifecycle.state == CrateState.DISABLED) return CrateOpenEligibility(false, FailureReason.CRATE_DISABLED)

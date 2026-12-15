@@ -34,7 +34,6 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
-import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.FakeDispatcher
 import so.alaz.taffy.platform.Scheduler
@@ -79,12 +78,13 @@ class ErrorReportingTest {
         val failure = IllegalStateException("click handler failed")
         val job = SupervisorJob()
         val scheduler = immediateScheduler()
-        val service = GuiService(mockk(relaxed = true), scheduler, GlobalDispatcher(FakeDispatcher()), createPluginScope(job)) { PluginConfig() }
+        val service = GuiService(mockk(relaxed = true), scheduler, FakeDispatcher(), createPluginScope(job)) { PluginConfig() }
         val player = mockk<Player>(relaxed = true)
         every { player.uniqueId } returns UUID.randomUUID()
         val inventory = mockk<Inventory>(relaxed = true)
         val holder = slot<InventoryHolder>()
         mockkStatic(Bukkit::class)
+        every { Bukkit.getPlayer(player.uniqueId) } returns player
         every { Bukkit.createInventory(capture(holder), any<Int>(), any<Component>()) } returns inventory
         every { inventory.holder } answers { holder.captured }
         every { inventory.size } returns 9

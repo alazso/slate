@@ -5,6 +5,13 @@ import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.crate.CrateDefinition
 
+/**
+ * Virtual and physical crate keys. The suspending calls on physical keys ([countKeys], [hasKey] and [consumeKey] with
+ * [KeyType.Physical], [givePhysicalKeys], [takePhysicalKeys] and [resetPhysicalKeys]) run on the region thread that owns
+ * the player, and throw `so.alaz.taffy.platform.EntityUnavailableException`, relocated under `so.alaz.slate.libs.taffy`
+ * in the plugin jar, having changed nothing, when that thread takes no task: the player is offline, has left and
+ * rejoined, or Slate is disabling.
+ */
 interface KeyService {
     suspend fun countKeys(player: Player, crate: CrateDefinition, type: KeyType): Int
 

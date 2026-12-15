@@ -31,7 +31,6 @@ import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.anchor.AnchorService
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.key.KeyType
-import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.createPluginScope
 import so.alaz.taffy.platform.Dispatcher
@@ -41,7 +40,7 @@ import so.alaz.taffy.platform.ThreadTag
 /**
  * Calls [SlatePlaceholderExpansion.onRequest] on a single thread that stands in for the server thread of Paper, with
  * a dispatcher that queues [ThreadTag.GLOBAL] and every entity tag on that thread, as Taffy's scheduler does on Paper,
- * and the key service wired over [GlobalDispatcher] as Slate wires it. A request that waits for work queued on the
+ * and the key service wired over that dispatcher as Slate wires it. A request that waits for work queued on the
  * server thread never returns, and fails the test when [CALL_TIMEOUT_SECONDS] pass.
  */
 class SlatePlaceholderExpansionTest {
@@ -57,7 +56,7 @@ class SlatePlaceholderExpansionTest {
     private val crate = testCrate("astral")
     private val crateManager = mockk<CrateManager> { every { byId("astral") } returns crate }
     private val storage = mockk<StorageService>()
-    private val keys = spyk(KeyServiceImpl(crateManager, storage, GlobalDispatcher(paperDispatcher)))
+    private val keys = spyk(KeyServiceImpl(crateManager, storage, paperDispatcher))
     private val countedOn = mutableListOf<String>()
 
     private val id = UUID.randomUUID()

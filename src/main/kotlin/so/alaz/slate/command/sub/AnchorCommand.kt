@@ -190,7 +190,7 @@ object AnchorCommand {
                     player.location.yaw,
                     player.location.pitch,
                 )
-                player.teleport(target)
+                player.teleportAsync(target)
                 CommandMessages.chat(
                     player,
                     MessageKeys.ANCHOR_TP_SUCCESS,

@@ -20,6 +20,7 @@ import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateText
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.CommandHelpers
+import so.alaz.taffy.platform.EntityUnavailableException
 
 object KeyCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
@@ -242,7 +243,12 @@ object KeyCommand {
                 }
             }
             val failure = result.exceptionOrNull()
-            if (failure != null && failure !is CancellationException && failure !is CrateConfigException) {
+            if (
+                failure != null &&
+                failure !is CancellationException &&
+                failure !is CrateConfigException &&
+                failure !is EntityUnavailableException
+            ) {
                 val operation = type.name.lowercase()
                 if (physicalTarget != null) {
                     LogUtil.error("keys", "Failed to $operation physical keys of crate $crateId", failure)

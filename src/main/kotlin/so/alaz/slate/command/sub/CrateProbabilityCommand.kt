@@ -13,7 +13,6 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.function.Predicate
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.bukkit.Bukkit
 import org.bukkit.command.CommandSender
 import org.bukkit.configuration.file.YamlConfiguration
@@ -957,7 +956,7 @@ object CrateProbabilityCommand {
                                             val chance = count.toDouble() / total
                                             "$id=$count (${ChanceFormatter.percent(chance)})"
                                         }
-                                    withContext(plugin.globalDispatcher) {
+                                    CommandMessages.dispatchForSender(context.source.sender) {
                                         CommandMessages.chat(context.source.sender, MessageKeys.CRATE_SIM_DONE, mapOf("crate" to crate.id, "rolls" to rolls))
                                         lines.forEach { line ->
                                             CommandMessages.chat(context.source.sender, MessageKeys.CRATE_SIM_LINE, mapOf("line" to line))

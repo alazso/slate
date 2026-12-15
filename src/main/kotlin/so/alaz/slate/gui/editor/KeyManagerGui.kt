@@ -172,7 +172,6 @@ class KeyManagerGui(
             }
         }
 
-        val globalDispatcher = SlateAPI.globalDispatcher() ?: return
         scope.launch {
             val result = runCatching {
                 when (kind) {
@@ -193,7 +192,7 @@ class KeyManagerGui(
                     }
                 }
                 .getOrDefault(0)
-            rebuildAndRefresh(context.player, globalDispatcher, context.session.inventory)
+            rebuildAndRefresh(context.player, context.session.inventory)
             CommandMessages.dispatchForSender(context.player) {
                 result.onSuccess {
                     GuiSounds.success(context.player)

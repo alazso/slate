@@ -157,6 +157,14 @@ class DisplayService(
         }
     }
 
+    /**
+     * Ensures the display of every anchor [filter] accepts, each on the region thread owning its block. An anchor whose
+     * world is not loaded is skipped.
+     *
+     * The region tasks are queued from a task on the global region thread. That queue runs in order, so they are queued
+     * after the chunk tasks of a [cleanupAllStaleDisplays] called before this, which would otherwise remove the displays
+     * they spawn on Folia.
+     */
     private fun reconcileAnchors(filter: (CrateAnchor) -> Boolean) {
         pluginScope.launch {
             val anchors = runCatching { anchorService.allAnchors().filter(filter) }
@@ -168,8 +176,11 @@ class DisplayService(
                 .getOrNull() ?: return@launch
             scheduler.global {
                 anchors.forEach { anchor ->
-                    runCatching { ensureAnchorDisplay(anchor) }.onFailure {
-                        LogUtil.error("display.reconcile", "Failed to reconcile the display of crate ${anchor.crateId}", it)
+                    val world = NamespacedKey.fromString(anchor.worldKey)?.let(Bukkit::getWorld) ?: return@forEach
+                    runAt(Location(world, anchor.x.toDouble(), anchor.y.toDouble(), anchor.z.toDouble())) {
+                        runCatching { ensureAnchorDisplay(world, anchor) }.onFailure {
+                            LogUtil.error("display.reconcile", "Failed to reconcile the display of crate ${anchor.crateId}", it)
+                        }
                     }
                 }
             }
@@ -328,9 +339,8 @@ class DisplayService(
             blockY == other.blockY &&
             blockZ == other.blockZ
 
-    private fun ensureAnchorDisplay(anchor: CrateAnchor) {
-        val worldKey = NamespacedKey.fromString(anchor.worldKey)
-        val world = worldKey?.let(Bukkit::getWorld) ?: return
+    /** Spawns the display of [anchor] in [world] unless it is alive. Runs on the region thread owning the anchor's block. */
+    private fun ensureAnchorDisplay(world: World, anchor: CrateAnchor) {
         val chunkX = anchor.x shr 4
         val chunkZ = anchor.z shr 4
         if (!world.isChunkLoaded(chunkX, chunkZ)) return

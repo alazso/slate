@@ -28,6 +28,7 @@ object MessageKeys {
     const val OPEN_FAILED_REASON_CANCELLED_BY_EVENT = "messages.chat.open.failed_reasons.cancelled_by_event"
     const val OPEN_FAILED_REASON_DELIVERY_FAILED = "messages.chat.open.failed_reasons.delivery_failed"
     const val OPEN_FAILED_REASON_INSUFFICIENT_KEYS = "messages.chat.open.failed_reasons.insufficient_keys"
+    const val OPEN_FAILED_REASON_PLAYER_UNAVAILABLE = "messages.chat.open.failed_reasons.player_unavailable"
 
     const val CLAIM_PROCESSING = "messages.chat.claim.processing"
     const val CLAIM_RESULT = "messages.chat.claim.result"
@@ -79,6 +80,7 @@ object MessageKeys {
     const val CRATES_PITY_EMPTY = "messages.chat.crates.pity_empty"
 
     const val RELOAD_COMPLETE = "messages.chat.reload.complete"
+    const val RELOAD_FAILED = "messages.chat.reload.failed"
     const val ADMIN_PITY_UNKNOWN_PLAYER = "messages.chat.admin_pity.unknown_player"
     const val ADMIN_PITY_GET_RESULT = "messages.chat.admin_pity.get_result"
     const val ADMIN_PITY_RESET_RESULT = "messages.chat.admin_pity.reset_result"

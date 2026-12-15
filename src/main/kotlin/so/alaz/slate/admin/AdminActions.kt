@@ -2,6 +2,8 @@ package so.alaz.slate.admin
 
 import java.nio.file.Path
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.crate.ReloadFileStatus
 import so.alaz.slate.crate.ReloadSummary
@@ -46,10 +48,19 @@ object AdminActions {
     )
 
     /**
+     * Runs [reload] on the global region thread through [globalDispatcher] and returns its result. Taffy detects the
+     * custom item plugins and WorldGuard on that thread, and the crate items are checked after the detection, so the
+     * whole reload runs there, also when it is asked for from a player's region thread or a coroutine. A coroutine whose
+     * reload the global region thread does not take, because Slate is disabling, is cancelled.
+     */
+    suspend fun reloadOnGlobalThread(globalDispatcher: CoroutineDispatcher): ReloadResult =
+        withContext(globalDispatcher) { reload() }
+
+    /**
      * Reloads `config.yml`, detects the custom item plugins again through [SlateCustomItems.detect] and WorldGuard
      * through [so.alaz.slate.SlatePlugin.detectRegions], then reloads the crates, the probability variables, the
      * messages and the crate displays, clears the placeholder cache, and gives the held physical key gives whose item
-     * plugin has loaded its items.
+     * plugin has loaded its items. Call on the global region thread, as [reloadOnGlobalThread] does.
      */
     fun reload(): ReloadResult {
         val configResult = SlateAPI.configManager()?.reload()

@@ -20,6 +20,7 @@ import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
 import so.alaz.slate.opening.OpenPreflightResult
+import so.alaz.slate.scheduler.runForPlayer
 
 /**
  * Bulk Open confirmation — opened by shift-clicking the Open tile in Crate Detail.
@@ -48,15 +49,18 @@ class BulkOpenConfirmGui(
 
         val crate = SlateAPI.crateManager()?.byId(crateId) ?: return
         val openService = SlateAPI.openService() ?: return
+        val eligibilityService = SlateAPI.crateEligibilityService() ?: return
+        val dispatcher = SlateAPI.scheduler() ?: return
         val cap = SlateAPI.configManager()?.current?.maxBulkOpenAmount?.coerceAtLeast(1) ?: 10
-        val maxAffordable = openService.maxAffordable(player, crateId, cap)
+        val eligibility = dispatcher.runForPlayer(player) { eligibilityService.canOpen(player, crate) }
+        val maxAffordable = openService.maxAffordable(player, crateId, cap, eligibility)
 
         slot(4, headerTile(crate, maxAffordable))
 
         for ((index, amount) in DEFAULT_AMOUNTS.withIndex()) {
             val slotIndex = AMOUNT_SLOTS[index]
             val effectiveAmount = amount.coerceAtMost(cap)
-            val preflight = openService.preflightById(player, crateId, effectiveAmount)
+            val preflight = openService.preflightById(player, crateId, effectiveAmount, eligibility)
             slot(slotIndex, amountTile(crate, effectiveAmount, preflight))
         }
         slot(16, maxTile(crate, maxAffordable, cap))

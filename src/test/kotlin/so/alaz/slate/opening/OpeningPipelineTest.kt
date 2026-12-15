@@ -16,6 +16,7 @@ import java.util.function.Consumer
 import java.util.logging.Logger
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.bukkit.Bukkit
 import org.bukkit.command.ConsoleCommandSender
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.CrateLifecycleConfig
@@ -49,6 +51,7 @@ import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeGrant
 import so.alaz.slate.crate.PrizeItem
 import so.alaz.slate.economy.CurrencyAmount
+import so.alaz.slate.economy.EconomyBalanceResult
 import so.alaz.slate.economy.EconomyContext
 import so.alaz.slate.economy.EconomyMutationResult
 import so.alaz.slate.economy.SlateEconomyService
@@ -66,9 +69,11 @@ import so.alaz.slate.storage.PendingPrize
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.EntityUnavailableException
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.FakeDispatcher
 import so.alaz.taffy.platform.Scheduler
+import so.alaz.taffy.platform.ThreadTag
 import java.time.Instant
 
 class OpeningPipelineTest {
@@ -545,7 +550,7 @@ class OpeningPipelineTest {
     }
 
     @Test
-    fun `an opening whose player is unavailable before the key is consumed fails without consuming it`() = runTest {
+    fun `an opening whose player is unavailable before the key is consumed throws without consuming it`() = runTest {
         val keyService = mockk<KeyService>()
         val storage = mockk<StorageService>(relaxed = true)
         val dispatcher = FakeDispatcher()
@@ -557,11 +562,130 @@ class OpeningPipelineTest {
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, mockk(), mockk(), storage, dispatcher, CrateEligibilityService())
-        val result = pipeline.execute(player, crate, KeyType.Virtual)
+        val failure = runCatching { pipeline.execute(player, crate, KeyType.Virtual) }.exceptionOrNull()
 
-        assertEquals(OpeningResult.Failure(FailureReason.CANCELLED_BY_EVENT), result)
+        assertTrue(failure is EntityUnavailableException, "the opening failed with $failure")
         coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
         coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "player unavailable") }
+        assertEquals(0, pipeline.close(java.time.Duration.ZERO))
+    }
+
+    @Test
+    fun `an opening whose key the player's thread refuses throws and refunds its charges`() = runTest {
+        val keyService = mockk<KeyService>()
+        val storage = mockk<StorageService>(relaxed = true)
+        val economy = mockk<SlateEconomyService>()
+        val dispatcher = FakeDispatcher()
+        val crate = testCrate().copy(
+            costs = listOf(CrateCost.CurrencyCost(provider = "vault", currency = "money", amount = CurrencyAmount.ofMinorUnits(100))),
+        )
+        coEvery { storage.getCooldown(any(), any()) } returns null
+        coEvery { storage.countOpens(any(), any()) } returns 0
+        coEvery { keyService.countKeys(player, crate, KeyType.Physical) } returns crate.requiredKeys
+        coEvery { keyService.consumeKey(player, crate, KeyType.Physical) } throws EntityUnavailableException(player.uniqueId)
+        coEvery { economy.getBalance(any(), "vault", "money") } returns EconomyBalanceResult.Success(CurrencyAmount.ofMinorUnits(500))
+        coEvery { economy.withdraw(any(), any(), any(), any(), any()) } returns EconomyMutationResult.Success(null, null, null)
+        coEvery { economy.deposit(any(), any(), any(), any(), any()) } returns EconomyMutationResult.Success(null, null, null)
+        stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Physical)
+        val pipeline = OpeningPipeline(keyService, mockk(), mockk(), storage, dispatcher, CrateEligibilityService(), economy)
+
+        val failure = runCatching { pipeline.execute(player, crate, KeyType.Physical) }.exceptionOrNull()
+
+        assertTrue(failure is EntityUnavailableException, "the opening failed with $failure")
+        coVerify(exactly = 1) { economy.withdraw(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) {
+            economy.deposit(any(), "vault", "money", CurrencyAmount.ofMinorUnits(100), match { it.transactionKey == "cost-refund:0" })
+        }
+        coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "player unavailable") }
+        coVerify(exactly = 0) { storage.updateOpenOperation(any(), OpenOperationState.KEY_CONSUMED, any(), any()) }
+    }
+
+    @Test
+    fun `an opening reads the player only on the player's thread`() = runTest {
+        val keyService = mockk<KeyService>()
+        val storage = mockk<StorageService>(relaxed = true)
+        val dispatcher = FakeDispatcher()
+        val crate = testCrate(allowedWorlds = setOf("world"))
+        coEvery { storage.getCooldown(any(), any()) } returns null
+        coEvery { storage.countOpens(any(), any()) } returns 0
+        coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
+        coEvery { keyService.consumeKey(any(), any(), any()) } returns true
+        stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
+        dispatcher.hold()
+        val pipeline = OpeningPipeline(keyService, mockk(), mockk(relaxed = true), storage, dispatcher, CrateEligibilityService())
+
+        val opening = async { pipeline.execute(player, crate, KeyType.Virtual) }
+        testScheduler.runCurrent()
+
+        assertEquals(1, dispatcher.held())
+        io.mockk.verify(exactly = 0) { player.world }
+        io.mockk.verify(exactly = 0) { player.hasPermission(any<String>()) }
+        dispatcher.runHeld()
+        io.mockk.verify(atLeast = 1) { player.world }
+        io.mockk.verify(atLeast = 1) { player.hasPermission(any<String>()) }
+        opening.cancel()
+        opening.join()
+        assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags().distinct())
+    }
+
+    @Test
+    fun `an opening runs its eligibility check, events and delivery on the player's thread`() = runTest {
+        val crate = testCrate()
+        val storage = mockk<StorageService>(relaxed = true)
+        val dispatcher = FakeDispatcher()
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher) {}
+
+        assertEquals(OpeningResult.Success(crate.prizes.single().id), pipeline.execute(player, crate, KeyType.Virtual))
+
+        val tags = dispatcher.tags()
+        assertEquals(List(tags.size) { ThreadTag.entity(player.uniqueId) }, tags)
+        assertEquals(6, tags.size, "eligibility, pre-open, key consume, delivery, post-open and prize win: $tags")
+    }
+
+    @Test
+    fun `a player who quits mid-open can open the crate again after rejoining`() = runTest {
+        val dispatcher = FakeDispatcher()
+        val crate = testCrate()
+        val prize = crate.prizes.single()
+        val storage = mockk<StorageService>(relaxed = true)
+        val keyService = mockk<KeyService>()
+        val pityTracker = mockk<PityTracker>()
+        val prizeEngine = mockk<PrizeEngine>()
+        coEvery { storage.getCooldown(any(), any()) } returns null
+        coEvery { storage.countOpens(any(), any()) } returns 0
+        coEvery { keyService.countKeys(any(), crate, KeyType.Virtual) } returns crate.requiredKeys
+        coEvery { keyService.consumeKey(any(), crate, KeyType.Virtual) } returns true
+        coEvery { pityTracker.increment(any(), any()) } returns 1
+        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
+        stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
+        val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
+        val crateManager = mockk<CrateManager>()
+        every { crateManager.byId(crate.id) } returns crate
+        val openService = OpenService(crateManager, keyService, pipeline)
+
+        dispatcher.hold()
+        val quitting = async { openService.openFromInteraction(player, crate, null) }
+        testScheduler.runCurrent()
+        assertEquals(1, dispatcher.held())
+        every { Bukkit.getPlayer(player.uniqueId) } returns null
+        dispatcher.refuse()
+
+        assertEquals(OpeningResult.Failure(FailureReason.PLAYER_UNAVAILABLE), quitting.await())
+        coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
+
+        val rejoined = mockk<Player>(relaxed = true)
+        every { rejoined.uniqueId } returns player.uniqueId
+        every { rejoined.world } returns player.world
+        every { rejoined.name } returns "TestPlayer"
+        every { rejoined.hasPermission(any<String>()) } returns true
+        every { Bukkit.getPlayer(player.uniqueId) } returns rejoined
+        dispatcher.hold()
+        dispatcher.runHeld()
+
+        val reopened = withTimeout(5_000) { openService.openFromInteraction(rejoined, crate, null) }
+
+        assertEquals(OpeningResult.Success(prize.id), reopened)
+        coVerify(exactly = 1) { keyService.consumeKey(rejoined, crate, KeyType.Virtual) }
     }
 
     @Test
@@ -579,6 +703,10 @@ class OpeningPipelineTest {
         val pipeline = OpeningPipeline(keyService, mockk(), mockk(), storage, dispatcher, CrateEligibilityService())
 
         val opening = async { pipeline.execute(player, crate, KeyType.Virtual) }
+        testScheduler.runCurrent()
+        assertEquals(1, dispatcher.held())
+        dispatcher.runHeld()
+        dispatcher.hold()
         testScheduler.runCurrent()
         assertEquals(1, dispatcher.held())
         dispatcher.runHeld()

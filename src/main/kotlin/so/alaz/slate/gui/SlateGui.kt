@@ -1,13 +1,20 @@
 package so.alaz.slate.gui
 
 import java.util.UUID
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.withContext
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
+import so.alaz.slate.api.SlateAPI
+import so.alaz.slate.scheduler.runForPlayer
+import so.alaz.taffy.platform.Dispatcher
+import so.alaz.taffy.platform.EntityUnavailableException
 
+/**
+ * A menu of [rows] rows. Its slots are built off the server threads, and the inventory is created, filled and opened
+ * on the region thread owning the player through [runForPlayer] on the [Dispatcher] passed in. [open], [refresh] and
+ * [rebuildAndRefresh] throw [EntityUnavailableException], having changed no inventory, when that thread takes no task.
+ */
 abstract class SlateGui(
     private val title: GuiTitle,
     val rows: Int,
@@ -19,17 +26,19 @@ abstract class SlateGui(
     protected val size: Int get() = rows * 9
     private val slotMap: Array<GuiSlot?> = arrayOfNulls(size)
 
-    suspend fun open(player: Player, globalDispatcher: CoroutineDispatcher): GuiSession {
+    suspend fun open(player: Player, dispatcher: Dispatcher): GuiSession {
         onBeforeOpen(player)
         val holder = GuiInventoryHolder()
         val titleComponent = GuiText.forViewer(player) { viewer -> title.render(viewer) }
-        val inventory = withContext(globalDispatcher) {
-            Bukkit.createInventory(holder, size, titleComponent)
+        val renderedItems = renderSlots(player)
+        val inventory = dispatcher.runForPlayer(player) {
+            val inventory = Bukkit.createInventory(holder, size, titleComponent)
+            holder.inventoryRef = inventory
+            place(inventory, renderedItems)
+            player.openInventory(inventory)
+            inventory
         }
-        holder.inventoryRef = inventory
         val session = GuiSession(playerId = player.uniqueId, gui = this, inventory = inventory)
-        fillInventory(player, inventory, globalDispatcher)
-        withContext(globalDispatcher) { player.openInventory(inventory) }
         onAfterOpen(player, session)
         return session
     }
@@ -71,8 +80,9 @@ abstract class SlateGui(
         return slotMap[index]?.render(player)
     }
 
-    suspend fun refresh(player: Player, globalDispatcher: CoroutineDispatcher, inventory: Inventory) {
-        fillInventory(player, inventory, globalDispatcher)
+    suspend fun refresh(player: Player, dispatcher: Dispatcher, inventory: Inventory) {
+        val renderedItems = renderSlots(player)
+        dispatcher.runForPlayer(player) { place(inventory, renderedItems) }
     }
 
     /**
@@ -94,11 +104,24 @@ abstract class SlateGui(
      */
     suspend fun rebuildAndRefresh(
         player: Player,
-        globalDispatcher: CoroutineDispatcher,
+        dispatcher: Dispatcher,
         inventory: Inventory,
     ) {
         rebuild(player)
-        refresh(player, globalDispatcher, inventory)
+        refresh(player, dispatcher, inventory)
+    }
+
+    /**
+     * [rebuildAndRefresh] through the scheduler of the enabled Slate. Does nothing while Slate is not enabled, and
+     * leaves [inventory] as it is when the player's thread takes no task.
+     */
+    suspend fun rebuildAndRefresh(player: Player, inventory: Inventory) {
+        val dispatcher = SlateAPI.scheduler() ?: return
+        try {
+            rebuildAndRefresh(player, dispatcher, inventory)
+        } catch (_: EntityUnavailableException) {
+            return
+        }
     }
 
     protected fun clearSlots() {
@@ -109,18 +132,15 @@ abstract class SlateGui(
 
     internal fun getSlot(index: Int): GuiSlot? = slotMap.getOrNull(index)
 
-    private suspend fun fillInventory(
-        player: Player,
-        inventory: Inventory,
-        globalDispatcher: CoroutineDispatcher,
-    ) {
-        val renderedItems = slots().map { guiSlot -> guiSlot?.render(player) }
-        withContext(globalDispatcher) {
-            renderedItems.forEachIndexed { index, item ->
-                val existing = inventory.getItem(index)
-                if (!itemsEquivalent(existing, item)) {
-                    inventory.setItem(index, item)
-                }
+    private suspend fun renderSlots(player: Player): List<org.bukkit.inventory.ItemStack?> =
+        slots().map { guiSlot -> guiSlot?.render(player) }
+
+    /** Puts [renderedItems] into [inventory], skipping the slots that hold an equivalent item. */
+    private fun place(inventory: Inventory, renderedItems: List<org.bukkit.inventory.ItemStack?>) {
+        renderedItems.forEachIndexed { index, item ->
+            val existing = inventory.getItem(index)
+            if (!itemsEquivalent(existing, item)) {
+                inventory.setItem(index, item)
             }
         }
     }

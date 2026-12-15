@@ -32,14 +32,21 @@ import so.alaz.slate.gui.animation.AnimationGui
 import so.alaz.slate.gui.animation.AnimationTemplate
 import so.alaz.slate.gui.animation.CsgoAnimation
 import so.alaz.slate.gui.animation.SlotMachineAnimation
-import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.Dispatcher
+import so.alaz.taffy.platform.EntityUnavailableException
 import so.alaz.taffy.platform.Scheduler
 
+/**
+ * Opens, refreshes and closes Slate's menus and runs their click handlers in the plugin scope. Inventory work runs on
+ * the region thread owning the player: through [dispatcher] where a coroutine waits for it, and through the entity
+ * tasks of [scheduler] where nothing waits. A menu whose player's thread takes no task is left as it is, without an
+ * error.
+ */
 class GuiService(
     private val plugin: Plugin,
     private val scheduler: Scheduler,
-    private val globalDispatcher: GlobalDispatcher,
+    private val dispatcher: Dispatcher,
     private val pluginScope: CoroutineScope,
     private val pluginConfigProvider: () -> PluginConfig,
 ) : Listener {
@@ -50,6 +57,10 @@ class GuiService(
     private val shuttingDown = AtomicBoolean(false)
     private val playingAnimations = ConcurrentHashMap<UUID, AnimationGui>()
 
+    /**
+     * Opens [gui] for [player] in place of the menu [player] has open. Opens nothing when the player's thread takes no
+     * task, because the player quit or Slate is disabling.
+     */
     suspend fun openGui(player: Player, gui: SlateGui) {
         val mutex = openMutexByPlayer.computeIfAbsent(player.uniqueId) { Mutex() }
         mutex.withLock {
@@ -57,7 +68,11 @@ class GuiService(
             if (existing != null) {
                 closeSession(player, existing)
             }
-            val session = gui.open(player, globalDispatcher)
+            val session = try {
+                gui.open(player, dispatcher)
+            } catch (_: EntityUnavailableException) {
+                return
+            }
             val holder = session.inventory.holder as? GuiInventoryHolder
             sessionsByPlayer[player.uniqueId] = session
             if (holder != null) {
@@ -102,7 +117,7 @@ class GuiService(
         } finally {
             playingAnimations.remove(session.sessionId)
         }
-        scheduler.delayedGlobal({ closeFinishedAnimation(player, session) }, Duration.ofSeconds(5))
+        scheduler.delayedEntity(player, { closeFinishedAnimation(player, session) }, {}, Duration.ofSeconds(5))
     }
 
     /**
@@ -116,9 +131,9 @@ class GuiService(
             val player = plugin.server.getPlayer(session.playerId) ?: return@forEach
             pluginScope.launch {
                 runCatching {
-                    gui.rebuildAndRefresh(player, globalDispatcher, session.inventory)
+                    gui.rebuildAndRefresh(player, dispatcher, session.inventory)
                 }.onFailure {
-                    if (it !is CancellationException) {
+                    if (it !is CancellationException && it !is EntityUnavailableException) {
                         LogUtil.error("gui.refresh", "GUI refresh failed for ${player.name}", it)
                     }
                 }
@@ -139,9 +154,8 @@ class GuiService(
         playingAnimations.forEach { (sessionId, gui) -> gui.abort(sessionId) }
         sessionsByPlayer.values.toList().forEach { session ->
             val player = plugin.server.getPlayer(session.playerId) ?: return@forEach
-            if (!scheduler.global { player.closeInventory() }) {
-                player.closeInventory()
-            }
+            val close = Runnable { player.closeInventory() }
+            scheduler.entity(player, close, close)
         }
         sessionsByPlayer.clear()
         sessionsByHolderId.clear()
@@ -190,9 +204,9 @@ class GuiService(
                 if (session.gui is AnimationGui) {
                     return@runCatching
                 }
-                session.gui.refresh(player, globalDispatcher, session.inventory)
+                session.gui.refresh(player, dispatcher, session.inventory)
             }.onFailure {
-                if (it !is CancellationException) {
+                if (it !is CancellationException && it !is EntityUnavailableException) {
                     LogUtil.error("gui.click", "GUI click handling failed for ${player.name}", it)
                 }
             }.also {
@@ -223,7 +237,7 @@ class GuiService(
                 }
 
                 AnimationCloseSafeguard.PREVENT_CLOSE_UNTIL_COMPLETE -> {
-                    scheduler.global {
+                    scheduler.entity(player) {
                         player.openInventory(session.inventory)
                     }
                     return
@@ -277,8 +291,8 @@ class GuiService(
         openMutexByPlayer.remove(event.player.uniqueId)
     }
 
-    private suspend fun closeSession(player: Player, session: GuiSession) {
-        scheduler.global { player.closeInventory() }
+    private fun closeSession(player: Player, session: GuiSession) {
+        scheduler.entity(player) { player.closeInventory() }
         sessionsByPlayer.remove(session.playerId)
         clickInFlightByPlayer.remove(session.playerId)
         val holder = session.inventory.holder as? GuiInventoryHolder
@@ -287,6 +301,7 @@ class GuiService(
         }
     }
 
+    /** Closes the finished animation [session] of [player] when it is still the open menu. Runs on the player's thread. */
     private fun closeFinishedAnimation(player: Player, session: GuiSession) {
         val activeSession = sessionsByPlayer[player.uniqueId]
         if (activeSession?.sessionId != session.sessionId) return

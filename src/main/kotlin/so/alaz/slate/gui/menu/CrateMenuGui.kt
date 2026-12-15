@@ -6,6 +6,7 @@ import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.crate.CrateDefinition
+import so.alaz.slate.crate.CrateOpenEligibility
 import so.alaz.slate.crate.CrateState
 import so.alaz.slate.crate.CrateVisibility
 import so.alaz.slate.gui.GuiClickContext
@@ -25,6 +26,7 @@ import so.alaz.slate.opening.FailureReason
 import so.alaz.slate.opening.OpenPreflightResult
 import so.alaz.slate.player.PendingSummary
 import so.alaz.slate.player.PityProgressEntry
+import so.alaz.slate.scheduler.runForPlayer
 
 /**
  * Main player hub. Always reachable via `/crates menu`.
@@ -55,12 +57,21 @@ class CrateMenuGui(
         val keyService = SlateAPI.keyService()
         val openService = SlateAPI.openService()
 
-        filteredCrates = crateManager.all()
-            .filter { eligibility.visibilityFor(player, it) == CrateVisibility.VISIBLE }
-            .sortedBy { it.id }
-        totalPages = ((filteredCrates.size + GRID_SLOTS.size - 1) / GRID_SLOTS.size).coerceAtLeast(1)
-        if (page >= totalPages) page = totalPages - 1
-        if (page < 0) page = 0
+        val dispatcher = SlateAPI.scheduler() ?: return
+        val crates = crateManager.all()
+        val requestedPage = page
+        val view = dispatcher.runForPlayer(player) {
+            val visible = crates.filter { eligibility.visibilityFor(player, it) == CrateVisibility.VISIBLE }
+                .sortedBy { it.id }
+            val pages = ((visible.size + GRID_SLOTS.size - 1) / GRID_SLOTS.size).coerceAtLeast(1)
+            val shownPage = requestedPage.coerceIn(0, pages - 1)
+            val shown = visible.drop(shownPage * GRID_SLOTS.size).take(GRID_SLOTS.size)
+            CrateMenuView(visible, pages, shownPage, shown.associateWith { eligibility.canOpen(player, it) })
+        }
+        filteredCrates = view.visible
+        totalPages = view.pages
+        page = view.page
+        val openable = view.openable
 
         val keyWallet = queryService.keyWallet(player)
         val pending = queryService.pendingSummary(player)
@@ -69,11 +80,10 @@ class CrateMenuGui(
 
         slot(4, infoHead(player, keyWallet.totalVirtualKeys, lifetime, pending))
 
-        val pageStart = page * GRID_SLOTS.size
-        val pageCrates = filteredCrates.drop(pageStart).take(GRID_SLOTS.size)
+        val pageCrates = openable.keys.toList()
         for ((index, crate) in pageCrates.withIndex()) {
             val keys = keyService?.getVirtualKeys(player.uniqueId, crate.id) ?: 0
-            val preflight = openService?.preflightById(player, crate.id)
+            val preflight = openService?.preflightById(player, crate.id, 1, openable[crate])
             slot(GRID_SLOTS[index], crateTile(crate, keys, preflight))
         }
         for (index in pageCrates.size until GRID_SLOTS.size) {
@@ -342,3 +352,14 @@ class CrateMenuGui(
         }
     }
 }
+
+/**
+ * The crates [CrateMenuGui] shows, read on the player's thread: every visible crate, the page count, the page shown,
+ * and the eligibility of each crate on that page, in display order.
+ */
+private data class CrateMenuView(
+    val visible: List<CrateDefinition>,
+    val pages: Int,
+    val page: Int,
+    val openable: Map<CrateDefinition, CrateOpenEligibility>,
+)

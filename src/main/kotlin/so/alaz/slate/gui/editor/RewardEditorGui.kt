@@ -21,6 +21,8 @@ import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
+import so.alaz.slate.scheduler.runForPlayer
+import so.alaz.taffy.platform.EntityUnavailableException
 
 /**
  * Reward Editor.
@@ -157,7 +159,12 @@ class RewardEditorGui(
     }
 
     private suspend fun addItemFromHand(context: GuiClickContext) {
-        val held = context.player.inventory.itemInMainHand
+        val dispatcher = SlateAPI.scheduler() ?: return
+        val held = try {
+            dispatcher.runForPlayer(context.player) { context.player.inventory.itemInMainHand.clone() }
+        } catch (_: EntityUnavailableException) {
+            return
+        }
         if (held.type == Material.AIR) {
             GuiSounds.denied(context.player)
             CommandMessages.raw(context.player, "<red>Hold an item in your main hand first.</red>", withPrefix = true)

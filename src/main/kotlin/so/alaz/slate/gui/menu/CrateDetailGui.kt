@@ -28,6 +28,7 @@ import so.alaz.slate.message.OwnerText
 import so.alaz.slate.opening.OpenPreflightResult
 import so.alaz.slate.opening.FailureReason
 import so.alaz.slate.player.AnchorLookup
+import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.slate.player.PityProgressEntry
 
 /**
@@ -66,10 +67,15 @@ class CrateDetailGui(
         val keyService = SlateAPI.keyService()
         val openService = SlateAPI.openService()
         val query = SlateAPI.playerCrateQueryService() ?: return
+        val dispatcher = SlateAPI.scheduler() ?: return
+        val eligibilityService = SlateAPI.crateEligibilityService()
 
+        val (location, eligibility) = dispatcher.runForPlayer(player) {
+            player.location to eligibilityService?.canOpen(player, crate)
+        }
         val keys = keyService?.getVirtualKeys(player.uniqueId, crate.id) ?: 0
-        val preflight = openService?.preflightById(player, crate.id)
-        val anchor = query.nearestAnchorForCrate(player, crate.id) ?: query.nearestAnchor(player)
+        val preflight = openService?.preflightById(player, crate.id, 1, eligibility)
+        val anchor = query.nearestAnchorForCrate(location, crate.id) ?: query.nearestAnchor(location)
         val lifetime = query.lifetimeOpens(player, crate.id)
         val latest = query.latestOpen(player, crate.id)
         val pity = query.pityProgress(player).firstOrNull { it.crate.id == crate.id }

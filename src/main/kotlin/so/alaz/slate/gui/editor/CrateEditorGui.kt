@@ -295,12 +295,18 @@ class CrateEditorGui(
                 CommandMessages.raw(ctx.player, "<red>Invalid roll count.</red>", withPrefix = true)
                 return@fieldTile false
             }
-            ctx.player.performCommand("sla crate simulate ${crate.id} $rolls")
+            val dispatcher = SlateAPI.scheduler() ?: return@fieldTile false
+            if (!EditorCommands.perform(dispatcher, ctx.player, EditorCommands.simulate(crate.id, rolls))) {
+                return@fieldTile false
+            }
             GuiSounds.success(ctx.player)
             true
         })
         slot(46, fieldTile(Material.COMPARATOR, "Chances", "Show probability table") { ctx ->
-            ctx.player.performCommand("sla crate probabilities ${crate.id}")
+            val dispatcher = SlateAPI.scheduler() ?: return@fieldTile false
+            if (!EditorCommands.perform(dispatcher, ctx.player, EditorCommands.chances(crate.id))) {
+                return@fieldTile false
+            }
             GuiSounds.success(ctx.player)
             true
         })

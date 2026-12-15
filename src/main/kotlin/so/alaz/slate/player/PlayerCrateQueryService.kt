@@ -1,10 +1,12 @@
 package so.alaz.slate.player
 
 import java.time.Instant
+import org.bukkit.Location
 import org.bukkit.entity.Player
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.anchor.AnchorService
+import so.alaz.slate.crate.anchor.CrateAnchor
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.storage.OpenHistoryEntry
 import so.alaz.slate.storage.PendingPrize
@@ -74,27 +76,39 @@ class PlayerCrateQueryService(
         storage.listOpenHistory(player.uniqueId, limit)
             .filter { crateIdFilter.isNullOrBlank() || it.crateId == crateIdFilter }
 
-    suspend fun nearestAnchor(player: Player): AnchorLookup? {
-        val anchors = anchorService.allAnchors()
-            .filter { it.worldKey == player.world.key.asString() }
-        val nearest = anchors.minByOrNull { anchor ->
-            val dx = player.location.blockX - anchor.x
-            val dy = player.location.blockY - anchor.y
-            val dz = player.location.blockZ - anchor.z
-            (dx * dx) + (dy * dy) + (dz * dz)
-        } ?: return null
-        return AnchorLookup(nearest.crateId, nearest.worldKey, nearest.x, nearest.y, nearest.z)
-    }
+    /**
+     * The anchor nearest to [location] in its world, or null when that world has none. [location] is read by the
+     * caller on the thread that owns it, such as a player's location on the player's thread.
+     */
+    suspend fun nearestAnchor(location: Location): AnchorLookup? = nearest(location) { true }
 
-    suspend fun nearestAnchorForCrate(player: Player, crateId: String): AnchorLookup? {
-        val anchors = anchorService.allAnchors()
-            .filter { it.crateId == crateId && it.worldKey == player.world.key.asString() }
-        val nearest = anchors.minByOrNull { anchor ->
-            val dx = player.location.blockX - anchor.x
-            val dy = player.location.blockY - anchor.y
-            val dz = player.location.blockZ - anchor.z
-            (dx * dx) + (dy * dy) + (dz * dz)
-        } ?: return null
+    /** The anchor of the crate [crateId] nearest to [location] in its world, as [nearestAnchor] finds it. */
+    suspend fun nearestAnchorForCrate(location: Location, crateId: String): AnchorLookup? =
+        nearest(location) { it.crateId == crateId }
+
+    /**
+     * [nearestAnchor] at the location of [player]. Call on the thread that owns [player], where its location is read
+     * before the call suspends.
+     */
+    suspend fun nearestAnchor(player: Player): AnchorLookup? = nearestAnchor(player.location)
+
+    /**
+     * [nearestAnchorForCrate] at the location of [player]. Call on the thread that owns [player], where its location
+     * is read before the call suspends.
+     */
+    suspend fun nearestAnchorForCrate(player: Player, crateId: String): AnchorLookup? =
+        nearestAnchorForCrate(player.location, crateId)
+
+    private suspend fun nearest(location: Location, accepts: (CrateAnchor) -> Boolean): AnchorLookup? {
+        val worldKey = location.world?.key?.asString() ?: return null
+        val nearest = anchorService.allAnchors()
+            .filter { it.worldKey == worldKey && accepts(it) }
+            .minByOrNull { anchor ->
+                val dx = location.blockX - anchor.x
+                val dy = location.blockY - anchor.y
+                val dz = location.blockZ - anchor.z
+                (dx * dx) + (dy * dy) + (dz * dz)
+            } ?: return null
         return AnchorLookup(nearest.crateId, nearest.worldKey, nearest.x, nearest.y, nearest.z)
     }
 

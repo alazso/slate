@@ -189,7 +189,7 @@ class SlatePlugin : JavaPlugin() {
         )
         crateManager = CrateManager(this, ConfigValidator()) { configManager.current }
         crateEligibilityService = CrateEligibilityService(regionAccess)
-        keyService = KeyServiceImpl(crateManager, storageService, globalDispatcher)
+        keyService = KeyServiceImpl(crateManager, storageService, scheduler)
         val prizeEngine = PrizeEngineImpl()
         val pityTracker = StorageBackedPityTracker(storageService)
         openingPipeline = OpeningPipeline(
@@ -230,7 +230,7 @@ class SlatePlugin : JavaPlugin() {
         )
         displayService.cleanupAllStaleDisplays()
         displayService.reloadDisplays()
-        guiService = GuiService(this, scheduler, globalDispatcher, pluginScope) { configManager.current }
+        guiService = GuiService(this, scheduler, scheduler, pluginScope) { configManager.current }
         guiService.register()
         server.pluginManager.registerEvents(
             CrateInteractListener(pluginScope, keyService, openService, anchorService, scheduler) { configManager.current },

@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test
 import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateEligibilityService
+import so.alaz.slate.crate.CrateOpenEligibility
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.Prize
@@ -33,7 +34,9 @@ import so.alaz.slate.key.KeyType
 import so.alaz.slate.prize.PityTracker
 import so.alaz.slate.prize.PrizeEngine
 import so.alaz.slate.storage.StorageService
+import so.alaz.taffy.platform.EntityUnavailableException
 import so.alaz.taffy.platform.FakeDispatcher
+import so.alaz.taffy.platform.ThreadTag
 import java.time.Instant
 import kotlin.time.Duration.Companion.minutes
 
@@ -53,6 +56,7 @@ class OpeningPipelineSpecTest {
         every { player.world } returns world
         every { player.name } returns "Tester"
         every { player.hasPermission(any<String>()) } returns true
+        every { Bukkit.getPlayer(player.uniqueId) } returns player
 
         val server = mockk<Server>(relaxed = true)
         every { Bukkit.getServer() } returns server
@@ -135,6 +139,35 @@ class OpeningPipelineSpecTest {
     }
 
     @Test
+    fun `preflight reads eligibility on the player's thread unless the caller passes it`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val keyService = mockk<KeyService>(relaxed = true)
+        coEvery { keyService.countKeys(player, any(), KeyType.Virtual) } returns 1
+        coEvery { storage.getCooldown(any(), any()) } returns null
+        val dispatcher = FakeDispatcher()
+        val pipeline = pipeline(storage, keyService, dispatcher = dispatcher)
+        val crate = baseCrate()
+
+        assertTrue(pipeline.preflight(player, crate) is OpenPreflightResult.Ready)
+        assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags())
+
+        val blocked = pipeline.preflight(player, crate, eligibility = CrateOpenEligibility(false, FailureReason.MISSING_PERMISSION))
+        assertEquals(OpenPreflightResult.Blocked(FailureReason.MISSING_PERMISSION), blocked)
+        assertEquals(1, dispatcher.tags().size)
+    }
+
+    @Test
+    fun `preflight throws when the player's thread refuses its eligibility check`() = runTest {
+        val dispatcher = FakeDispatcher()
+        dispatcher.refuse()
+        val pipeline = pipeline(mockk(relaxed = true), mockk(relaxed = true), dispatcher = dispatcher)
+
+        val failure = runCatching { pipeline.preflight(player, baseCrate()) }.exceptionOrNull()
+
+        assertTrue(failure is EntityUnavailableException, "preflight failed with $failure")
+    }
+
+    @Test
     fun `cooldown remaining is zero when crate has no cooldown`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         coEvery { storage.getCooldown(any(), any()) } returns Instant.now()
@@ -147,8 +180,8 @@ class OpeningPipelineSpecTest {
         storage: StorageService,
         keyService: KeyService,
         economy: SlateEconomyService? = null,
+        dispatcher: FakeDispatcher = FakeDispatcher(),
     ): OpeningPipeline {
-        val dispatcher = FakeDispatcher()
         return OpeningPipeline(
             keyService = keyService,
             prizeEngine = mockk<PrizeEngine>(relaxed = true),

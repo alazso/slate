@@ -14,6 +14,7 @@ import so.alaz.slate.crate.CrateConfigException
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.hooks.CustomItemPlugin
+import so.alaz.taffy.platform.EntityUnavailableException
 
 /** A give of [amount] physical keys of the crate [crateId] to a player, held until [plugin] has loaded its items. */
 data class HeldKeyGive(
@@ -36,7 +37,8 @@ sealed class PhysicalKeyGive {
 /**
  * Physical key gives that arrived while the item plugin of the key was still loading its items. They are held in
  * memory, not in storage, and [deliverReady] gives each one once its plugin has loaded its items and its player is
- * online, also when the player joins later. A give still held when [close] runs, or one that cannot be given, is logged
+ * online, also when the player joins later. A give whose player's thread takes no task stays held until the player
+ * joins again. A give still held when [close] runs, or one that cannot be given, is logged
  * as a warning that names the player, the crate, the amount and the command that gives the keys again.
  *
  * Thread-safe.
@@ -156,6 +158,8 @@ internal class HeldKeyGives(
             }
         } catch (stillLoading: ItemPluginLoadingException) {
             requeue(give.copy(plugin = stillLoading.plugin))
+        } catch (_: EntityUnavailableException) {
+            requeue(give)
         } catch (cancelled: CancellationException) {
             requeue(give)
             throw cancelled

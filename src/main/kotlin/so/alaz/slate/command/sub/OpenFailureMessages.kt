@@ -45,6 +45,7 @@ internal object OpenFailureMessages {
         FailureReason.INSUFFICIENT_CURRENCY -> MessageKeys.OPEN_FAILED_REASON_INSUFFICIENT_CURRENCY
         FailureReason.CANCELLED_BY_EVENT -> MessageKeys.OPEN_FAILED_REASON_CANCELLED_BY_EVENT
         FailureReason.DELIVERY_FAILED -> MessageKeys.OPEN_FAILED_REASON_DELIVERY_FAILED
+        FailureReason.PLAYER_UNAVAILABLE -> MessageKeys.OPEN_FAILED_REASON_PLAYER_UNAVAILABLE
     }
 
     private fun FailureReason.fallbackText(): String = when (this) {
@@ -62,6 +63,7 @@ internal object OpenFailureMessages {
         FailureReason.INSUFFICIENT_CURRENCY -> "You don't have enough currency for this crate."
         FailureReason.CANCELLED_BY_EVENT -> "The crate opening was cancelled."
         FailureReason.DELIVERY_FAILED -> "The reward could not be delivered. It has been queued for recovery."
+        FailureReason.PLAYER_UNAVAILABLE -> "The player is no longer available."
     }
 
     private fun OpeningResult.Failure.fallbackText(): String =

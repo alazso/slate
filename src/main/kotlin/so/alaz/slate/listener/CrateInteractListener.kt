@@ -85,7 +85,8 @@ class CrateInteractListener(
             event.setUseItemInHand(DENY)
         }
 
-        val item = event.item
+        // A copy, since the opening reads it off the player's thread.
+        val item = event.item?.clone()
         val rightClick = event.action == Action.RIGHT_CLICK_BLOCK || event.action == Action.RIGHT_CLICK_AIR
         val heldKeyCrate = if (anchoredCrateId == null && rightClick) item?.let(keyService::getCrateForKey) else null
         if (heldKeyCrate != null) {
@@ -166,26 +167,27 @@ class CrateInteractListener(
         }
     }
 
+    /**
+     * Opens the preview of [crate] for [player] when the permissions and [so.alaz.slate.crate.CrateEligibilityService.canPreview]
+     * allow it, and otherwise tells [player] why not. The permissions and the eligibility are read in one task on the
+     * player's thread, which also sends the refusal.
+     */
     private suspend fun openPreviewForLeftClick(player: Player, crate: CrateDefinition) {
-        if (
-            !player.hasPermission(SlatePermissions.PLAYER_PREVIEW) ||
-            !player.hasPermission("${SlatePermissions.PREVIEW_CRATE_PREFIX}${crate.id}")
-        ) {
-            dispatcher.runForPlayer(player) {
-                CommandMessages.chat(player, MessageKeys.PREVIEW_FORBIDDEN, mapOf("crate" to crate.id))
-            }
-            return
-        }
         val eligibilityService = SlateAPI.crateEligibilityService()
-        if (eligibilityService == null) {
-            dispatcher.runForPlayer(player) {
-                CommandMessages.notInitialized(player)
+        val allowed = dispatcher.runForPlayer(player) {
+            if (
+                !player.hasPermission(SlatePermissions.PLAYER_PREVIEW) ||
+                !player.hasPermission("${SlatePermissions.PREVIEW_CRATE_PREFIX}${crate.id}")
+            ) {
+                CommandMessages.chat(player, MessageKeys.PREVIEW_FORBIDDEN, mapOf("crate" to crate.id))
+                return@runForPlayer false
             }
-            return
-        }
-        val previewEligibility = eligibilityService.canPreview(player, crate)
-        if (!previewEligibility.allowed) {
-            dispatcher.runForPlayer(player) {
+            if (eligibilityService == null) {
+                CommandMessages.notInitialized(player)
+                return@runForPlayer false
+            }
+            val previewEligibility = eligibilityService.canPreview(player, crate)
+            if (!previewEligibility.allowed) {
                 CommandMessages.chat(
                     player,
                     MessageKeys.OPEN_FAILED_REASON,
@@ -196,8 +198,9 @@ class CrateInteractListener(
                     ),
                 )
             }
-            return
+            previewEligibility.allowed
         }
+        if (!allowed) return
         val guiService = SlateAPI.guiService()
         if (guiService != null && crate.preview?.enabled == true) {
             val opened = runCatching {

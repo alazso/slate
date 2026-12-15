@@ -99,8 +99,9 @@ object CratesCommand {
             CommandMessages.notInitialized(player)
             return
         }
+        val location = player.location
         pluginScope.launch {
-            val nearest = queryService.nearestAnchor(player)
+            val nearest = queryService.nearestAnchor(location)
             val plugin = SlateAPI.plugin()
             if (plugin != null) {
                 CommandMessages.dispatchForSender(player) {

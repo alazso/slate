@@ -312,6 +312,7 @@ class CrateInteractListenerTest {
 
         val player = onlinePlayer()
         val item = mockk<ItemStack>(relaxed = true)
+        every { item.clone() } returns item
         val event = mockk<PlayerInteractEvent>(relaxed = true)
         every { event.hand } returns EquipmentSlot.HAND
         every { event.action } returns Action.RIGHT_CLICK_BLOCK
@@ -368,6 +369,7 @@ class CrateInteractListenerTest {
 
         val player = mockk<Player>(relaxed = true)
         val item = mockk<ItemStack>(relaxed = true)
+        every { item.clone() } returns item
         val event = mockk<PlayerInteractEvent>(relaxed = true)
         every { event.hand } returns EquipmentSlot.HAND
         every { event.action } returns Action.RIGHT_CLICK_BLOCK
@@ -446,6 +448,65 @@ class CrateInteractListenerTest {
 
             io.mockk.verify(exactly = 1) { event.isCancelled = true }
             coVerify(exactly = 0) { openService.openFromInteraction(player, crate, null) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a left click preview reads the permissions and the preview eligibility in one task on the player's thread`() = runTest {
+        val anchorService = mockk<AnchorService>(relaxed = true)
+        val dispatcher = FakeDispatcher()
+        val listener = CrateInteractListener(this, mockk(relaxed = true), mockk(relaxed = true), anchorService, dispatcher)
+
+        val world = mockk<World>()
+        every { world.key } returns NamespacedKey.minecraft("world")
+        val location = Location(world, 11.0, 64.0, 11.0)
+        val block = mockk<Block>()
+        every { block.location } returns location
+
+        val player = onlinePlayer()
+        every { player.hasPermission(any<String>()) } returns true
+        val event = mockk<PlayerInteractEvent>(relaxed = true)
+        every { event.hand } returns EquipmentSlot.HAND
+        every { event.action } returns Action.LEFT_CLICK_BLOCK
+        every { event.clickedBlock } returns block
+        every { event.item } returns null
+        every { event.player } returns player
+
+        val crate = CrateDefinition(
+            id = "demo",
+            name = "Demo",
+            interaction = CrateInteractionConfig(leftClickAction = CrateLeftClickAction.OPEN_PREVIEW),
+            keyDefinition = KeyDefinition("Key", emptyList(), Material.TRIPWIRE_HOOK, emptyList(), null, KeyProvider.Vanilla, null, false),
+            prizes = emptyList(),
+        )
+        val crateManager = mockk<CrateManager>()
+        val crateEligibility = mockk<CrateEligibilityService>()
+        mockkObject(SlateAPI)
+        every { SlateAPI.crateManager() } returns crateManager
+        every { SlateAPI.crateEligibilityService() } returns crateEligibility
+        every { SlateAPI.guiService() } returns null
+        every { crateManager.byId("demo") } returns crate
+        every { anchorService.crateIdAtCached(location) } returns "demo"
+        every { crateEligibility.canPreview(player, crate) } returns so.alaz.slate.crate.CrateOpenEligibility(true)
+
+        try {
+            dispatcher.hold()
+            listener.onInteract(event)
+            testScheduler.runCurrent()
+
+            assertEquals(1, dispatcher.held())
+            io.mockk.verify(exactly = 0) { player.hasPermission(any<String>()) }
+            io.mockk.verify(exactly = 0) { crateEligibility.canPreview(any(), any()) }
+
+            dispatcher.runHeld()
+
+            io.mockk.verify(exactly = 1) { player.hasPermission("slate.player.preview") }
+            io.mockk.verify(exactly = 1) { player.hasPermission("slate.preview.demo") }
+            io.mockk.verify(exactly = 1) { crateEligibility.canPreview(player, crate) }
+            assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags())
+            testScheduler.runCurrent()
         } finally {
             unmockkObject(SlateAPI)
         }

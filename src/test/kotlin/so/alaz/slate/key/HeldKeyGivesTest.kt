@@ -28,6 +28,7 @@ import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.hooks.CustomItemPlugin
+import so.alaz.taffy.platform.EntityUnavailableException
 import so.alaz.taffy.platform.ErrorReports
 
 class HeldKeyGivesTest {
@@ -127,6 +128,29 @@ class HeldKeyGivesTest {
         testScheduler.advanceUntilIdle()
 
         assertEquals(listOf(HeldKeyGive(playerId, "Steve", "alpha", 1, CustomItemPlugin.NEXO)), gives.held())
+    }
+
+    @Test
+    fun `a held give whose player's thread takes no task stays held and is given at the next delivery`() = runTest {
+        coEvery { keyService.givePhysicalKeys(player, crate, 2) } throws loadingNexo() andThenThrows
+            EntityUnavailableException(playerId) andThen 2
+        val gives = heldKeyGives()
+        gives.give(player, crate, 2)
+        nexoLoading = false
+
+        gives.deliverReady()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf(HeldKeyGive(playerId, "Steve", "alpha", 2, CustomItemPlugin.NEXO)), gives.held())
+        coVerify(exactly = 2) { keyService.givePhysicalKeys(player, crate, 2) }
+
+        gives.deliverReady()
+        testScheduler.advanceUntilIdle()
+
+        coVerify(exactly = 3) { keyService.givePhysicalKeys(player, crate, 2) }
+        assertEquals(emptyList<HeldKeyGive>(), gives.held())
+        assertTrue(records.any { it.message.startsWith("Gave 2/2 held physical key(s) of crate 'alpha' to Steve") })
+        assertEquals(emptyList<LogRecord>(), records.filter { it.level == Level.WARNING })
     }
 
     @Test

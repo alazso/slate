@@ -124,6 +124,7 @@ messages:
         insufficient_currency: "<yellow>You don't have enough currency to open this crate.</yellow>"
         cancelled_by_event: "<yellow>The crate opening was cancelled.</yellow>"
         delivery_failed: "<yellow>The reward could not be delivered. It has been queued for recovery.</yellow>"
+        player_unavailable: "<yellow>The player is no longer available. No key was used.</yellow>"
 
     claim:
       processing: "<gray>Checking your pending rewards...</gray>"
@@ -173,6 +174,7 @@ messages:
 
     reload:
       complete: "<green>Reload complete.</green> <gray>Updated: {updated} | Retained: {retained} | Failed: {failed} | Removed: {removed} | Active crates: {activeCrates} | {configState}</gray> <yellow>{failedFiles}</yellow>"
+      failed: "<red>The reload failed. The console log has the reason.</red>"
 
     admin_pity:
       unknown_player: "<red>Unknown player '{player}'.</red>"

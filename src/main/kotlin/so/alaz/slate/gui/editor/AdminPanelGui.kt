@@ -140,7 +140,13 @@ class AdminPanelGui : SlateGui(
             meta.lore(GuiText.lore(MessageKeys.GUI_ADMIN_RELOAD_LORE))
         }
         return StaticSlot(item) { context ->
-            val result = AdminActions.reload()
+            val plugin = SlateAPI.plugin()
+            if (plugin == null) {
+                GuiSounds.denied(context.player)
+                CommandMessages.notInitialized(context.player)
+                return@StaticSlot
+            }
+            val result = AdminActions.reloadOnGlobalThread(plugin.globalDispatcher)
             val summary = result.crateSummary
             if (summary == null) {
                 GuiSounds.denied(context.player)
