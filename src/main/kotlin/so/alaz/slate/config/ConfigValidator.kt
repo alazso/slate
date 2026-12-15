@@ -16,6 +16,9 @@ import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 import so.alaz.taffy.platform.Durations
 
+/** The shortest `database.connectionTimeoutMs` Taffy's connection pool accepts. */
+private const val MIN_CONNECTION_TIMEOUT_MS = 250L
+
 class ConfigValidator {
     fun validate(file: File, config: YamlConfiguration): ValidationResult {
         val errors = mutableListOf<ValidationError>()
@@ -244,22 +247,7 @@ class ConfigValidator {
             errors += ValidationError(file.path, "config-version", "config-version must be >= 1")
         }
 
-        val dbType = config.getString("database.type", "sqlite")!!.lowercase()
-        if (dbType !in setOf("sqlite", "postgres")) {
-            errors += ValidationError(file.path, "database.type", "database.type must be sqlite or postgres")
-        }
-
-        if (dbType == "postgres") {
-            if (config.getString("database.host").isNullOrBlank()) {
-                errors += ValidationError(file.path, "database.host", "database.host is required for postgres")
-            }
-            if (config.getString("database.name").isNullOrBlank()) {
-                errors += ValidationError(file.path, "database.name", "database.name is required for postgres")
-            }
-            if (config.getString("database.user").isNullOrBlank()) {
-                errors += ValidationError(file.path, "database.user", "database.user is required for postgres")
-            }
-        }
+        validateDatabase(file, config, errors)
 
         val clickCooldownMs = config.getLong("gui.click-cooldown-ms", 100L)
         if (clickCooldownMs < 0L) {
@@ -389,6 +377,68 @@ class ConfigValidator {
                     "currency.format.custom.grouping-separator must be a single character",
                 )
             }
+        }
+    }
+
+    /**
+     * Checks that `database.type` names a [DatabaseType]. For a server type it also checks that the host, the
+     * database name and the user are set, the port is 0 to 65535, `ssl-mode` names a [DatabaseSslMode], the pool
+     * holds 1 or more connections, the connection timeout is 250 milliseconds or more and `async-threads` is 1 to
+     * `poolSize`. SQLite reads none of those keys, so they are not checked for it.
+     */
+    private fun validateDatabase(
+        file: File,
+        config: YamlConfiguration,
+        errors: MutableList<ValidationError>,
+    ) {
+        val type = DatabaseType.parse(config.getString("database.type", DatabaseType.SQLITE.id).orEmpty())
+        if (type == null) {
+            errors += ValidationError(
+                file.path,
+                "database.type",
+                "database.type must be one of: ${DatabaseType.IDS.joinToString()}",
+            )
+            return
+        }
+        if (!type.isServer) {
+            return
+        }
+        for (key in listOf("database.host", "database.name", "database.user")) {
+            if (config.getString(key).isNullOrBlank()) {
+                errors += ValidationError(file.path, key, "$key is required for ${type.id}")
+            }
+        }
+        if (config.getInt("database.port", 0) !in 0..65535) {
+            errors += ValidationError(file.path, "database.port", "database.port must be between 0 and 65535")
+        }
+        val sslMode = config.getString("database.ssl-mode")
+        if (sslMode != null && DatabaseSslMode.parse(sslMode) == null) {
+            errors += ValidationError(
+                file.path,
+                "database.ssl-mode",
+                "database.ssl-mode must be one of: ${DatabaseSslMode.IDS.joinToString()}",
+            )
+        }
+        val poolSize = config.getInt("database.poolSize", 10)
+        if (poolSize < 1) {
+            errors += ValidationError(file.path, "database.poolSize", "database.poolSize must be >= 1")
+        }
+        if (config.getLong("database.connectionTimeoutMs", 30_000L) < MIN_CONNECTION_TIMEOUT_MS) {
+            errors += ValidationError(
+                file.path,
+                "database.connectionTimeoutMs",
+                "database.connectionTimeoutMs must be >= $MIN_CONNECTION_TIMEOUT_MS",
+            )
+        }
+        val asyncThreads = config.getInt("database.async-threads", 2)
+        if (asyncThreads < 1) {
+            errors += ValidationError(file.path, "database.async-threads", "database.async-threads must be >= 1")
+        } else if (poolSize >= 1 && asyncThreads > poolSize) {
+            errors += ValidationError(
+                file.path,
+                "database.async-threads",
+                "database.async-threads must not be above database.poolSize ($poolSize)",
+            )
         }
     }
 

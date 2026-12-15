@@ -517,6 +517,104 @@ class ConfigValidatorTest {
         assertTrue(result.isValid)
     }
 
+    @Test
+    fun `root config accepts the four database types and postgres in any letter case`() {
+        listOf("sqlite", "mysql", "mariadb", "postgresql", "postgres", "MySQL", "PostgreSQL", " mariadb ").forEach { type ->
+            val result = validator.validate(File("config.yml"), databaseConfig(type))
+            assertTrue(result.isValid, "$type: ${result.errors}")
+        }
+    }
+
+    @Test
+    fun `root config rejects an unknown database type with an error that names database type`() {
+        listOf("mysqll", "h2", "").forEach { type ->
+            val result = validator.validate(File("config.yml"), databaseConfig(type))
+
+            val error = result.errors.single()
+            assertEquals("database.type", error.keyPath, type)
+            assertEquals("database.type must be one of: sqlite, mysql, mariadb, postgresql", error.message, type)
+        }
+    }
+
+    @Test
+    fun `root config accepts every ssl mode and async threads up to the pool size`() {
+        listOf("disable", "prefer", "trust", "verify-full", "VERIFY-FULL").forEach { mode ->
+            val yaml = databaseConfig("mysql")
+            yaml.set("database.ssl-mode", mode)
+            yaml.set("database.poolSize", 3)
+            yaml.set("database.async-threads", 3)
+            val result = validator.validate(File("config.yml"), yaml)
+            assertTrue(result.isValid, "$mode: ${result.errors}")
+        }
+    }
+
+    @Test
+    fun `root config rejects server database values out of range with an error that names each key`() {
+        val yaml = databaseConfig("postgresql")
+        yaml.set("database.host", "")
+        yaml.set("database.port", 65536)
+        yaml.set("database.ssl-mode", "require")
+        yaml.set("database.connectionTimeoutMs", 249)
+        yaml.set("database.poolSize", 4)
+        yaml.set("database.async-threads", 5)
+
+        val errors = validator.validate(File("config.yml"), yaml).errors.associate { it.keyPath to it.message }
+
+        assertEquals(
+            mapOf(
+                "database.host" to "database.host is required for postgresql",
+                "database.port" to "database.port must be between 0 and 65535",
+                "database.ssl-mode" to "database.ssl-mode must be one of: disable, prefer, trust, verify-full",
+                "database.connectionTimeoutMs" to "database.connectionTimeoutMs must be >= 250",
+                "database.async-threads" to "database.async-threads must not be above database.poolSize (4)",
+            ),
+            errors,
+        )
+    }
+
+    @Test
+    fun `root config rejects an empty pool and no database threads`() {
+        val yaml = databaseConfig("mariadb")
+        yaml.set("database.poolSize", 0)
+        yaml.set("database.async-threads", 0)
+
+        val errors = validator.validate(File("config.yml"), yaml).errors.associate { it.keyPath to it.message }
+
+        assertEquals(
+            mapOf(
+                "database.poolSize" to "database.poolSize must be >= 1",
+                "database.async-threads" to "database.async-threads must be >= 1",
+            ),
+            errors,
+        )
+    }
+
+    @Test
+    fun `root config does not check the server keys of sqlite`() {
+        val yaml = databaseConfig("sqlite")
+        yaml.set("database.host", "")
+        yaml.set("database.port", -1)
+        yaml.set("database.ssl-mode", "require")
+        yaml.set("database.poolSize", 1)
+        yaml.set("database.async-threads", 2)
+
+        val result = validator.validate(File("config.yml"), yaml)
+        assertTrue(result.isValid, result.errors.toString())
+    }
+
+    private fun databaseConfig(type: String): YamlConfiguration {
+        val yaml = YamlConfiguration()
+        yaml.set("config-version", 2)
+        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("database.type", type)
+        yaml.set("database.host", "localhost")
+        yaml.set("database.port", 0)
+        yaml.set("database.name", "slate")
+        yaml.set("database.user", "slate")
+        yaml.set("database.password", "")
+        return yaml
+    }
+
     private fun crateWithCooldown(cooldown: String): YamlConfiguration {
         val yaml = YamlConfiguration()
         yaml.set("name", "Demo")

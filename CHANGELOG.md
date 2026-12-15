@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `placeholders.formatted-output` in `config.yml`, off by default: when on, the color, decoration, gradient, rainbow and reset tags in PlaceholderAPI output are read in hologram lines and menu titles. Click, hover and other tags in that output, and every tag in PlaceholderAPI output in chat messages, are shown as written. Reward commands fill in `%player%` alone and no PlaceholderAPI placeholder.
 - Messages for the crate editor's notices after a change, for its General, Costs, Eligibility, Animation, Rewards and Preview tab tiles, and for the opening animation's menu title.
 - Messages under `messages.chat.help.commands` that describe each `/slate` command in `/slate help`, named by the command's path, such as `messages.chat.help.commands.key.give`.
+- `database.type` in `config.yml` accepts `sqlite`, `mysql`, `mariadb` and `postgresql` in any letter case, and reads `postgres`, the name 0.6.0 used, as `postgresql`.
+- `database.ssl-mode` in `config.yml`: `disable`, `prefer`, `trust` or `verify-full`, `prefer` by default. `prefer` encrypts a MySQL or PostgreSQL connection when the server offers TLS without checking its certificate, as the PostgreSQL connections of 0.6.0 did, and does not encrypt a MariaDB connection.
+- `database.async-threads` in `config.yml`, 2 by default: the threads that run database work, from 1 to `database.poolSize`. The upgrade of a 0.6.0 `config.yml` adds it, and sets it to 1 when `database.poolSize` is 1.
 
 ### Changed
 
@@ -59,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The first start on a SQLite or PostgreSQL database that 0.6.0 or earlier set up takes it over: Slate records the schema version of its `slate_schema_version` table as applied, renames that table to `slate_schema_version_baseline` and keeps every row as it is, with UUIDs in the shape 0.6.0 wrote them. On SQLite the database is first copied to `backups/data-<version>-<time>.db`. A database that lacks a table or a column of the schema version `slate_schema_version` records stops Slate from enabling, with one line that names what it lacks, and is left as it was.
 - A database that cannot be reached, cannot be brought up to date or does not start within 30 seconds stops Slate from enabling, with one line that names the reason. Any other failure of the start is logged with its stack trace.
 - Shutdown waits up to 10 seconds for the database work already queued, and logs a warning with the number of pieces of work that did not run when that time runs out.
+- A `database.port` of 0, or no `database.port`, connects to port 3306 on MySQL and MariaDB and 5432 on PostgreSQL. The bundled `config.yml` writes `port: 0` and a comment above each `database` key, and an upgraded `config.yml` keeps the port it has.
+- With `database.type` set to `mysql`, `mariadb` or `postgresql`, a `database.port` outside 0 to 65535, an unknown `database.ssl-mode`, a `database.poolSize` below 1, a `database.connectionTimeoutMs` below 250, or a `database.async-threads` below 1 or above `database.poolSize` stops Slate from enabling with a line that names the key. Any other `database.type` stops it with a line that names `database.type`. SQLite reads none of the other `database` keys, so they are not checked for it.
 
 ### Removed
 

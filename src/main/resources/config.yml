@@ -31,14 +31,31 @@ anchors:
     window-seconds: 5
 
 database:
+  # sqlite, mysql, mariadb or postgresql (postgres also means postgresql). sqlite keeps the data
+  # in slate.db in Slate's folder and reads none of the keys below. Slate reads this section when
+  # the server starts, and /slate reload does not change the database in use.
   type: sqlite
+  # The host name or IP address of the database server.
   host: localhost
-  port: 5432
+  # 0 connects to the default port of the type: 3306 for mysql and mariadb, 5432 for postgresql.
+  port: 0
+  # The database that holds Slate's tables. It must already exist on the server.
   name: slate
+  # The user Slate logs in as, which needs the rights to create and change tables in that database.
   user: slate
+  # The password of that user, "" for none.
   password: ""
+  # Whether the connection is encrypted: disable, prefer, trust or verify-full. prefer encrypts it
+  # when the server offers TLS and does not check the server's certificate; on mariadb it does not
+  # encrypt. trust always encrypts without checking the certificate. verify-full always encrypts and
+  # checks that the certificate is trusted by Java and names the host.
+  ssl-mode: prefer
+  # The most connections Slate keeps open to the server.
   poolSize: 10
+  # How long database work waits for a free connection before it fails, in milliseconds (250 or more).
   connectionTimeoutMs: 30000
+  # The threads that run database work, 1 to poolSize. Each holds one connection while it runs.
+  async-threads: 2
 
 currency:
   # auto or vault, both with the same result: Slate uses Vault when vault.enabled is true and an

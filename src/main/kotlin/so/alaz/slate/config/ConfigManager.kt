@@ -49,11 +49,6 @@ class ConfigManager(
     fun reload(): ValidationResult = load()
 
     private fun parsePluginConfig(yaml: YamlConfiguration): PluginConfig {
-        val dbType = when (yaml.getString("database.type", "sqlite")!!.lowercase()) {
-            "postgres" -> DatabaseType.POSTGRES
-            else -> DatabaseType.SQLITE
-        }
-
         return PluginConfig(
             configVersion = yaml.getInt("config-version", 1),
             debug = yaml.getBoolean("debug", false),
@@ -81,17 +76,28 @@ class ConfigManager(
                 breakConfirmEnabled = yaml.getBoolean("anchors.break-confirmation.enabled", false),
                 breakConfirmWindowSeconds = yaml.getLong("anchors.break-confirmation.window-seconds", 5L).coerceAtLeast(1L),
             ),
-            database = DatabaseConfig(
-                type = dbType,
-                host = yaml.getString("database.host", "localhost").orEmpty(),
-                port = yaml.getInt("database.port", 5432),
-                name = yaml.getString("database.name", "slate").orEmpty(),
-                user = yaml.getString("database.user", "slate").orEmpty(),
-                password = yaml.getString("database.password", "").orEmpty(),
-                poolSize = yaml.getInt("database.poolSize", 10),
-                connectionTimeout = yaml.getLong("database.connectionTimeoutMs", 30_000L).milliseconds,
-            ),
+            database = parseDatabaseConfig(yaml),
             currency = parseCurrencyConfig(yaml),
+        )
+    }
+
+    /**
+     * The `database` section of a file [ConfigValidator] accepted. An `ssl-mode` it did not check, which only a
+     * SQLite config can hold, gives [DatabaseSslMode.PREFER].
+     */
+    private fun parseDatabaseConfig(yaml: YamlConfiguration): DatabaseConfig {
+        val type = yaml.getString("database.type", DatabaseType.SQLITE.id).orEmpty()
+        return DatabaseConfig(
+            type = checkNotNull(DatabaseType.parse(type)) { "database.type \"$type\" names no database type" },
+            host = yaml.getString("database.host", "localhost").orEmpty(),
+            port = yaml.getInt("database.port", 0),
+            name = yaml.getString("database.name", "slate").orEmpty(),
+            user = yaml.getString("database.user", "slate").orEmpty(),
+            password = yaml.getString("database.password", "").orEmpty(),
+            sslMode = DatabaseSslMode.parse(yaml.getString("database.ssl-mode", "").orEmpty()) ?: DatabaseSslMode.PREFER,
+            poolSize = yaml.getInt("database.poolSize", 10),
+            connectionTimeout = yaml.getLong("database.connectionTimeoutMs", 30_000L).milliseconds,
+            asyncThreads = yaml.getInt("database.async-threads", 2),
         )
     }
 

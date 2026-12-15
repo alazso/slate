@@ -10,7 +10,7 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 - Core plugin boot wiring for config, locale/message service, storage, crate manager, key service, opening service, anchor service, listener registration, and `SlateAPI`.
 - Root config loading and validation for database and bulk-open settings.
 - Crate YAML loading with validation, filename-derived ids, optional recursive scanning, and last-known-good retention on reload failures.
-- Persistent SQLite/PostgreSQL storage mappings for virtual keys, pity, cooldowns, open logs, pending prizes, crate anchors, and open-operation audit records.
+- Persistent SQLite, MySQL, MariaDB and PostgreSQL storage, selected by `database.type` in `config.yml`, for virtual keys, pity, cooldowns, open logs, pending prizes, crate anchors, and open-operation audit records.
 - Dialect-specific SQL migrations `V1` to `V7` for SQLite, MySQL, MariaDB and PostgreSQL. The first start on a SQLite or PostgreSQL database of 0.6.0 or earlier takes over its `slate_schema_version` table, keeping every row, and refuses a database that lacks a table or column of the schema version that table records.
 - Virtual keys and physical Slate keys, including strict PDC matching, amount-aware key counting for multi-key crates, and vanilla/Nexo/CraftEngine physical key provider support.
 - Reward item delivery for vanilla and reflected external providers: Nexo, CraftEngine, Oraxen, ItemsAdder, and MMOItems.
