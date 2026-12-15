@@ -180,9 +180,9 @@ class ErrorReportingTest {
 
     @Test
     fun `errors built at one library frame and thrown from different Slate frames are each logged`() {
-        val giveKeys = libraryFailure("so.alaz.slate.storage.ExposedStorage", "giveKeys")
-        val removeAnchor = libraryFailure("so.alaz.slate.storage.ExposedStorage", "removeAnchor")
-        val giveKeysAgain = libraryFailure("so.alaz.slate.storage.ExposedStorage", "giveKeys")
+        val giveKeys = libraryFailure("so.alaz.slate.storage.TaffyStorage", "giveKeys")
+        val removeAnchor = libraryFailure("so.alaz.slate.storage.TaffyStorage", "removeAnchor")
+        val giveKeysAgain = libraryFailure("so.alaz.slate.storage.TaffyStorage", "giveKeys")
 
         LogUtil.error("storage", "Failed to give virtual keys", giveKeys)
         LogUtil.error("storage", "Failed to remove anchor", removeAnchor)
@@ -208,9 +208,9 @@ class ErrorReportingTest {
     private fun libraryFailure(slateClass: String, slateMethod: String) =
         IllegalStateException("database failure").apply {
             stackTrace = arrayOf(
-                StackTraceElement("org.jetbrains.exposed.sql.statements.Statement", "executeIn", "Statement.kt", 1),
-                StackTraceElement("so.alaz.slate.libs.exposed.sql.Transaction", "exec", "Transaction.kt", 1),
-                StackTraceElement(slateClass, slateMethod, "ExposedStorage.kt", 1),
+                StackTraceElement("org.sqlite.core.DB", "newSQLException", "DB.java", 1),
+                StackTraceElement("so.alaz.slate.libs.taffy.storage.Tx", "update", "Tx.java", 1),
+                StackTraceElement(slateClass, slateMethod, "TaffyStorage.kt", 1),
             )
         }
 

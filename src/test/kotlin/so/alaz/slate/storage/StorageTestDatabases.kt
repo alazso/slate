@@ -1,0 +1,139 @@
+package so.alaz.slate.storage
+
+import io.mockk.every
+import io.mockk.mockk
+import io.papermc.paper.plugin.configuration.PluginMeta
+import java.nio.file.Path
+import java.sql.Connection
+import java.sql.DriverManager
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.logging.Logger
+import org.bukkit.plugin.Plugin
+import org.testcontainers.containers.JdbcDatabaseContainer
+import org.testcontainers.containers.MariaDBContainer
+import org.testcontainers.containers.MySQLContainer
+import org.testcontainers.containers.PostgreSQLContainer
+import org.testcontainers.utility.DockerImageName
+import so.alaz.taffy.storage.Dialect
+import so.alaz.taffy.storage.StorageSettings
+
+/** The server images the storage suites run against, the versions taffy-storage's own suites use. */
+object DatabaseImages {
+    const val MYSQL = "mysql:8.4"
+    const val MARIADB = "mariadb:11.4"
+    const val POSTGRES = "postgres:17-alpine"
+
+    /** A MySQL server whose root user, with the container's password, creates the databases of the tests. */
+    fun mysql(): MySQLContainer<*> {
+        val container: MySQLContainer<*> = MySQLContainer<Nothing>(DockerImageName.parse(MYSQL))
+        container.withUsername("root")
+        return container
+    }
+
+    /** A MariaDB server whose root user, with the container's password, creates the databases of the tests. */
+    fun mariadb(): MariaDBContainer<*> {
+        val container: MariaDBContainer<*> = MariaDBContainer<Nothing>(DockerImageName.parse(MARIADB))
+        container.withUsername("root")
+        return container
+    }
+
+    /** A PostgreSQL server whose user, a superuser, creates the databases of the tests. */
+    fun postgres(): PostgreSQLContainer<*> = PostgreSQLContainer<Nothing>(DockerImageName.parse(POSTGRES))
+}
+
+/** One empty database of a storage test. */
+interface TestDatabase {
+    /** The settings that reach the database. */
+    val settings: StorageSettings
+
+    /** The names of the tables the database holds, in lowercase. */
+    fun tables(): Set<String>
+}
+
+/** Where a storage suite makes its databases. */
+fun interface TestDatabaseSource {
+    /** Makes a new, empty database for one test whose plugin data folder is [dataPath]. */
+    fun create(dataPath: Path): TestDatabase
+}
+
+/** A SQLite database in the file [SQLITE_FILE] of the test's data folder. */
+object SqliteTestDatabases : TestDatabaseSource {
+    override fun create(dataPath: Path): TestDatabase = object : TestDatabase {
+        override val settings: StorageSettings = StorageSettings.sqlite(SQLITE_FILE)
+
+        override fun tables(): Set<String> =
+            DriverManager.getConnection("jdbc:sqlite:${dataPath.resolve(SQLITE_FILE).toAbsolutePath()}").use {
+                it.tableNames(Dialect.SQLITE)
+            }
+    }
+}
+
+/**
+ * Databases on the server of [container]: each test gets a database of its own, created by the container's user,
+ * which Slate's storage reaches with that user and [StorageSettings.SslMode.DISABLE].
+ */
+class ServerTestDatabases(
+    private val dialect: Dialect,
+    private val container: JdbcDatabaseContainer<*>,
+) : TestDatabaseSource {
+    override fun create(dataPath: Path): TestDatabase {
+        val name = "slate_${NEXT_DATABASE.incrementAndGet()}"
+        container.createConnection("").use { admin ->
+            admin.createStatement().use { it.execute("CREATE DATABASE $name") }
+        }
+        val host = container.host
+        val port = container.firstMappedPort
+        val server = StorageSettings.Server.of(
+            host,
+            port,
+            name,
+            container.username,
+            container.password,
+            StorageSettings.SslMode.DISABLE,
+        )
+        return object : TestDatabase {
+            override val settings: StorageSettings = StorageSettings.server(dialect, server)
+
+            override fun tables(): Set<String> {
+                val url = when (dialect) {
+                    Dialect.MYSQL -> "jdbc:mysql://$host:$port/$name?sslMode=DISABLED&allowPublicKeyRetrieval=true"
+                    Dialect.MARIADB -> "jdbc:mariadb://$host:$port/$name"
+                    Dialect.POSTGRES -> "jdbc:postgresql://$host:$port/$name"
+                    Dialect.SQLITE -> error("a server database is not SQLite")
+                }
+                return DriverManager.getConnection(url, container.username, container.password).use {
+                    it.tableNames(dialect)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        val NEXT_DATABASE = AtomicInteger()
+    }
+}
+
+/**
+ * A plugin named Slate for storage tests: its data folder is [dataFolder], and [Plugin.getResource] opens the
+ * migration scripts of Slate's main resources.
+ */
+fun storagePlugin(dataFolder: Path): Plugin {
+    val meta = mockk<PluginMeta> { every { version } returns "0.7.0-test" }
+    return mockk {
+        every { name } returns "Slate"
+        every { pluginMeta } returns meta
+        every { dataPath } returns dataFolder
+        every { logger } returns Logger.getLogger("SlateStorageTest")
+        every { getResource(any()) } answers {
+            TaffyStorage::class.java.classLoader.getResourceAsStream(firstArg<String>())
+        }
+    }
+}
+
+private fun Connection.tableNames(dialect: Dialect): Set<String> = createStatement().use { statement ->
+    statement.executeQuery(dialect.listTables()).use { result ->
+        buildSet {
+            while (result.next()) add(result.getString(1).lowercase())
+        }
+    }
+}

@@ -2,6 +2,7 @@ package so.alaz.slate
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -34,8 +35,8 @@ import so.alaz.slate.prize.StorageBackedPityTracker
 import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.scheduler.runOnPlayerThread
-import so.alaz.slate.storage.DatabaseFactory
-import so.alaz.slate.storage.ExposedStorage
+import so.alaz.slate.storage.TaffyStorage
+import so.alaz.slate.storage.toStorageSettings
 import so.alaz.slate.util.LogUtil
 import so.alaz.slate.util.createPluginScope
 import so.alaz.taffy.platform.ErrorReports
@@ -58,7 +59,7 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var crateEligibilityService: CrateEligibilityService
         private set
-    lateinit var storageService: ExposedStorage
+    lateinit var storageService: TaffyStorage
         private set
     lateinit var keyService: KeyServiceImpl
         private set
@@ -113,12 +114,9 @@ class SlatePlugin : JavaPlugin() {
             }
         }
 
-        val db = DatabaseFactory.create(dataFolder, configManager.current.database)
-        storageService = ExposedStorage(db.dataSource, db.dialect)
-        runBlocking {
-            withTimeout(30.seconds) {
-                storageService.initialize()
-            }
+        if (!startStorage()) {
+            server.pluginManager.disablePlugin(this)
+            return
         }
         val activeEconomyProvider = EconomyProviderResolver(server, configManager.current.currency).resolve()
         val currencyFormatter = EconomyCurrencyFormatter(configManager.current.currency.format)
@@ -233,6 +231,40 @@ class SlatePlugin : JavaPlugin() {
         LogUtil.flushRepeats()
     }
 
+    /**
+     * Starts [storageService] from the database config, waiting on the server thread up to [STORAGE_START_TIMEOUT].
+     * Returns false, with the reason logged, when the config does not give valid settings or storage does not start.
+     * A timeout and a failure [TaffyStorage.startFailureReason] names are logged on one line and not reported.
+     */
+    private fun startStorage(): Boolean {
+        val settings = try {
+            configManager.current.database.toStorageSettings()
+        } catch (invalid: IllegalArgumentException) {
+            LogUtil.error("Cannot start the database: ${invalid.message}")
+            return false
+        }
+        storageService = TaffyStorage(this, errorReports, settings)
+        return try {
+            runBlocking {
+                withTimeout(STORAGE_START_TIMEOUT) {
+                    storageService.initialize()
+                }
+            }
+            true
+        } catch (timeout: TimeoutCancellationException) {
+            LogUtil.error("Cannot start the database: it did not start within ${STORAGE_START_TIMEOUT.inWholeSeconds} seconds")
+            false
+        } catch (failure: Exception) {
+            val reason = TaffyStorage.startFailureReason(failure)
+            if (reason != null) {
+                LogUtil.error("Cannot start the database: $reason")
+            } else {
+                LogUtil.error("storage", "Cannot start the database", failure)
+            }
+            false
+        }
+    }
+
     private fun seedDefaultCrateIfEmpty() {
         val cratesDir = File(dataFolder, "crates").apply { mkdirs() }
         val hasAnyCrateYaml = cratesDir.walkTopDown()
@@ -285,5 +317,9 @@ class SlatePlugin : JavaPlugin() {
         val expansion = placeholderExpansionHandle ?: return
         placeholderExpansionHandle = null
         expansion.javaClass.getMethod("unregister").invoke(expansion)
+    }
+
+    private companion object {
+        val STORAGE_START_TIMEOUT = 30.seconds
     }
 }

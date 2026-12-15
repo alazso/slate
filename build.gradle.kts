@@ -33,19 +33,8 @@ dependencies {
 
     implementation(alaz.taffy.platform)
     implementation(alaz.taffy.config)
+    implementation(alaz.taffy.storage)
     implementation(libs.kotlin.coroutines.core)
-    implementation(libs.exposed.core) {
-        exclude(group = "org.slf4j")
-    }
-    implementation(libs.exposed.jdbc) {
-        exclude(group = "org.slf4j")
-    }
-    implementation(libs.exposed.dao) {
-        exclude(group = "org.slf4j")
-    }
-    implementation(libs.exposed.kotlin.datetime) {
-        exclude(group = "org.slf4j")
-    }
     compileOnly(alaz.hikari)
     compileOnly(alaz.placeholderapi)
     compileOnly(alaz.vault.api) {
@@ -60,6 +49,14 @@ dependencies {
 
     testImplementation(alaz.hikari)
     testRuntimeOnly(alaz.sqlite.jdbc)
+    testRuntimeOnly(alaz.mysql.connector)
+    testRuntimeOnly(alaz.mariadb.jdbc)
+    testRuntimeOnly(alaz.postgresql.jdbc)
+    testImplementation(alaz.taffy.test)
+    testImplementation(alaz.testcontainers.junit)
+    testImplementation(alaz.testcontainers.mysql)
+    testImplementation(alaz.testcontainers.mariadb)
+    testImplementation(alaz.testcontainers.postgresql)
 
     testImplementation(alaz.junit.jupiter)
     testRuntimeOnly(alaz.junit.platform.launcher)
@@ -69,6 +66,23 @@ dependencies {
 }
 
 tasks {
+    test {
+        useJUnitPlatform {
+            excludeTags("container")
+        }
+    }
+
+    register<Test>("databaseTest") {
+        description = "Runs the storage suites on SQLite and, in Docker containers, on MySQL, MariaDB and PostgreSQL."
+        group = LifecycleBasePlugin.VERIFICATION_GROUP
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        useJUnitPlatform {
+            includeTags("database")
+        }
+        shouldRunAfter(test)
+    }
+
     runServer {
         minecraftVersion("26.1.2")
         build.set(DownloadsAPIService.Build.Specific(66))
@@ -107,9 +121,6 @@ tasks {
         }
         relocate("kotlinx", "so.alaz.slate.libs.kotlinx") {
             include("kotlinx.**")
-        }
-        relocate("org.jetbrains.exposed", "so.alaz.slate.libs.exposed") {
-            include("org.jetbrains.exposed.**")
         }
     }
 }

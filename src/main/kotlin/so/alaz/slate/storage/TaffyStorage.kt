@@ -1,0 +1,468 @@
+package so.alaz.slate.storage
+
+import java.sql.SQLException
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.withContext
+import org.bukkit.plugin.Plugin
+import so.alaz.slate.crate.anchor.CrateAnchor
+import so.alaz.slate.key.KeyType
+import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.storage.Migration
+import so.alaz.taffy.storage.Row
+import so.alaz.taffy.storage.Storage
+import so.alaz.taffy.storage.StorageException
+import so.alaz.taffy.storage.StorageSettings
+import so.alaz.taffy.storage.Tx
+import so.alaz.taffy.storage.TxWork
+
+/**
+ * [StorageService] over Taffy's [Storage], on SQLite, MySQL, MariaDB or PostgreSQL.
+ *
+ * [initialize] starts storage for [plugin] with [settings] and brings the schema up to date from the scripts
+ * `db/migration/<dialect>/V<n>__<name>.sql` of [MIGRATIONS]. It fails with what the future of [Storage.start] fails
+ * with, and a coroutine cancelled while it waits cancels that future, so the storage the start builds closes itself.
+ * [shutdown] cancels a start still running and closes the storage a start built, on the calling thread, waiting up to
+ * [CLOSE_DRAIN] for the work already queued. It does nothing when [initialize] was never called.
+ *
+ * Every other method runs one transaction: a read through [Storage.read] and a write through [Storage.async]. The
+ * calling coroutine resumes on its own dispatcher once the transaction has ended. A write runs and is awaited even
+ * when the calling coroutine is cancelled, so the caller gets the result of every write it submits.
+ *
+ * On MySQL, MariaDB and PostgreSQL writes run at the same time, so a write that depends on a stored value changes it
+ * with one conditional or relative statement or an upsert, and no row count is read where MySQL and MariaDB count 0
+ * for a row written with the values it already has.
+ *
+ * Thread-safe. [shutdown] must not be called on a database thread of [Storage].
+ */
+class TaffyStorage(
+    private val plugin: Plugin,
+    private val errors: ErrorReports,
+    private val settings: StorageSettings,
+    private val clock: Clock = Clock.systemUTC(),
+) : StorageService {
+    @Volatile
+    private var starting: CompletableFuture<Storage>? = null
+
+    @Volatile
+    private var storage: Storage? = null
+
+    override suspend fun initialize() {
+        val start = Storage.start(plugin, errors, settings, MIGRATIONS, clock)
+        starting = start
+        storage = start.await()
+    }
+
+    override suspend fun shutdown() {
+        val start = starting ?: return
+        start.cancel(false)
+        // A start that completed after the coroutine of initialize was cancelled left its storage unassigned.
+        if (start.isDone && !start.isCompletedExceptionally) start.join().close(CLOSE_DRAIN)
+    }
+
+    override suspend fun getVirtualKeys(uuid: UUID, crateId: String): Int = read { tx ->
+        tx.queryOne(
+            "SELECT amount FROM virtual_keys WHERE uuid = ? AND crate_id = ?",
+            { it.uuid(uuid).text(crateId) },
+            { it.int("amount") },
+        ).orElse(0)
+    }
+
+    override suspend fun setVirtualKeys(uuid: UUID, crateId: String, amount: Int) {
+        write { tx ->
+            tx.update(tx.dialect().upsert("virtual_keys", VIRTUAL_KEY_COLUMNS, PLAYER_CRATE, listOf("amount"))) {
+                it.uuid(uuid).text(crateId).intValue(amount.coerceAtLeast(0))
+            }
+        }
+    }
+
+    override suspend fun addVirtualKeys(uuid: UUID, crateId: String, amount: Int) {
+        write { tx ->
+            tx.update(tx.dialect().insertOrIgnore("virtual_keys", VIRTUAL_KEY_COLUMNS, PLAYER_CRATE)) {
+                it.uuid(uuid).text(crateId).intValue(0)
+            }
+            tx.update(ADD_VIRTUAL_KEYS) {
+                val delta = amount.toLong()
+                it.integer(delta).integer(delta).integer(delta).uuid(uuid).text(crateId)
+            }
+        }
+    }
+
+    override suspend fun tryConsumeVirtualKeys(uuid: UUID, crateId: String, amount: Int): Boolean {
+        if (amount <= 0) return true
+        return write { tx ->
+            tx.update("UPDATE virtual_keys SET amount = amount - ? WHERE uuid = ? AND crate_id = ? AND amount >= ?") {
+                it.intValue(amount).uuid(uuid).text(crateId).intValue(amount)
+            } > 0
+        }
+    }
+
+    override suspend fun getPityCount(uuid: UUID, crateId: String): Int = read { tx ->
+        tx.queryOne(
+            "SELECT count FROM pity WHERE uuid = ? AND crate_id = ?",
+            { it.uuid(uuid).text(crateId) },
+            { it.int("count") },
+        ).orElse(0)
+    }
+
+    override suspend fun setPityCount(uuid: UUID, crateId: String, count: Int) {
+        write { tx ->
+            tx.update(tx.dialect().upsert("pity", listOf("uuid", "crate_id", "count"), PLAYER_CRATE, listOf("count"))) {
+                it.uuid(uuid).text(crateId).intValue(count.coerceAtLeast(0))
+            }
+        }
+    }
+
+    override suspend fun logOpen(uuid: UUID, crateId: String, prizeId: String, prizeName: String, keyType: KeyType) {
+        write { tx ->
+            tx.update(
+                "INSERT INTO open_log (uuid, crate_id, prize_id, prize_name, key_type, opened_at) " +
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+            ) {
+                it.uuid(uuid).text(crateId).text(prizeId).text(prizeName).text(keyType.serialized).time(tx.now())
+            }
+        }
+    }
+
+    override suspend fun addPendingPrize(uuid: UUID, crateId: String, prizeId: String) {
+        write { tx ->
+            tx.update("INSERT INTO pending_prizes (uuid, crate_id, prize_id, created_at) VALUES (?, ?, ?, ?)") {
+                it.uuid(uuid).text(crateId).text(prizeId).time(tx.now())
+            }
+        }
+    }
+
+    override suspend fun getPendingPrizes(uuid: UUID): List<PendingPrize> = read { tx ->
+        tx.query(
+            "SELECT crate_id, prize_id, created_at FROM pending_prizes WHERE uuid = ? ORDER BY created_at, id",
+            { it.uuid(uuid) },
+            { PendingPrize(crateId = it.string("crate_id"), prizeId = it.string("prize_id"), createdAt = it.instant("created_at")) },
+        )
+    }
+
+    override suspend fun clearPendingPrizes(uuid: UUID) {
+        write { tx -> tx.update("DELETE FROM pending_prizes WHERE uuid = ?") { it.uuid(uuid) } }
+    }
+
+    override suspend fun getCooldown(uuid: UUID, crateId: String): Instant? = read { tx ->
+        tx.queryOne(
+            "SELECT last_open_at FROM cooldowns WHERE uuid = ? AND crate_id = ?",
+            { it.uuid(uuid).text(crateId) },
+            { it.time("last_open_at") },
+        ).orElse(null)
+    }
+
+    override suspend fun setCooldown(uuid: UUID, crateId: String, at: Instant) {
+        write { tx ->
+            tx.update(
+                tx.dialect().upsert(
+                    "cooldowns",
+                    listOf("uuid", "crate_id", "last_open_at"),
+                    PLAYER_CRATE,
+                    listOf("last_open_at"),
+                ),
+            ) { it.uuid(uuid).text(crateId).time(at) }
+        }
+    }
+
+    override suspend fun countOpens(uuid: UUID, crateId: String): Int = read { tx ->
+        tx.count("SELECT COUNT(*) AS opens FROM open_log WHERE uuid = ? AND crate_id = ?") {
+            it.uuid(uuid).text(crateId)
+        }
+    }
+
+    /**
+     * Returns the most recently updated operation with the same request id, player and crate when
+     * [OpenOperationCreate.requestId] is set and such an operation exists. Otherwise inserts the operation in state
+     * [OpenOperationState.CREATED] with its `operation created` step, or, when an operation with the same
+     * [OpenOperationCreate.operationId] already exists, returns that operation and writes nothing.
+     */
+    override suspend fun createOrGetOpenOperation(request: OpenOperationCreate): OpenOperation = write { tx ->
+        val existing = request.requestId?.let { requestId ->
+            tx.queryOne(
+                "SELECT $OPERATION_COLUMNS FROM open_operations WHERE request_id = ? AND uuid = ? AND crate_id = ? " +
+                    "ORDER BY updated_at DESC LIMIT 1",
+                { it.text(requestId).uuid(request.uuid).text(request.crateId) },
+                { it.toOpenOperation() },
+            ).orElse(null)
+        }
+        if (existing != null) return@write existing
+        val now = Instant.ofEpochMilli(tx.now().toEpochMilli())
+        val inserted = tx.update(
+            tx.dialect().insertOrIgnore(
+                "open_operations",
+                listOf(
+                    "operation_id", "request_id", "uuid", "crate_id", "key_type", "state",
+                    "prize_id", "error_message", "created_at", "updated_at",
+                ),
+                listOf("operation_id"),
+            ),
+        ) {
+            it.text(request.operationId).text(request.requestId).uuid(request.uuid).text(request.crateId)
+                .text(request.keyType.serialized).text(OpenOperationState.CREATED.name).text(null).text(null)
+                .time(now).time(now)
+        }
+        if (inserted == 0) {
+            return@write tx.queryOne(
+                "SELECT $OPERATION_COLUMNS FROM open_operations WHERE operation_id = ?" + tx.dialect().forUpdate(),
+                { it.text(request.operationId) },
+                { it.toOpenOperation() },
+            ).orElseThrow()
+        }
+        tx.update(INSERT_STEP) {
+            it.text(request.operationId).text(OpenOperationState.CREATED.name).text("operation created").time(now)
+        }
+        OpenOperation(
+            operationId = request.operationId,
+            requestId = request.requestId,
+            uuid = request.uuid,
+            crateId = request.crateId,
+            keyType = request.keyType,
+            state = OpenOperationState.CREATED,
+            prizeId = null,
+            errorMessage = null,
+            createdAt = now,
+            updatedAt = now,
+        )
+    }
+
+    override suspend fun findOpenOperationByRequest(requestId: String, uuid: UUID, crateId: String): OpenOperation? =
+        read { tx ->
+            tx.queryOne(
+                "SELECT $OPERATION_COLUMNS FROM open_operations WHERE request_id = ? AND uuid = ? AND crate_id = ? " +
+                    "ORDER BY updated_at DESC LIMIT 1",
+                { it.text(requestId).uuid(uuid).text(crateId) },
+                { it.toOpenOperation() },
+            ).orElse(null)
+        }
+
+    /** @throws NoSuchElementException if no operation has [operationId] */
+    override suspend fun updateOpenOperation(
+        operationId: String,
+        state: OpenOperationState,
+        prizeId: String?,
+        errorMessage: String?,
+    ): OpenOperation = write { tx ->
+        tx.update(
+            "UPDATE open_operations SET state = ?, prize_id = ?, error_message = ?, updated_at = ? WHERE operation_id = ?",
+        ) { it.text(state.name).text(prizeId).text(errorMessage).time(tx.now()).text(operationId) }
+        tx.queryOne(
+            "SELECT $OPERATION_COLUMNS FROM open_operations WHERE operation_id = ?",
+            { it.text(operationId) },
+            { it.toOpenOperation() },
+        ).orElseThrow { NoSuchElementException("no open operation $operationId") }
+    }
+
+    override suspend fun appendOpenOperationStep(operationId: String, state: OpenOperationState, message: String?) {
+        write { tx ->
+            tx.update(INSERT_STEP) { it.text(operationId).text(state.name).text(message).time(tx.now()) }
+        }
+    }
+
+    override suspend fun listRecentOpenOperations(limit: Int): List<OpenOperation> = read { tx ->
+        tx.query(
+            "SELECT $OPERATION_COLUMNS FROM open_operations ORDER BY updated_at DESC LIMIT ?",
+            { it.intValue(limit.coerceIn(1, 500)) },
+            { it.toOpenOperation() },
+        )
+    }
+
+    override suspend fun listOpenHistory(uuid: UUID, limit: Int): List<OpenHistoryEntry> = read { tx ->
+        tx.query(
+            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE uuid = ? ORDER BY opened_at DESC, id DESC LIMIT ?",
+            { it.uuid(uuid).intValue(limit.coerceIn(1, 200)) },
+            { it.toOpenHistoryEntry() },
+        )
+    }
+
+    override suspend fun getLatestOpen(crateId: String): GlobalOpenHistoryEntry? = read { tx ->
+        tx.queryOne(
+            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE crate_id = ? ORDER BY opened_at DESC, id DESC LIMIT 1",
+            { it.text(crateId) },
+            { it.toGlobalOpenHistoryEntry() },
+        ).orElse(null)
+    }
+
+    override suspend fun getLatestOpen(uuid: UUID, crateId: String): OpenHistoryEntry? = read { tx ->
+        tx.queryOne(
+            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE uuid = ? AND crate_id = ? " +
+                "ORDER BY opened_at DESC, id DESC LIMIT 1",
+            { it.uuid(uuid).text(crateId) },
+            { it.toOpenHistoryEntry() },
+        ).orElse(null)
+    }
+
+    override suspend fun countTotalOpens(uuid: UUID): Int = read { tx ->
+        tx.count("SELECT COUNT(*) AS opens FROM open_log WHERE uuid = ?") { it.uuid(uuid) }
+    }
+
+    override suspend fun countTotalOpens(crateId: String): Int = read { tx ->
+        tx.count("SELECT COUNT(*) AS opens FROM open_log WHERE crate_id = ?") { it.text(crateId) }
+    }
+
+    override suspend fun listRecentWinners(crateId: String, limit: Int): List<GlobalOpenHistoryEntry> = read { tx ->
+        tx.query(
+            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE crate_id = ? ORDER BY opened_at DESC, id DESC LIMIT ?",
+            { it.text(crateId).intValue(limit.coerceIn(1, 100)) },
+            { it.toGlobalOpenHistoryEntry() },
+        )
+    }
+
+    override suspend fun upsertCrateAnchor(crateId: String, worldKey: String, x: Int, y: Int, z: Int) {
+        write { tx ->
+            tx.update(
+                tx.dialect().upsert(
+                    "crate_anchors",
+                    listOf("crate_id", "world_key", "x", "y", "z", "created_at"),
+                    listOf("world_key", "x", "y", "z"),
+                    listOf("crate_id"),
+                ),
+            ) { it.text(crateId).text(worldKey).intValue(x).intValue(y).intValue(z).time(tx.now()) }
+        }
+    }
+
+    override suspend fun getCrateAnchor(worldKey: String, x: Int, y: Int, z: Int): CrateAnchor? = read { tx ->
+        tx.queryOne(
+            "SELECT $ANCHOR_COLUMNS FROM crate_anchors WHERE world_key = ? AND x = ? AND y = ? AND z = ?",
+            { it.text(worldKey).intValue(x).intValue(y).intValue(z) },
+            { it.toCrateAnchor() },
+        ).orElse(null)
+    }
+
+    override suspend fun removeCrateAnchor(worldKey: String, x: Int, y: Int, z: Int): Boolean = write { tx ->
+        tx.update("DELETE FROM crate_anchors WHERE world_key = ? AND x = ? AND y = ? AND z = ?") {
+            it.text(worldKey).intValue(x).intValue(y).intValue(z)
+        } > 0
+    }
+
+    override suspend fun listCrateAnchors(): List<CrateAnchor> = read { tx ->
+        tx.query("SELECT $ANCHOR_COLUMNS FROM crate_anchors ORDER BY created_at, id", Tx.Binder.NONE) {
+            it.toCrateAnchor()
+        }
+    }
+
+    private suspend fun <T> read(work: (Tx) -> T): T = started().read(TxWork { work(it) }).await()
+
+    private suspend fun <T> write(work: (Tx) -> T): T =
+        withContext(NonCancellable) { started().async(TxWork { work(it) }).await() }
+
+    private fun started(): Storage = checkNotNull(storage) { "Slate's storage has not started" }
+
+    private fun Tx.count(sql: String, binder: Tx.Binder): Int =
+        queryOne(sql, binder) { it.long("opens") }.orElse(0L).toInt()
+
+    private fun Row.string(column: String): String = checkNotNull(text(column)) { "$column is NULL" }
+
+    private fun Row.int(column: String): Int = checkNotNull(intValue(column)) { "$column is NULL" }
+
+    private fun Row.long(column: String): Long = checkNotNull(integer(column)) { "$column is NULL" }
+
+    private fun Row.instant(column: String): Instant = checkNotNull(time(column)) { "$column is NULL" }
+
+    private fun Row.playerId(column: String): UUID = checkNotNull(uuid(column)) { "$column is NULL" }
+
+    private fun Row.toOpenOperation() = OpenOperation(
+        operationId = string("operation_id"),
+        requestId = text("request_id"),
+        uuid = playerId("uuid"),
+        crateId = string("crate_id"),
+        keyType = string("key_type").toKeyType(),
+        state = OpenOperationState.valueOf(string("state")),
+        prizeId = text("prize_id"),
+        errorMessage = text("error_message"),
+        createdAt = instant("created_at"),
+        updatedAt = instant("updated_at"),
+    )
+
+    private fun Row.toOpenHistoryEntry() = OpenHistoryEntry(
+        crateId = string("crate_id"),
+        prizeId = string("prize_id"),
+        prizeName = string("prize_name"),
+        keyType = string("key_type").toKeyType(),
+        openedAt = instant("opened_at"),
+    )
+
+    private fun Row.toGlobalOpenHistoryEntry() = GlobalOpenHistoryEntry(
+        uuid = playerId("uuid"),
+        crateId = string("crate_id"),
+        prizeId = string("prize_id"),
+        prizeName = string("prize_name"),
+        keyType = string("key_type").toKeyType(),
+        openedAt = instant("opened_at"),
+    )
+
+    private fun Row.toCrateAnchor() = CrateAnchor(
+        crateId = string("crate_id"),
+        worldKey = string("world_key"),
+        x = int("x"),
+        y = int("y"),
+        z = int("z"),
+    )
+
+    private val KeyType.serialized: String
+        get() = when (this) {
+            KeyType.Physical -> "PHYSICAL"
+            KeyType.Virtual -> "VIRTUAL"
+        }
+
+    private fun String.toKeyType(): KeyType = when (uppercase()) {
+        "PHYSICAL" -> KeyType.Physical
+        else -> KeyType.Virtual
+    }
+
+    companion object {
+        /** Slate's schema steps. Each has a script under `db/migration/<dialect>/` for SQLite, MySQL, MariaDB and PostgreSQL. */
+        val MIGRATIONS: List<Migration> = listOf(
+            Migration(1, "init"),
+            Migration(2, "anchors"),
+            Migration(3, "missing_core_tables"),
+            Migration(4, "open_operations"),
+            Migration(5, "open_operation_id_lengths"),
+            Migration(6, "open_log_indexes"),
+            Migration(7, "currency"),
+        )
+
+        /** How long [shutdown] waits for the database work already queued. */
+        val CLOSE_DRAIN: Duration = Duration.ofSeconds(10)
+
+        /**
+         * The reason [failure], a failure of [initialize], gives the server owner, as its message on one line, or
+         * null when [failure] is not a failure of the database or its settings. Those are a [StorageException] and a
+         * failure that is, or is caused by, an [SQLException], such as a statement the database refuses or a
+         * connection pool that cannot connect.
+         */
+        fun startFailureReason(failure: Throwable): String? {
+            val ofDatabase = failure is StorageException ||
+                generateSequence(failure) { it.cause }.take(MAX_CAUSE_DEPTH).any { it is SQLException }
+            if (!ofDatabase) return null
+            val message = failure.message?.takeIf { it.isNotBlank() } ?: return failure.javaClass.name
+            return message.lineSequence().map(String::trim).filter(String::isNotEmpty).joinToString(" ")
+        }
+
+        private const val MAX_CAUSE_DEPTH = 16
+
+        private val PLAYER_CRATE = listOf("uuid", "crate_id")
+        private val VIRTUAL_KEY_COLUMNS = listOf("uuid", "crate_id", "amount")
+
+        /** Adds a whole number to a stored key balance, held between 0 and [Int.MAX_VALUE]. */
+        private const val ADD_VIRTUAL_KEYS =
+            "UPDATE virtual_keys SET amount = CASE WHEN amount + ? < 0 THEN 0 " +
+                "WHEN amount + ? > ${Int.MAX_VALUE} THEN ${Int.MAX_VALUE} ELSE amount + ? END " +
+                "WHERE uuid = ? AND crate_id = ?"
+
+        private const val INSERT_STEP =
+            "INSERT INTO open_operation_steps (operation_id, state, message, created_at) VALUES (?, ?, ?, ?)"
+
+        private const val OPERATION_COLUMNS =
+            "operation_id, request_id, uuid, crate_id, key_type, state, prize_id, error_message, created_at, updated_at"
+
+        private const val OPEN_LOG_COLUMNS = "uuid, crate_id, prize_id, prize_name, key_type, opened_at"
+
+        private const val ANCHOR_COLUMNS = "crate_id, world_key, x, y, z"
+    }
+}

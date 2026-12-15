@@ -95,7 +95,7 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 
 ### Reliability, Testing, And Release Readiness
 
-- Add PostgreSQL integration coverage for migrations and `ExposedStorage`; SQLite is tested, but PostgreSQL is only represented by SQL/resources and shared Exposed mappings.
+- Run the `databaseTest` storage suites, which cover `TaffyStorage` on SQLite and, in Docker, on MySQL, MariaDB and PostgreSQL, in CI.
 - Add a real server smoke-test path for Paper/Purpur/Folia command registration and plugin startup, ideally CI-backed.
 - Add tests for pending reward claim edge cases: missing crate/prize, mixed deliverable and undeliverable queues, and command/message placeholder rendering on claim.
 - Add integration tests or explicit compatibility documentation for reflected external item providers.

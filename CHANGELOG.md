@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed reward command in `/slate audit` shows the command as configured, before `%player%` is replaced.
 - A pending prize that fails to deliver when claimed is logged, and a full inventory while delivering a prize from an opening is logged as a warning instead of an error.
 - `/slate key give`, `take` and `set` with `--physical` return 0 when the target is offline or the operation is `set`.
-- The plugin jar no longer bundles HikariCP or the SQLite and PostgreSQL drivers. Paper downloads HikariCP and the SQLite, PostgreSQL, MySQL and MariaDB drivers from its Maven Central mirror the first time it loads Slate, so that first start needs internet access. The jar shrinks from 28.5 MB to about 11 MB.
+- The plugin jar no longer bundles HikariCP or the SQLite and PostgreSQL drivers. Paper downloads HikariCP and the SQLite, PostgreSQL, MySQL and MariaDB drivers from its Maven Central mirror the first time it loads Slate, so that first start needs internet access. The jar shrinks from 28.5 MB to about 6 MB.
 - Scheduling runs through Taffy's `Scheduler` on Paper and Folia alike, and a scheduled task that throws is reported with Slate's other errors.
 - Shutdown runs every step even when one fails, in this order: the PlaceholderAPI expansion, open menus and their animations, crate displays, scheduled tasks, the running crate openings and pending prize claims, then storage. Shutdown refuses new openings and claims, and waits up to 5 seconds for the running ones to record their prizes before storage closes. A failing step is logged as a warning with its stack trace.
 - `SlateAPI.scheduler()` returns the copy of Taffy's `Scheduler` bundled in Slate, relocated under `so.alaz.slate.libs.taffy`, and `SlateAPI.globalDispatcher()` returns Slate's coroutine dispatcher for the global region thread, typed as the bundled kotlinx `CoroutineDispatcher` relocated under `so.alaz.slate.libs.kotlinx`. Another plugin cannot use either with its own copy of Taffy or kotlinx.
@@ -55,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/slate help` lists every `/slate` command the sender has the permission for, read from the registered commands each time it runs, so `/slate editor`, `crate create`, `clone`, `rename`, `get`, `set` and `unset`, `audit`, `backup`, `restore`, `pity` and the other commands it left out are listed. Each line starts with `/slate`, writes a required argument as `<name>` and the optional rest of a command in brackets, and shows the command's description from `messages.chat.help.commands`. The bundled help messages name `/slate help` in place of `/sla help`.
 - `/slate key`, `/slate pity` and the key manager menu's player prompt take a player as a UUID with dashes, the exact name of an online player or a name the server has cached. `/slate pity` also accepts a UUID and an online player the server has not cached, and suggests player names.
 - Player name suggestions list only the online players the sender can see.
+- Storage runs through Taffy's `taffy-storage`. SQLite runs in WAL mode, so `slate.db-wal` and `slate.db-shm` sit beside `slate.db` while the server runs. Before a schema update of a SQLite database that already holds tables, Slate copies the database to `backups/data-<version>-<time>.db` in its data folder and keeps the newest five copies. `/slate backup` and the admin panel's Create Backup tile still copy `slate.db` alone, so a backup taken while the server runs can lack the changes held in `slate.db-wal`, and `/slate restore` leaves `slate.db-wal` and `slate.db-shm` in place, so SQLite can apply changes made before the restore to the restored database.
+- A database that cannot be reached, cannot be brought up to date or does not start within 30 seconds stops Slate from enabling, with one line that names the reason. Any other failure of the start is logged with its stack trace.
+- Shutdown waits up to 10 seconds for the database work already queued, and logs a warning with the number of pieces of work that did not run when that time runs out.
 
 ### Removed
 
@@ -67,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ServerPlatform.current`, replaced by `ServerPlatform.of`, which names the platform from `Scheduler.mode()`.
 - `LocaleManager`, `MessageService` and `ComponentUtil`, with `SlateAPI.messageService()`, `SlatePlugin.localeManager` and `SlatePlugin.messageService`. `SlateAPI.messages()` returns the `SlateMessages` that replaces them.
 - `GuiText.raw`, `GuiText.loreBlock` and the `SlateGui.title` property. A `SlateGui` takes its title as a `GuiTitle`, rendered for the viewer when the menu opens, and `DisplayService` takes the function that renders a hologram line.
+- `ExposedStorage`, `DatabaseFactory`, `DatabaseFactoryResult`, `MigrationRunner`, the `so.alaz.slate.storage.Dialect` class and the table objects under `so.alaz.slate.storage.tables`, with the bundled Exposed library. `SlatePlugin.storageService` is a `TaffyStorage`, which implements `StorageService`.
 
 ### Fixed
 
@@ -74,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The debug command reads held item tags by their stored type.
 - The crate editor's notices after a change show their text instead of a message key.
 - The key count on the crate detail menu's Cannot Open tile closes its tags.
+- Giving a player virtual keys that would take the balance past 2147483647 keeps it at 2147483647 instead of setting it to 0.
 - The crate editor's title shows the crate name instead of `{crate}`.
 - A message that is empty in the locale file sends nothing instead of `broadcastPrefix` alone.
 - An opening, a pending prize claim or a crate interaction whose player leaves before Slate reaches the player's thread no longer waits for good. An opening that already chose its prize pays its currency grants and keeps its items and commands pending, also on Paper, where the items were given to the player who had left, and when the player has left and rejoined since.

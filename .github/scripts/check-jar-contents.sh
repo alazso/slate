@@ -28,6 +28,8 @@ forbidden_prefixes=(
   org/postgresql/
   com/mysql/
   org/mariadb/
+  org/jetbrains/exposed/
+  so/alaz/slate/libs/exposed/
 )
 
 # Entry names that may appear at most once.

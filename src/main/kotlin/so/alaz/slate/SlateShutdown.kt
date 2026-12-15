@@ -2,10 +2,8 @@ package so.alaz.slate
 
 import java.time.Duration
 import java.util.logging.Logger
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import so.alaz.slate.display.DisplayService
 import so.alaz.slate.gui.GuiService
 import so.alaz.slate.opening.OpeningPipeline
@@ -27,7 +25,8 @@ internal val SETTLE_WAIT: Duration = Duration.ofSeconds(5)
  *
  * Closing the menus ends every animation, and closing the scheduler fails every dispatch that has not started, so an
  * opening or claim waiting on either resumes. The openings and claims steps refuse new ones and wait up to
- * [settleWait], in all, for the running ones to record their prizes before storage closes.
+ * [settleWait], in all, for the running ones to record their prizes before storage closes. The storage step runs
+ * [StorageService.shutdown] on the calling thread.
  */
 internal fun shutDownSlate(
     logger: Logger,
@@ -66,13 +65,7 @@ internal fun shutDownSlate(
         }
     }
     storageService?.let { storage ->
-        step("close storage") {
-            runBlocking {
-                withTimeout(10.seconds) {
-                    storage.shutdown()
-                }
-            }
-        }
+        step("close storage") { runBlocking { storage.shutdown() } }
     }
     step("cancel the coroutine scope") { scope.cancel() }
 }
