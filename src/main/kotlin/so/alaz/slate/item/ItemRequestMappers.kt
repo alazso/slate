@@ -3,14 +3,12 @@ package so.alaz.slate.item
 import org.bukkit.Material
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.crate.CrateDefinition
-import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.PrizeItem
 
 fun PrizeItem.toItemBuildRequest(): ItemBuildRequest =
     ItemBuildRequest(
-        provider = adapter,
         material = material,
-        itemId = itemId,
+        customItem = customItem,
         serialized = serialized,
         amount = amount,
         overlay = ItemOverlay(
@@ -19,13 +17,12 @@ fun PrizeItem.toItemBuildRequest(): ItemBuildRequest =
         ),
     )
 
+/** The key item of a crate for a menu or display. A key whose custom item id is refused shows its material. */
 fun CrateDefinition.toKeyVisualBuildRequest(): ItemBuildRequest {
     val key = keyDefinition
-    val providerId = if (key.provider == KeyProvider.Vanilla) "vanilla" else key.provider.providerId
     return ItemBuildRequest(
-        provider = providerId,
         material = key.material.name,
-        itemId = key.providerItemId,
+        customItem = runCatching { key.customItem() }.getOrNull(),
         amount = 1,
         overlay = ItemOverlay(
             name = key.name.takeIf { it.isNotBlank() },
@@ -40,7 +37,6 @@ fun CrateDefinition.toKeyVisualBuildRequest(): ItemBuildRequest {
 fun CrateDefinition.toDisplayVisualBuildRequest(displayMaterial: Material): ItemBuildRequest {
     val key = keyDefinition
     return ItemBuildRequest(
-        provider = "vanilla",
         material = displayMaterial.name,
         amount = 1,
         overlay = ItemOverlay(

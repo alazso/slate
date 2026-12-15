@@ -1,14 +1,17 @@
 package so.alaz.slate.item
 
-import java.util.Optional
-import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.inventory.ItemStack
+import so.alaz.taffy.hooks.CustomItems
 
+/**
+ * The item of a reward, key or menu tile: a serialized stack when [serialized] is set and decodes, otherwise the
+ * custom item [customItem] names when it is set, otherwise [material] with an optional `x 3`, `* 3` or `:3` amount
+ * suffix.
+ */
 data class ItemBuildRequest(
-    val provider: String? = null,
     val material: String? = null,
-    val itemId: String? = null,
+    val customItem: CustomItemReference? = null,
     val serialized: String? = null,
     val amount: Int = 1,
     val overlay: ItemOverlay = ItemOverlay(),
@@ -23,28 +26,44 @@ data class ItemOverlay(
     val pdc: Map<String, String> = emptyMap(),
 )
 
-interface ItemProvider {
-    val id: String
-    fun isAvailable(): Boolean
-    fun build(request: ItemBuildRequest): ItemStack?
-}
+/**
+ * What [ItemFactory.buildOutcome] made of a request: the item, or none with [customItemMiss] set when the custom item
+ * plugin built none.
+ */
+data class ItemBuildOutcome(
+    val item: ItemStack?,
+    val customItemMiss: CustomItems.Built.Reason? = null,
+)
 
 /**
- * Canonical item construction entrypoint.
+ * Canonical item construction entrypoint. Custom items are built through [SlateCustomItems] on the calling thread, so
+ * a build of a custom item is called on the thread that owns the item.
  *
  * Runtime contract:
  * - Gameplay delivery paths should call [build].
  * - GUI/display visual-only paths should call [buildVisual] so they can fail over cleanly.
  */
 object ItemFactory {
-    fun build(request: ItemBuildRequest): ItemStack? {
-        val stack = deserialize(request.serialized) ?: run {
-            val provider = ItemProviderRegistry.resolve(request)
-            provider.build(request)
-        } ?: return null
+    fun build(request: ItemBuildRequest): ItemStack? = buildOutcome(request).item
+
+    /** Builds the item of [request] as [build] does, and says why a custom item was not built. */
+    fun buildOutcome(request: ItemBuildRequest): ItemBuildOutcome {
+        val decoded = request.serialized?.takeIf { it.isNotBlank() }?.let(ItemStackCodec::deserialize)
+        if (decoded != null) return finish(decoded, request)
+        val customItem = request.customItem
+        if (customItem != null) {
+            val built = SlateCustomItems.build(customItem)
+            val item = built.item() ?: return ItemBuildOutcome(null, built.reason())
+            item.amount = request.amount.coerceAtLeast(1)
+            return finish(item, request)
+        }
+        return vanilla(request)?.let { finish(it, request) } ?: ItemBuildOutcome(null)
+    }
+
+    private fun finish(stack: ItemStack, request: ItemBuildRequest): ItemBuildOutcome {
         stack.amount = stack.amount.coerceAtLeast(1)
         ItemOverlaySupport.applyItemOverlay(stack, request.overlay)
-        return stack
+        return ItemBuildOutcome(stack)
     }
 
     fun buildVisual(
@@ -58,50 +77,21 @@ object ItemFactory {
     fun canResolve(request: ItemBuildRequest): Boolean =
         build(request.copy(amount = 1)) != null
 
-    private fun deserialize(serialized: String?): ItemStack? {
-        if (serialized.isNullOrBlank()) return null
-        return ItemStackCodec.deserialize(serialized)
-    }
-}
-
-/**
- * Provider registry shared by reward delivery, key minting, and visual item resolution.
- */
-object ItemProviderRegistry {
-    private val providers: Map<String, ItemProvider> = listOf(
-        VanillaItemProvider,
-        NexoItemProvider,
-        CraftEngineItemProvider,
-        OraxenItemProvider,
-        ItemsAdderItemProvider,
-        MMOItemsItemProvider,
-    ).associateBy { it.id }
-
-    fun provider(id: String?): ItemProvider? {
-        val normalized = id?.trim()?.lowercase() ?: return null
-        return providers[normalized]
-    }
-
-    fun resolve(request: ItemBuildRequest): ItemProvider {
-        provider(request.provider)?.let { return it }
-        val itemId = request.itemId?.trim().orEmpty()
-        return when {
-            itemId.startsWith("nexo:", true) -> NexoItemProvider
-            itemId.startsWith("craftengine:", true) -> CraftEngineItemProvider
-            itemId.startsWith("oraxen:", true) -> OraxenItemProvider
-            itemId.startsWith("itemsadder:", true) -> ItemsAdderItemProvider
-            itemId.startsWith("mmoitems:", true) -> MMOItemsItemProvider
-            else -> VanillaItemProvider
+    /** Why the custom item [reference] names was not built, as one clause for a log line or a validation error. */
+    fun describeMiss(reference: CustomItemReference, reason: CustomItems.Built.Reason?): String {
+        val plugin = reference.plugin.plugin()
+        val why = when (reason) {
+            CustomItems.Built.Reason.PLUGIN_OFF -> "$plugin is not installed, not enabled or not visible to Slate"
+            CustomItems.Built.Reason.NOT_READY -> "$plugin is still loading its items"
+            CustomItems.Built.Reason.UNKNOWN_ID -> "$plugin has no item with that id"
+            CustomItems.Built.Reason.UNKNOWN_PLUGIN -> "no item plugin knows it"
+            CustomItems.Built.Reason.FAILED -> "$plugin failed to build it"
+            else -> "$plugin built no item"
         }
+        return "${reference.text} was not built: $why (${reason?.name ?: "NO_ITEM"})"
     }
-}
 
-object VanillaItemProvider : ItemProvider {
-    override val id: String = "vanilla"
-
-    override fun isAvailable(): Boolean = true
-
-    override fun build(request: ItemBuildRequest): ItemStack? {
+    private fun vanilla(request: ItemBuildRequest): ItemStack? {
         val raw = request.material?.trim().orEmpty()
         if (raw.isBlank()) return null
         val amountFromSuffix = parseAmountFromSuffix(raw)
@@ -124,112 +114,5 @@ object VanillaItemProvider : ItemProvider {
         }
 
         return null
-    }
-}
-
-object NexoItemProvider : ReflectionItemProvider(
-    id = "nexo",
-    pluginName = "Nexo",
-    itemIdPrefix = "nexo:",
-    classCandidates = listOf(
-        "com.nexomc.nexo.api.NexoItems",
-        "com.nexomc.nexo.api.items.NexoItems",
-    ),
-    methodCandidates = listOf("itemFromId", "itemFromIdentifier", "getItemById", "itemById"),
-)
-
-object CraftEngineItemProvider : ReflectionItemProvider(
-    id = "craftengine",
-    pluginName = "CraftEngine",
-    itemIdPrefix = "craftengine:",
-    classCandidates = listOf(
-        "net.momirealms.craftengine.bukkit.api.CraftEngineAPI",
-        "net.momirealms.craftengine.api.CraftEngineAPI",
-        "net.momirealms.craftengine.bukkit.CraftEngine",
-    ),
-    methodCandidates = listOf("itemById", "getItemById", "getItem", "buildItem", "createItem"),
-)
-
-object OraxenItemProvider : ReflectionItemProvider(
-    id = "oraxen",
-    pluginName = "Oraxen",
-    itemIdPrefix = "oraxen:",
-    classCandidates = listOf("io.th0rgal.oraxen.api.OraxenItems"),
-    methodCandidates = listOf("getItemById", "getItemStackById", "getItemStack"),
-)
-
-object ItemsAdderItemProvider : ReflectionItemProvider(
-    id = "itemsadder",
-    pluginName = "ItemsAdder",
-    itemIdPrefix = "itemsadder:",
-    classCandidates = listOf("dev.lone.itemsadder.api.CustomStack"),
-    methodCandidates = listOf("getInstance", "byItemStack", "getItemStack", "getItemStackByName"),
-)
-
-object MMOItemsItemProvider : ReflectionItemProvider(
-    id = "mmoitems",
-    pluginName = "MMOItems",
-    itemIdPrefix = "mmoitems:",
-    classCandidates = listOf("net.Indyuce.mmoitems.api.Type", "net.Indyuce.mmoitems.MMOItems"),
-    methodCandidates = listOf("getItem", "getItemById", "getItemStack"),
-)
-
-abstract class ReflectionItemProvider(
-    override val id: String,
-    private val pluginName: String,
-    private val itemIdPrefix: String,
-    private val classCandidates: List<String>,
-    private val methodCandidates: List<String>,
-) : ItemProvider {
-    override fun isAvailable(): Boolean = Bukkit.getPluginManager().getPlugin(pluginName)?.isEnabled == true
-
-    override fun build(request: ItemBuildRequest): ItemStack? {
-        if (!isAvailable()) return null
-        val itemId = request.itemId?.removePrefix(itemIdPrefix)?.trim().orEmpty()
-        if (itemId.isBlank()) return null
-        val raw = callProvider(itemId) ?: return null
-        val stack = unwrapToItemStack(raw) ?: return null
-        stack.amount = request.amount.coerceAtLeast(1)
-        return stack
-    }
-
-    private fun callProvider(itemId: String): Any? {
-        for (className in classCandidates) {
-            val clazz = runCatching { Class.forName(className) }.getOrNull() ?: continue
-            for (methodName in methodCandidates) {
-                val staticResult = clazz.methods.firstOrNull {
-                    it.name == methodName && it.parameterCount == 1 && java.lang.reflect.Modifier.isStatic(it.modifiers)
-                }?.let { runCatching { it.invoke(null, itemId) }.getOrNull() }
-                if (staticResult != null) return staticResult
-
-                val instance = clazz.methods.firstOrNull {
-                    it.name == "getInstance" && it.parameterCount == 0 && java.lang.reflect.Modifier.isStatic(it.modifiers)
-                }?.let { runCatching { it.invoke(null) }.getOrNull() } ?: continue
-
-                val result = clazz.methods.firstOrNull { it.name == methodName && it.parameterCount == 1 }
-                    ?.let { runCatching { it.invoke(instance, itemId) }.getOrNull() }
-                if (result != null) return result
-            }
-        }
-        return null
-    }
-
-    private fun unwrapToItemStack(raw: Any?): ItemStack? {
-        var current = raw ?: return null
-        repeat(6) {
-            when (current) {
-                is ItemStack -> return current.clone()
-                is Optional<*> -> {
-                    current = current.orElse(null) ?: return null
-                    return@repeat
-                }
-            }
-            val accessor = listOf("build", "buildItemStack", "getItemStack", "itemStack", "toItemStack")
-                .firstNotNullOfOrNull { name ->
-                    current.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 0 }
-                } ?: return null
-            current = runCatching { accessor.invoke(current) }.getOrNull() ?: return null
-        }
-        return current as? ItemStack
     }
 }

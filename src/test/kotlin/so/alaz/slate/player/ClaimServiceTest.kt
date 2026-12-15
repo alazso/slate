@@ -89,7 +89,7 @@ class ClaimServiceTest {
         val crate = stubCrate("vault", "reward")
         every { crateManager.byId("vault") } returns crate
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(mockk<ItemStack>(relaxed = true))
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
 
         val service = ClaimService(storage, crateManager, FakeDispatcher())
         val summary = service.claimPending(player)
@@ -106,7 +106,7 @@ class ClaimServiceTest {
         val crate = stubCrate("vault", "reward")
         every { crateManager.byId("vault") } returns crate
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(oneItem())
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(oneItem())
         every { inventory.storageContents } returns Array<ItemStack?>(STORAGE_SLOTS) { fullStack() }
 
         val service = ClaimService(storage, crateManager, FakeDispatcher())
@@ -126,7 +126,7 @@ class ClaimServiceTest {
         val crate = stubCrate("vault", "reward", commands = listOf("give %player% diamond"))
         every { crateManager.byId("vault") } returns crate
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(oneItem())
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(oneItem())
         every { inventory.addItem(*anyVararg()) } returns hashMapOf(0 to oneItem())
 
         val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
@@ -153,8 +153,8 @@ class ClaimServiceTest {
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
         val diamonds = fullStack()
         val emeralds = fullStack()
-        every { ItemUtil.expandPrizeItem(match { it.material == "DIAMOND" }) } returns listOf(diamonds)
-        every { ItemUtil.expandPrizeItem(match { it.material == "EMERALD" }) } returns listOf(emeralds)
+        every { ItemUtil.expandPrizeItem(match { it.material == "DIAMOND" }, any()) } returns listOf(diamonds)
+        every { ItemUtil.expandPrizeItem(match { it.material == "EMERALD" }, any()) } returns listOf(emeralds)
         val partialDiamonds = mockk<ItemStack>(relaxed = true)
         every { partialDiamonds.amount } returns 60
         every { partialDiamonds.maxStackSize } returns 64
@@ -200,7 +200,7 @@ class ClaimServiceTest {
             PendingPrize("vault", "reward", java.time.Instant.now()),
             PendingPrize("missing", "p", java.time.Instant.now()),
         )
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(mockk<ItemStack>(relaxed = true))
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
 
         val service = ClaimService(storage, crateManager, FakeDispatcher())
         val summary = service.claimPending(player)
@@ -218,7 +218,7 @@ class ClaimServiceTest {
         val crate = stubCrate("vault", "reward", commands = listOf("give %player% diamond"))
         every { crateManager.byId("vault") } returns crate
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(mockk<ItemStack>(relaxed = true))
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         every { Bukkit.dispatchCommand(any(), any()) } returns false
 
         val service = ClaimService(storage, crateManager, FakeDispatcher())
@@ -238,7 +238,7 @@ class ClaimServiceTest {
         val crate = stubCrate("vault", "reward", commands = listOf("give %player% diamond"))
         every { crateManager.byId("vault") } returns crate
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(mockk<ItemStack>(relaxed = true))
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         val dispatcher = FakeDispatcher()
         dispatcher.refuse()
 
@@ -276,7 +276,7 @@ class ClaimServiceTest {
         val crate = stubCrate("vault", "reward")
         every { crateManager.byId("vault") } returns crate
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(mockk<ItemStack>(relaxed = true))
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         val dispatcher = FakeDispatcher()
         dispatcher.hold()
         val service = ClaimService(storage, crateManager, dispatcher)
@@ -309,7 +309,7 @@ class ClaimServiceTest {
             PendingPrize("chest", "bonus", java.time.Instant.now()),
         )
         coEvery { storage.clearPendingPrizes(playerId) } coAnswers { yield() }
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(mockk<ItemStack>(relaxed = true))
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         val dispatcher = FakeDispatcher()
         dispatcher.hold()
         val service = ClaimService(storage, crateManager, dispatcher)

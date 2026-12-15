@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
@@ -58,6 +59,44 @@ class RewardMutationSupportTest {
         assertEquals(listOf("<green>won</green>"), yaml.getStringList("prizes.reward-a.messages"))
         val itemMap = yaml.getMapList("prizes.reward-a.items").firstOrNull().orEmpty()
         assertEquals("DIAMOND", itemMap["material"])
+    }
+
+    @Test
+    fun `fromYaml names the items list of a prize whose custom item is refused`() {
+        val yaml = YamlConfiguration()
+        yaml.set("prizes.reward-a.weight", 1)
+        yaml.set("prizes.reward-a.items", listOf(mapOf("itemId" to "craftengine:topaz")))
+
+        val refused = assertThrows<RewardMutationSupport.RefusedItemsException> { RewardMutationSupport.fromYaml(yaml) }
+
+        assertEquals("prizes.reward-a.items", refused.path)
+        assertTrue(refused.message.orEmpty().contains("craftengine:<namespace>:<id>"), refused.message)
+    }
+
+    @Test
+    fun `an itemId that names no custom item is written back unchanged`() {
+        val yaml = YamlConfiguration()
+        yaml.set(
+            "prizes.reward-a.items",
+            listOf(
+                mapOf("material" to "DIAMOND", "itemId" to "gems:ruby"),
+                mapOf("adapter" to "vanilla", "material" to "EMERALD", "itemId" to "nexo:ruby"),
+                mapOf("material" to "STONE", "itemId" to "nexo:ruby"),
+            ),
+        )
+        val state = RewardMutationSupport.fromYaml(yaml)
+
+        val written = YamlConfiguration()
+        RewardMutationSupport.writeToYaml(state, written)
+
+        val items = written.getMapList("prizes.reward-a.items")
+        assertEquals("gems:ruby", items[0]["itemId"])
+        assertFalse(items[0].containsKey("adapter"))
+        assertEquals("vanilla", items[1]["adapter"])
+        assertEquals("nexo:ruby", items[1]["itemId"])
+        assertFalse(items[2].containsKey("adapter"))
+        assertEquals("nexo:ruby", items[2]["itemId"])
+        assertEquals(state.rewards, RewardMutationSupport.fromYaml(written).rewards)
     }
 
     private fun weightedCrate(): CrateDefinition =

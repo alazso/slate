@@ -7,7 +7,7 @@ Modern crate plugin foundation for Paper 26.1+.
 - Folia/Paper/Purpur-aware scheduling through Taffy's `Scheduler` for world/entity-sensitive operations.
 - Open operation ledger persisted in SQL (`open_operations`, `open_operation_steps`) for retry-safe tracking.
 - SQL is the authoritative state store; concurrent opens by the same player on the same crate are serialized with a local lock.
-- Reward items support adapter-based resolution (`vanilla`, `nexo`, `craftengine`, `oraxen`, `itemsadder`, `mmoitems`) with metadata/PDC overlays.
+- Reward items name a custom item as `itemId: <plugin>:<id>`: `nexo:<id>`, `itemsadder:<namespace>:<id>` (or `ia:`), `oraxen:<id>`, `craftengine:<namespace>:<id>`, `mmoitems:<TYPE>:<ID>` or `hdb:<id>`, built through Taffy's `CustomItems` with metadata/PDC overlays. An `adapter` field naming the plugin beside the plugin's own `itemId` is read the same way.
 - Physical key providers support `vanilla`, `nexo`, `craftengine`, and `itemsadder`.
 - Preview/menu/animation/display visuals now use provider-aware item resolution with deterministic fallback materials.
 - Crate lifecycle and eligibility checks support stateful crates (`active`, `disabled`, `hidden`, `archived`, `seasonal`), additive per-crate permissions, and optional WorldGuard-backed region constraints.

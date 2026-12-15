@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeItem
+import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.item.ItemFactory
 
 class AnimationItemFactoryTest {
@@ -23,8 +24,7 @@ class AnimationItemFactoryTest {
             broadcastMessage = "",
             items = listOf(
                 PrizeItem(
-                    adapter = "itemsadder",
-                    itemId = "itemsadder:cosmetics/astral_hook",
+                    customItem = CustomItemReference.parse("itemsadder:cosmetics/astral_hook"),
                 ),
             ),
             commands = emptyList(),

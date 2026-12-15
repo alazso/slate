@@ -18,7 +18,8 @@ import so.alaz.slate.config.SlotRangeParser
 import so.alaz.slate.config.ValidationResult
 import so.alaz.slate.display.CrateDisplayConfig
 import so.alaz.slate.display.CrateItemDisplayConfig
-import so.alaz.slate.key.providers.PhysicalKeyProviderRegistry
+import so.alaz.slate.item.InvalidItemReferenceException
+import so.alaz.slate.key.KeyItems
 import so.alaz.slate.probability.SelectionDefinition
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
@@ -177,8 +178,8 @@ class CrateManager(
 
     /**
      * Validates and parses one crate file. A file that fails throws [ConfigLoadException] with the reasons joined by
-     * `; `. A [RuntimeException] other than [CrateConfigException] from the validator or the parser is also logged with
-     * its stack trace and reported under `reload`.
+     * `; `. A [RuntimeException] other than [CrateConfigException] and [InvalidItemReferenceException] from the
+     * validator or the parser is also logged with its stack trace and reported under `reload`.
      */
     private fun parseFile(
         file: File,
@@ -194,6 +195,8 @@ class CrateManager(
             }
             parseCrate(id, yaml)
         } catch (failure: CrateConfigException) {
+            throw ConfigLoadException(failure.message.orEmpty())
+        } catch (failure: InvalidItemReferenceException) {
             throw ConfigLoadException(failure.message.orEmpty())
         } catch (failure: RuntimeException) {
             LogUtil.error("reload", "Failed to load crate file ${file.path}", failure)
@@ -231,7 +234,7 @@ class CrateManager(
                 chance = (yaml.get("$path.chance") as? Number)?.toDouble(),
                 broadcast = yaml.getBoolean("$path.broadcast", false),
                 broadcastMessage = yaml.getString("$path.broadcastMessage", "").orEmpty(),
-                items = parsePrizeItems(yaml.getList("$path.items")),
+                items = PrizeItems.parse(yaml.getList("$path.items")),
                 commands = yaml.getStringList("$path.commands"),
                 messages = yaml.getStringList("$path.messages"),
                 grants = parsePrizeGrants(yaml.getMapList("$path.grants")),
@@ -286,7 +289,7 @@ class CrateManager(
             selection = selection,
             display = parseDisplayConfig(yaml),
         )
-        PhysicalKeyProviderRegistry.validate(crate)?.let { message ->
+        KeyItems.validate(crate)?.let { message ->
             throw CrateConfigException(message)
         }
         return crate
@@ -418,43 +421,6 @@ class CrateManager(
                 else -> setOf(normalized, namespaced)
             }
         }.toSet()
-    }
-
-    private fun parsePrizeItems(raw: List<*>?): List<PrizeItem> {
-        if (raw.isNullOrEmpty()) return emptyList()
-        return raw.mapNotNull { entry ->
-            when (entry) {
-                is String -> PrizeItem(material = entry, amount = 1)
-                is Map<*, *> -> {
-                    val material = (entry["material"] as? String).orEmpty()
-                    val amount = (entry["amount"] as? Number)?.toInt() ?: 1
-                    val adapter = entry["adapter"] as? String
-                    val itemId = entry["itemId"] as? String
-                    val serialized = entry["serialized"] as? String
-                    val customModelData = (entry["customModelData"] as? List<*>)?.mapNotNull { (it as? Number)?.toFloat() }.orEmpty()
-                    val pdcRaw = entry["pdc"] as? Map<*, *>
-                    val pdc = pdcRaw?.entries
-                        ?.mapNotNull { (k, v) ->
-                            val key = k as? String ?: return@mapNotNull null
-                            val value = v?.toString() ?: return@mapNotNull null
-                            key to value
-                        }
-                        ?.toMap()
-                        .orEmpty()
-                    PrizeItem(
-                        material = material,
-                        amount = amount,
-                        adapter = adapter,
-                        itemId = itemId,
-                        serialized = serialized,
-                        customModelData = customModelData,
-                        pdc = pdc,
-                    )
-                }
-
-                else -> null
-            }
-        }
     }
 
     private fun parseCrateCosts(raw: List<Map<*, *>>): List<CrateCost> =

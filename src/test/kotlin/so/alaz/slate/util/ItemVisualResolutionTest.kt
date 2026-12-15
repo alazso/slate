@@ -14,6 +14,7 @@ import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeItem
+import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForCrateKey
@@ -30,15 +31,13 @@ class ItemVisualResolutionTest {
             every { ItemFactory.buildVisual(capture(request), Material.CHEST) } returns visualItem
             val stack = ItemFactory.visualStackForPrizeItem(
                 PrizeItem(
-                    adapter = "itemsadder",
-                    itemId = "itemsadder:cosmetics/astral_hook",
+                    customItem = CustomItemReference.parse("itemsadder:cosmetics/astral_hook"),
                     amount = 2,
                 ),
             )
 
             assertEquals(Material.DIAMOND, stack.type)
-            assertEquals("itemsadder", request.captured.provider)
-            assertEquals("itemsadder:cosmetics/astral_hook", request.captured.itemId)
+            assertEquals("itemsadder:cosmetics/astral_hook", request.captured.customItem?.text)
         } finally {
             unmockkObject(ItemFactory)
         }
@@ -55,8 +54,7 @@ class ItemVisualResolutionTest {
             val stack = ItemFactory.visualStackForCrateKey(crateWithProvider(KeyProvider.ItemsAdder), Material.CHEST)
 
             assertEquals(Material.EMERALD, stack.type)
-            assertEquals("itemsadder", request.captured.provider)
-            assertEquals("itemsadder:keys/visual", request.captured.itemId)
+            assertEquals("itemsadder:keys/visual", request.captured.customItem?.text)
         } finally {
             unmockkObject(ItemFactory)
         }

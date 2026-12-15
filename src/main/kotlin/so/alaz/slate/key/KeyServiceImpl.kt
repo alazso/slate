@@ -4,10 +4,8 @@ import java.util.UUID
 import kotlinx.coroutines.withContext
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
-import so.alaz.slate.crate.CrateConfigException
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
-import so.alaz.slate.key.providers.PhysicalKeyProviderRegistry
 import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.storage.StorageService
 
@@ -56,22 +54,13 @@ class KeyServiceImpl(
 
     override suspend fun givePhysicalKeys(player: Player, crate: CrateDefinition, amount: Int): Int = withContext(globalDispatcher) {
         if (amount <= 0) return@withContext 0
-        val provider = PhysicalKeyProviderRegistry.providerFor(crate)
-        if (!provider.isAvailable()) {
-            throw CrateConfigException("Key provider '${crate.keyDefinition.provider}' is not available")
-        }
-        val sample = provider.mint(crate, 1)
-            ?: throw CrateConfigException("Provider '${crate.keyDefinition.provider}' cannot mint key for crate '${crate.id}'")
+        val sample = KeyItems.mint(crate, 1)
         val maxStack = sample.type.maxStackSize.coerceAtLeast(1)
         var remaining = amount
         val stacks = mutableListOf<ItemStack>()
         while (remaining > 0) {
             val take = minOf(remaining, maxStack)
-            val minted = provider.mint(crate, take)
-                ?: throw CrateConfigException(
-                    "Provider '${crate.keyDefinition.provider}' cannot mint item '${crate.keyDefinition.providerItemId}' for crate '${crate.id}'",
-                )
-            stacks += PhysicalKeyUtil.markAsKey(minted, crate)
+            stacks += PhysicalKeyUtil.markAsKey(KeyItems.mint(crate, take), crate)
             remaining -= take
         }
         val overflow = player.inventory.addItem(*stacks.toTypedArray())

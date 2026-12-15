@@ -13,9 +13,14 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import so.alaz.slate.crate.PrizeItem
+import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.item.ItemOverlay
 import so.alaz.slate.item.ItemOverlaySupport
 import so.alaz.slate.item.ItemStackCodec
+import so.alaz.slate.item.SlateCustomItems
+import so.alaz.taffy.hooks.CustomItems
 
 class ItemUtilTest {
     @Test
@@ -93,5 +98,31 @@ class ItemUtilTest {
     fun `deserialize itemstack returns null for invalid payload`() {
         val decoded = ItemStackCodec.deserialize("not-valid-base64")
         assertEquals(null, decoded)
+    }
+
+    @Test
+    fun `a custom prize item that is not built names the item, the reason and the prize`() {
+        val items = mockk<CustomItems>()
+        every { items.build("nexo:ruby") } returns CustomItems.Built(null, CustomItems.Built.Reason.NOT_READY)
+        SlateCustomItems.hold(items)
+        try {
+            val refused = assertThrows<IllegalStateException> {
+                ItemUtil.expandPrizeItem(PrizeItem(customItem = CustomItemReference.parse("nexo:ruby")), "gem")
+            }
+
+            assertEquals(
+                "Prize item nexo:ruby was not built: Nexo is still loading its items (NOT_READY) in prize 'gem'",
+                refused.message,
+            )
+        } finally {
+            SlateCustomItems.hold(null)
+        }
+    }
+
+    @Test
+    fun `a vanilla prize item that is not built names its material and the prize`() {
+        val refused = assertThrows<IllegalStateException> { ItemUtil.expandPrizeItem(PrizeItem(material = " "), "gem") }
+
+        assertEquals("Invalid prize item ' ' in prize 'gem'", refused.message)
     }
 }

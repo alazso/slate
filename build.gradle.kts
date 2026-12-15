@@ -34,6 +34,7 @@ dependencies {
     implementation(alaz.taffy.platform)
     implementation(alaz.taffy.config)
     implementation(alaz.taffy.storage)
+    implementation(alaz.taffy.hooks)
     implementation(libs.kotlin.coroutines.core)
     compileOnly(alaz.hikari)
     compileOnly(alaz.placeholderapi)

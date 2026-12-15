@@ -15,11 +15,10 @@ import org.bukkit.persistence.PersistentDataType
 import so.alaz.slate.SlateKeys
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
-import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemFactory
-import so.alaz.slate.item.ItemOverlay
-import so.alaz.slate.item.ItemProviderRegistry
+import so.alaz.slate.item.SlateCustomItems
+import so.alaz.slate.item.toItemBuildRequest
 import so.alaz.slate.key.PhysicalKeyUtil
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
@@ -478,55 +477,24 @@ object DebugCommand {
         return Command.SINGLE_SUCCESS
     }
 
-    private fun itemProviderStates(): String {
-        val providers = listOf("vanilla", "nexo", "craftengine", "oraxen", "itemsadder", "mmoitems")
-        return providers.joinToString(", ") { providerId ->
-            val provider = ItemProviderRegistry.provider(providerId)
-            val state = when {
-                provider == null -> "missing"
-                provider.isAvailable() -> "ready"
-                else -> "unavailable"
-            }
-            "$providerId=$state"
-        }
-    }
+    private fun itemProviderStates(): String =
+        SlateCustomItems.statuses()
+            .joinToString(", ") { status -> "${status.plugin()}=${status.state().name.lowercase()}" }
+            .ifBlank { "none" }
 
     private fun resolverProbeStates(): String {
         val crateManager = SlateAPI.crateManager() ?: return "crate-manager=unavailable"
         val crates = crateManager.all()
-        val keyTargets = crates.filter {
-            it.keyDefinition.provider != KeyProvider.Vanilla && !it.keyDefinition.providerItemId.isNullOrBlank()
-        }
-        val keyResolvable = keyTargets.count { crate ->
-            ItemFactory.canResolve(
-                ItemBuildRequest(
-                    provider = crate.keyDefinition.provider.providerId,
-                    material = crate.keyDefinition.material.name,
-                    itemId = crate.keyDefinition.providerItemId,
-                    amount = 1,
-                ),
-            )
+        val keyTargets = crates.mapNotNull { crate -> runCatching { crate.keyDefinition.customItem() }.getOrNull() }
+        val keyResolvable = keyTargets.count { customItem ->
+            ItemFactory.canResolve(ItemBuildRequest(customItem = customItem, amount = 1))
         }
 
         val rewardTargets = crates
             .flatMap { it.prizes }
             .flatMap { it.items }
-            .filter { !it.serialized.isNullOrBlank() || !it.itemId.isNullOrBlank() || !it.adapter.isNullOrBlank() }
-        val rewardResolvable = rewardTargets.count { reward ->
-            ItemFactory.canResolve(
-                ItemBuildRequest(
-                    provider = reward.adapter,
-                    material = reward.material,
-                    itemId = reward.itemId,
-                    serialized = reward.serialized,
-                    amount = 1,
-                    overlay = ItemOverlay(
-                        customModelData = reward.customModelData,
-                        pdc = reward.pdc,
-                    ),
-                ),
-            )
-        }
+            .filter { !it.serialized.isNullOrBlank() || it.customItem != null }
+        val rewardResolvable = rewardTargets.count { reward -> ItemFactory.canResolve(reward.toItemBuildRequest()) }
 
         return "keys=$keyResolvable/${keyTargets.size}, rewards=$rewardResolvable/${rewardTargets.size}"
     }

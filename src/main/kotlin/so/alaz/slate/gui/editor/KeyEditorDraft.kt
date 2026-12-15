@@ -4,6 +4,7 @@ import org.bukkit.Material
 import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.KeyProvider
+import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemOverlay
 
@@ -35,9 +36,10 @@ internal data class KeyEditorDraft(
 
     fun toBuildRequest(includeTextOverlay: Boolean): ItemBuildRequest =
         ItemBuildRequest(
-            provider = if (provider == KeyProvider.Vanilla) "vanilla" else provider.providerId,
             material = material.name,
-            itemId = providerItemId,
+            customItem = provider.plugin?.let { plugin ->
+                runCatching { CustomItemReference.of(plugin, providerItemId.orEmpty()) }.getOrNull()
+            },
             amount = 1,
             overlay = ItemOverlay(
                 name = name.takeIf { includeTextOverlay && it.isNotBlank() },

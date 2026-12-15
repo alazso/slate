@@ -2,8 +2,6 @@ package so.alaz.slate.crate
 
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.unmockkObject
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.logging.Logger
@@ -21,7 +19,6 @@ import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.display.DisplayFactory
-import so.alaz.slate.item.ItemsAdderItemProvider
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.Durations
 import so.alaz.taffy.platform.ErrorReports
@@ -405,8 +402,6 @@ class CrateManagerReloadTest {
         val reported = CopyOnWriteArrayList<String>()
         val reports = ErrorReports().apply { install { source, _ -> reported += source } }
         LogUtil.init(Logger.getAnonymousLogger().apply { useParentHandlers = false }, reports)
-        mockkObject(ItemsAdderItemProvider)
-        every { ItemsAdderItemProvider.isAvailable() } returns false
         try {
             val plugin = mockk<JavaPlugin>()
             every { plugin.dataFolder } returns tempDir.toFile()
@@ -424,10 +419,14 @@ class CrateManagerReloadTest {
 
             assertEquals(1, summary.filesFailed)
             val details = summary.fileOutcomes[crateFile.path]?.details.orEmpty()
-            assertTrue(details.contains("is not available for crate 'alpha'")) { details }
+            assertTrue(
+                details.contains(
+                    "key.providerItemId of crate 'alpha': itemsadder:keys/alpha was not built: " +
+                        "ItemsAdder is not installed, not enabled or not visible to Slate (PLUGIN_OFF)",
+                ),
+            ) { details }
             assertEquals(emptyList<String>(), reported.toList())
         } finally {
-            unmockkObject(ItemsAdderItemProvider)
             LogUtil.init(Logger.getLogger("Slate"), ErrorReports().apply { clear() })
         }
     }

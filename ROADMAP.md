@@ -12,8 +12,8 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 - Crate YAML loading with validation, filename-derived ids, optional recursive scanning, and last-known-good retention on reload failures.
 - Persistent SQLite, MySQL, MariaDB and PostgreSQL storage, selected by `database.type` in `config.yml`, for virtual keys, pity, cooldowns, open logs, pending prizes, crate anchors, and open-operation audit records.
 - Dialect-specific SQL migrations `V1` to `V7` for SQLite, MySQL, MariaDB and PostgreSQL. The first start on a SQLite or PostgreSQL database of 0.6.0 or earlier takes over its `slate_schema_version` table, keeping every row, and refuses a database that lacks a table or column of the schema version that table records.
-- Virtual keys and physical Slate keys, including strict PDC matching, amount-aware key counting for multi-key crates, and vanilla/Nexo/CraftEngine physical key provider support.
-- Reward item delivery for vanilla and reflected external providers: Nexo, CraftEngine, Oraxen, ItemsAdder, and MMOItems.
+- Virtual keys and physical Slate keys, including strict PDC matching, amount-aware key counting for multi-key crates, and physical keys made of a vanilla item or a Nexo, ItemsAdder or CraftEngine item.
+- Reward item delivery for vanilla items, and for Nexo, ItemsAdder, Oraxen, CraftEngine, MMOItems and HeadDatabase items built through Taffy CustomItems.
 - Opening pipeline with idempotent operation records, fresh per-command batch request ids, amount-aware key consumption/failure reasons, cooldown/max-pulls/world checks, events, pity handling, item/command/message delivery, pending-prize queueing, and open history logging.
 - Player commands for crate list, preview, open, claim, locate, history, pity, and key balances.
 - Admin commands for help, health, version, reload, key mutation, anchor set/remove/list, probability inspection and mutation, debug utilities, audit listing, backup, restore, and pity management.
@@ -98,6 +98,6 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 
 - Add a real server smoke-test path for Paper/Purpur/Folia command registration and plugin startup, ideally CI-backed.
 - Add tests for pending reward claim edge cases: missing crate/prize, mixed deliverable and undeliverable queues, and command/message placeholder rendering on claim.
-- Add integration tests or explicit compatibility documentation for reflected external item providers.
+- Add integration tests or explicit compatibility documentation for the custom item plugins built through Taffy CustomItems.
 - Define public API stability for `SlateAPI`, events, and storage-facing contracts before other plugins depend on them.
 - Define release readiness: minimum supported Paper/Purpur/Folia versions, CI matrix, manual smoke checklist, and compatibility policy for optional item-provider integrations.

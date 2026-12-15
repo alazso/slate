@@ -189,7 +189,7 @@ class OpeningPipelineTest {
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
         coEvery { pityTracker.increment(any(), any()) } returns 1
         coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(mockk<ItemStack>(relaxed = true))
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -408,7 +408,7 @@ class OpeningPipelineTest {
         val prize = crate.prizes.single()
         val playerId = player.uniqueId
 
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(oneItem())
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(oneItem())
         fillInventory()
         coEvery { storage.getCooldown(any(), any()) } returns null
         coEvery { storage.countOpens(any(), any()) } returns 0
@@ -460,8 +460,8 @@ class OpeningPipelineTest {
         val playerId = player.uniqueId
         val storage = mockk<StorageService>(relaxed = true)
         val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher()) {}
-        every { ItemUtil.expandPrizeItem(match { it.material == "DIAMOND" }) } returns listOf(diamonds)
-        every { ItemUtil.expandPrizeItem(match { it.material == "EMERALD" }) } returns listOf(emeralds)
+        every { ItemUtil.expandPrizeItem(match { it.material == "DIAMOND" }, any()) } returns listOf(diamonds)
+        every { ItemUtil.expandPrizeItem(match { it.material == "EMERALD" }, any()) } returns listOf(emeralds)
         fillInventory(emptySlots = 1)
 
         val result = pipeline.execute(player, crate, KeyType.Virtual)
@@ -680,8 +680,11 @@ class OpeningPipelineTest {
     fun `a prize kept pending because a prize item is invalid pays each grant once and not again when claimed`() = runTest {
         assertKeptPendingPaysGrantsOnce(
             prize = itemPrize().copy(grants = twoGrants()),
-            failPlayerStep = { every { ItemUtil.expandPrizeItem(any()) } returns null },
-            fixPlayerStep = { every { ItemUtil.expandPrizeItem(any()) } returns listOf(oneItem()) },
+            failPlayerStep = {
+                every { ItemUtil.expandPrizeItem(any(), any()) } throws
+                    IllegalStateException("Invalid prize item 'DIAMOND' in prize 'p-item'")
+            },
+            fixPlayerStep = { every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(oneItem()) },
         )
 
         assertEquals(listOf("opening"), reported.map { it.first })
@@ -801,7 +804,7 @@ class OpeningPipelineTest {
         val keyService = mockk<KeyService>()
         val prizeEngine = mockk<PrizeEngine>()
         val pityTracker = mockk<PityTracker>()
-        every { ItemUtil.expandPrizeItem(any()) } returns listOf(oneItem())
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(oneItem())
         coEvery { storage.getCooldown(any(), any()) } returns null
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys

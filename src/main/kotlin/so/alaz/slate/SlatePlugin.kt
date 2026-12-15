@@ -28,6 +28,7 @@ import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.PlayerCrateQueryService
 import so.alaz.slate.gui.GuiService
+import so.alaz.slate.item.SlateCustomItems
 import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.prize.PrizeEngineImpl
@@ -138,6 +139,7 @@ class SlatePlugin : JavaPlugin() {
             ServicePriority.Normal,
         )
 
+        SlateCustomItems.detect(this, errorReports)
         crateManager = CrateManager(this, ConfigValidator()) { configManager.current }
         crateEligibilityService = CrateEligibilityService(WorldGuardRegionAccessService())
         keyService = KeyServiceImpl(crateManager, storageService, globalDispatcher)
@@ -225,6 +227,7 @@ class SlatePlugin : JavaPlugin() {
             scheduler = if (this::scheduler.isInitialized) scheduler else null,
             openingPipeline = if (this::openingPipeline.isInitialized) openingPipeline else null,
             claimService = if (this::claimService.isInitialized) claimService else null,
+            closeCustomItems = SlateCustomItems::close,
             storageService = if (this::storageService.isInitialized) storageService else null,
             scope = supervisorJob,
         )

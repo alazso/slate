@@ -228,6 +228,104 @@ class ConfigValidatorTest {
     }
 
     @Test
+    fun `a craftengine key id without a namespace is a load error naming the expected form`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.provider", "craftengine")
+        yaml.set("key.providerItemId", "topaz")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "key.providerItemId" }
+        assertEquals(
+            "key.providerItemId: 'craftengine:topaz' has no namespace; expected craftengine:<namespace>:<id>, " +
+                "such as craftengine:default:topaz",
+            error.message,
+        )
+    }
+
+    @Test
+    fun `a craftengine key id with a namespace passes`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.provider", "craftengine")
+        yaml.set("key.providerItemId", "craftengine:default:topaz")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.errors.none { it.keyPath.startsWith("key.") }, result.errors.toString())
+    }
+
+    @Test
+    fun `a reward craftengine id without a namespace is a load error naming the expected form`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("prizes.p1.items", listOf(mapOf("adapter" to "craftengine", "itemId" to "topaz")))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].itemId" }
+        assertTrue(error.message.contains("craftengine:<namespace>:<id>"), error.message)
+        assertTrue(result.errors.none { it.keyPath == "prizes.p1.items[0]" }, result.errors.toString())
+    }
+
+    @Test
+    fun `a reward mmoitems id without a type is a load error naming the expected form`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("prizes.p1.items", listOf(mapOf("itemId" to "mmoitems:CUTLASS")))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].itemId" }
+        assertEquals(
+            "prizes.p1.items[0].itemId: 'mmoitems:CUTLASS' has no item type; expected mmoitems:<TYPE>:<ID>, " +
+                "such as mmoitems:SWORD:CUTLASS",
+            error.message,
+        )
+    }
+
+    @Test
+    fun `reward items of every plugin in either form pass`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set(
+            "prizes.p1.items",
+            listOf(
+                mapOf("itemId" to "nexo:ruby"),
+                mapOf("itemId" to "ia:gems:ruby"),
+                mapOf("adapter" to "itemsadder", "itemId" to "gems:ruby"),
+                mapOf("itemId" to "oraxen:ruby"),
+                mapOf("adapter" to "craftengine", "itemId" to "default:topaz"),
+                mapOf("itemId" to "mmoitems:SWORD:CUTLASS"),
+                mapOf("itemId" to "hdb:1234"),
+            ),
+        )
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.errors.none { it.keyPath.startsWith("prizes.p1.items") }, result.errors.toString())
+    }
+
+    @Test
+    fun `a reward adapter that names no item plugin is an error under the adapter key path`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("prizes.p1.items", listOf(mapOf("adapter" to "mythic", "itemId" to "ruby")))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].adapter" }
+        assertTrue(error.message.contains("'mythic' names no item plugin"), error.message)
+        assertTrue(result.errors.none { it.keyPath == "prizes.p1.items[0].itemId" }, result.errors.toString())
+    }
+
+    @Test
+    fun `a reward itemId that names no plugin beside a material is ignored with a warning`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("prizes.p1.items", listOf(mapOf("material" to "DIAMOND", "itemId" to "gems:ruby")))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.errors.none { it.keyPath.startsWith("prizes.p1.items") }, result.errors.toString())
+        assertTrue(result.warnings.any { it.keyPath == "prizes.p1.items[0].itemId" }, result.warnings.toString())
+    }
+
+    @Test
     fun `root config rejects unsupported currency format standard`() {
         val file = File("config.yml")
         val yaml = YamlConfiguration()

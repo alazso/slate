@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import so.alaz.slate.SlateKeys
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
@@ -33,13 +34,16 @@ import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.CrateType
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.Prize
+import so.alaz.slate.crate.CrateConfigException
+import so.alaz.slate.item.CustomItemReference
+import so.alaz.slate.item.ItemBuildOutcome
 import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemFactory
-import so.alaz.slate.key.providers.ItemsAdderPhysicalKeyProvider
-import so.alaz.slate.key.providers.NexoPhysicalKeyProvider
 import so.alaz.slate.message.SlateText
 import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.storage.StorageService
+import so.alaz.taffy.hooks.CustomItemPlugin
+import so.alaz.taffy.hooks.CustomItems
 import so.alaz.taffy.platform.FakeDispatcher
 
 class KeyServiceImplTest {
@@ -191,18 +195,74 @@ class KeyServiceImplTest {
 
         mockkObject(ItemFactory)
         try {
-            every { ItemFactory.build(capture(request)) } returns item
+            every { ItemFactory.buildOutcome(capture(request)) } returns ItemBuildOutcome(item)
 
-            val minted = NexoPhysicalKeyProvider.mint(crate, 2)
+            val minted = KeyItems.mint(crate, 2)
 
             assertEquals(item, minted)
-            assertEquals("nexo", request.captured.provider)
-            assertEquals("slate:key", request.captured.itemId)
+            assertEquals(CustomItemReference(CustomItemPlugin.NEXO, "slate:key"), request.captured.customItem)
+            assertNull(request.captured.material)
             assertEquals(2, request.captured.amount)
             assertEquals(true, request.captured.overlay.glint)
         } finally {
             unmockkObject(ItemFactory)
         }
+    }
+
+    @Test
+    fun `a key whose plugin is off is not minted and the reason names the setting, the id and the reason`() {
+        val crate = strictCrate(provider = KeyProvider.ItemsAdder, providerItemId = "itemsadder:keys/strict_key")
+
+        val refused = assertThrows<CrateConfigException> { KeyItems.mint(crate, 1) }
+
+        assertEquals(
+            "key.providerItemId of crate '${crate.id}': itemsadder:keys/strict_key was not built: " +
+                "ItemsAdder is not installed, not enabled or not visible to Slate (PLUGIN_OFF)",
+            refused.message,
+        )
+    }
+
+    @Test
+    fun `a key whose plugin is still loading its items passes validation`() {
+        val crate = strictCrate(provider = KeyProvider.Nexo, providerItemId = "slate:key")
+
+        mockkObject(ItemFactory)
+        try {
+            every { ItemFactory.buildOutcome(any()) } returns
+                ItemBuildOutcome(null, CustomItems.Built.Reason.NOT_READY)
+
+            assertNull(KeyItems.validate(crate))
+        } finally {
+            unmockkObject(ItemFactory)
+        }
+    }
+
+    @Test
+    fun `a key whose plugin has no item with its id fails validation with the reason`() {
+        val crate = strictCrate(provider = KeyProvider.Nexo, providerItemId = "slate:key")
+
+        mockkObject(ItemFactory)
+        try {
+            every { ItemFactory.buildOutcome(any()) } returns
+                ItemBuildOutcome(null, CustomItems.Built.Reason.UNKNOWN_ID)
+
+            assertEquals(
+                "key.providerItemId of crate '${crate.id}': nexo:slate:key was not built: " +
+                    "Nexo has no item with that id (UNKNOWN_ID)",
+                KeyItems.validate(crate),
+            )
+        } finally {
+            unmockkObject(ItemFactory)
+        }
+    }
+
+    @Test
+    fun `a craftengine key id without a namespace is not minted`() {
+        val crate = strictCrate(provider = KeyProvider.CraftEngine, providerItemId = "topaz")
+
+        val refused = assertThrows<CrateConfigException> { KeyItems.mint(crate, 1) }
+
+        assertTrue(refused.message!!.contains("craftengine:<namespace>:<id>"), refused.message)
     }
 
     @Test
@@ -213,13 +273,12 @@ class KeyServiceImplTest {
 
         mockkObject(ItemFactory)
         try {
-            every { ItemFactory.build(capture(request)) } returns item
+            every { ItemFactory.buildOutcome(capture(request)) } returns ItemBuildOutcome(item)
 
-            val minted = ItemsAdderPhysicalKeyProvider.mint(crate, 2)
+            val minted = KeyItems.mint(crate, 2)
 
             assertEquals(item, minted)
-            assertEquals("itemsadder", request.captured.provider)
-            assertEquals("itemsadder:keys/strict_key", request.captured.itemId)
+            assertEquals("itemsadder:keys/strict_key", request.captured.customItem?.text)
             assertEquals(2, request.captured.amount)
             assertEquals(true, request.captured.overlay.glint)
         } finally {
@@ -241,9 +300,9 @@ class KeyServiceImplTest {
 
         mockkObject(ItemFactory)
         try {
-            every { ItemFactory.build(capture(request)) } returns item
+            every { ItemFactory.buildOutcome(capture(request)) } returns ItemBuildOutcome(item)
 
-            ItemsAdderPhysicalKeyProvider.mint(crate, 1)
+            KeyItems.mint(crate, 1)
 
             assertEquals(
                 CratePlaceholderResolver.render(crate.keyDefinition.name, crate),

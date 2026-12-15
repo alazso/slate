@@ -8,6 +8,8 @@ import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import java.util.function.Predicate
+import org.bukkit.command.CommandSender
+import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.probability.SelectionMode
@@ -68,7 +70,7 @@ object RewardProbabilityCommand {
                                             return@executes 0
                                         }
                                         val (file, yaml) = loaded
-                                        val state = RewardMutationSupport.fromYaml(yaml)
+                                        val state = readRewards(context.source.sender, crateId, yaml) ?: return@executes 0
                                         val mutation = RewardMutationSupport.setRewardWeight(state, crate, rewardId, weight)
                                         if (mutation.error == RewardMutationSupport.Error.UNKNOWN_REWARD) {
                                             CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_REWARD, mapOf("reward" to rewardId))
@@ -132,7 +134,7 @@ object RewardProbabilityCommand {
                                             return@executes 0
                                         }
                                         val (file, yaml) = loaded
-                                        val state = RewardMutationSupport.fromYaml(yaml)
+                                        val state = readRewards(context.source.sender, crateId, yaml) ?: return@executes 0
                                         val mutation = RewardMutationSupport.setRewardChance(state, crate, rewardId, chance)
                                         if (mutation.error == RewardMutationSupport.Error.UNKNOWN_REWARD) {
                                             CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_REWARD, mapOf("reward" to rewardId))
@@ -204,7 +206,7 @@ object RewardProbabilityCommand {
                                             return@executes 0
                                         }
                                         val (file, yaml) = loaded
-                                        val state = RewardMutationSupport.fromYaml(yaml)
+                                        val state = readRewards(context.source.sender, crateId, yaml) ?: return@executes 0
                                         val mutation = RewardMutationSupport.setRewardTier(state, crate, rewardId, tierId)
                                         when (mutation.error) {
                                             RewardMutationSupport.Error.UNKNOWN_REWARD -> {
@@ -235,6 +237,24 @@ object RewardProbabilityCommand {
                     ),
             )
             .build()
+
+    /** The prizes of the crate file [yaml], or null after telling [sender] which `items` list is refused. */
+    private fun readRewards(
+        sender: CommandSender,
+        crateId: String,
+        yaml: YamlConfiguration,
+    ): RewardMutationSupport.RewardState? =
+        try {
+            RewardMutationSupport.fromYaml(yaml)
+        } catch (refused: RewardMutationSupport.RefusedItemsException) {
+            CommandMessages.chat(sender, MessageKeys.CRATE_VALIDATE_ERRORS, mapOf("crate" to crateId, "count" to 1))
+            CommandMessages.chat(
+                sender,
+                MessageKeys.CRATE_VALIDATE_ERROR_LINE,
+                mapOf("path" to refused.path, "message" to refused.message.orEmpty()),
+            )
+            null
+        }
 
     private fun requirement(permission: String): Predicate<CommandSourceStack> =
         SlatePermissions.anyOf(permission, SlatePermissions.ADMIN_PROBABILITY, SlatePermissions.ADMIN_REWARD)

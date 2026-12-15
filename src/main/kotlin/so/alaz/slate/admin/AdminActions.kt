@@ -7,6 +7,7 @@ import so.alaz.slate.crate.ReloadFileStatus
 import so.alaz.slate.crate.ReloadSummary
 import so.alaz.slate.crate.anchor.AnchorService
 import so.alaz.slate.display.DisplayService
+import so.alaz.slate.item.SlateCustomItems
 import so.alaz.slate.probability.ProbabilityVariableService
 import so.alaz.slate.storage.RestoreResult
 import so.alaz.slate.storage.TaffyStorage
@@ -44,9 +45,14 @@ object AdminActions {
         val debug: Boolean,
     )
 
+    /**
+     * Reloads `config.yml`, detects the custom item plugins again through [SlateCustomItems.detect], then reloads the
+     * crates, the probability variables, the messages and the crate displays.
+     */
     fun reload(): ReloadResult {
         val configResult = SlateAPI.configManager()?.reload()
         configResult?.errors?.forEach(LogUtil::validationError)
+        SlateAPI.plugin()?.let { plugin -> SlateCustomItems.detect(plugin, plugin.errorReports) }
         val summary = SlateAPI.crateManager()?.reload()
             ?: return ReloadResult(
                 success = false,

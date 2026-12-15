@@ -481,8 +481,7 @@ class OpeningPipeline(
     private suspend fun deliverOnPlayerThread(session: OpeningSession, prize: Prize) {
         dispatcher.runForPlayer(session.player) {
             val rewardStacks = prize.items.flatMap { prizeItem ->
-                ItemUtil.expandPrizeItem(prizeItem)
-                    ?: throw IllegalStateException("Invalid prize item '${prizeItem.material}' in prize '${prize.id}'")
+                ItemUtil.expandPrizeItem(prizeItem, prize.id)
             }
             if (rewardStacks.isNotEmpty()) {
                 val inventory = session.player.inventory

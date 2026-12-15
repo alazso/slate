@@ -9,11 +9,15 @@ import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.Sound
 import so.alaz.slate.economy.CurrencyValidation
+import so.alaz.slate.item.CustomItemReference
+import so.alaz.slate.item.InvalidItemReferenceException
 import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.crate.KeyProvider
+import so.alaz.slate.crate.PrizeItems
 import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
+import so.alaz.taffy.hooks.CustomItemPlugin
 import so.alaz.taffy.platform.Durations
 
 /** The shortest `database.connectionTimeoutMs` Taffy's connection pool accepts. */
@@ -128,8 +132,7 @@ class ConfigValidator {
                 }
 
                 val itemsRaw = config.getList("$path.items").orEmpty()
-                val itemErrors = validatePrizeItems(file.path, path, itemsRaw)
-                errors += itemErrors
+                errors += validatePrizeItems(file.path, path, itemsRaw, warnings)
                 val commands = config.getStringList("$path.commands")
                 val messages = config.getStringList("$path.messages")
                 val grantErrors = validateCurrencyEntries(
@@ -454,16 +457,23 @@ class ConfigValidator {
             errors += ValidationError(
                 file.path,
                 "key.provider",
-                "key.provider must be one of: vanilla, nexo, craftengine, itemsadder",
+                "key.provider must be one of: ${KeyProvider.entries.joinToString(", ") { it.providerId }}",
             )
         }
         val providerItemId = config.getString("key.providerItemId")?.trim().orEmpty()
-        if (provider != null && provider != KeyProvider.Vanilla && providerItemId.isBlank()) {
+        val keyPlugin = provider?.plugin
+        if (keyPlugin != null && providerItemId.isBlank()) {
             errors += ValidationError(
                 file.path,
                 "key.providerItemId",
-                "key.providerItemId is required when key.provider is '$provider'",
+                "key.providerItemId is required when key.provider is '${provider.providerId}'; expected ${CustomItemReference.expectedForm(keyPlugin)}",
             )
+        } else if (keyPlugin != null) {
+            try {
+                CustomItemReference.of(keyPlugin, providerItemId)
+            } catch (invalid: InvalidItemReferenceException) {
+                errors += ValidationError(file.path, "key.providerItemId", "key.providerItemId: ${invalid.message}")
+            }
         }
         if (provider == KeyProvider.Vanilla && providerItemId.isNotBlank()) {
             warnings += ValidationWarning(
@@ -519,7 +529,12 @@ class ConfigValidator {
         }
     }
 
-    private fun validatePrizeItems(filePath: String, prizePath: String, itemsRaw: List<*>): List<ValidationError> {
+    private fun validatePrizeItems(
+        filePath: String,
+        prizePath: String,
+        itemsRaw: List<*>,
+        warnings: MutableList<ValidationWarning>,
+    ): List<ValidationError> {
         val errors = mutableListOf<ValidationError>()
         itemsRaw.forEachIndexed { index, entry ->
             val path = "$prizePath.items[$index]"
@@ -539,11 +554,30 @@ class ConfigValidator {
                     if (amount <= 0) {
                         errors += ValidationError(filePath, "$path.amount", "amount must be > 0")
                     }
-                    if (material.isBlank() && serialized.isBlank() && (adapter.isBlank() || itemId.isBlank())) {
+                    var refused = false
+                    val customItem = try {
+                        PrizeItems.customItemOf(adapter, itemId)
+                    } catch (invalid: InvalidItemReferenceException) {
+                        val unknownAdapter = adapter.isNotBlank() &&
+                            !adapter.trim().equals("vanilla", ignoreCase = true) &&
+                            CustomItemPlugin.byKey(adapter) == null
+                        val keyPath = if (unknownAdapter) "$path.adapter" else "$path.itemId"
+                        errors += ValidationError(filePath, keyPath, "$keyPath: ${invalid.message}")
+                        refused = true
+                        null
+                    }
+                    if (!refused && customItem == null && itemId.isNotBlank() && adapter.isBlank()) {
+                        warnings += ValidationWarning(
+                            filePath,
+                            "$path.itemId",
+                            "itemId '$itemId' names no item plugin and is ignored; write it as <plugin>:<id>, such as nexo:ruby",
+                        )
+                    }
+                    if (!refused && material.isBlank() && serialized.isBlank() && customItem == null) {
                         errors += ValidationError(
                             filePath,
                             path,
-                            "item map requires serialized, material, or adapter+itemId",
+                            "item map requires serialized, material, or itemId as <plugin>:<id>",
                         )
                     }
                     if (material.isNotBlank() && Material.matchMaterial(material) == null) {

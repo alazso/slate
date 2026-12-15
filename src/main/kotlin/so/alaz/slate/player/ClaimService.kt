@@ -100,8 +100,7 @@ class ClaimService(
     private suspend fun deliverPrize(player: Player, prize: Prize) {
         dispatcher.runForPlayer(player) {
             val stacks = prize.items.flatMap { item ->
-                ItemUtil.expandPrizeItem(item)
-                    ?: throw IllegalStateException("Invalid prize item '${item.material}' in prize '${prize.id}'")
+                ItemUtil.expandPrizeItem(item, prize.id)
             }
             if (stacks.isNotEmpty()) {
                 val inventory = player.inventory

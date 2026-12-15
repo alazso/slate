@@ -1,5 +1,7 @@
 package so.alaz.slate.crate
 
+import so.alaz.slate.item.CustomItemReference
+
 data class Prize(
     val id: String,
     val name: String,
@@ -14,12 +16,19 @@ data class Prize(
     val grants: List<PrizeGrant> = emptyList(),
 )
 
+/**
+ * One item of a prize: [serialized] when set, otherwise the custom item [customItem] names when set, otherwise
+ * [material].
+ *
+ * [ignoredItemId] is an `itemId` the crate file gives that names no custom item, kept so that saving the file writes
+ * it back unchanged. It is never built.
+ */
 data class PrizeItem(
     val material: String = "",
     val amount: Int = 1,
-    val adapter: String? = null,
-    val itemId: String? = null,
+    val customItem: CustomItemReference? = null,
     val serialized: String? = null,
     val customModelData: List<Float> = emptyList(),
     val pdc: Map<String, String> = emptyMap(),
+    val ignoredItemId: String? = null,
 )
