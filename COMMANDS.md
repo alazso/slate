@@ -107,6 +107,7 @@ Aggregate access accepted by this namespace:
 | `/sla debug eligibility <crate>` | `slate.admin.debug.eligibility` | Checks current player's open permission, world, keys, opens, pity, and cooldown for a crate. |
 | `/sla debug placeholder <crate> [reward]` | `slate.admin.debug.placeholder` | Dumps computed probability placeholder values. |
 | `/sla debug database` | `slate.admin.debug.database` | Shows current database type, pool size, and timeout. |
+| `/sla debug storage` | `slate.admin.debug.database` | Shows the database, whether storage is open, the connections of each pool in use and idle, the threads waiting for one and the pool's maximum, and the JDBC driver name and version. Shows no host, user, password or file path. |
 | `/sla debug scheduler` | `slate.admin.debug.scheduler` | Shows detected scheduler platform and dispatcher. |
 | `/sla debug integrations` | `slate.admin.debug.integrations` | Shows optional integration plugin enabled states. |
 | `/sla debug dump` | `slate.admin.debug.dump` | Dumps a truncated loaded-crate summary. |

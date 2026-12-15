@@ -1,18 +1,23 @@
 package so.alaz.slate.storage
 
+import java.sql.Connection
+import java.sql.DatabaseMetaData
 import java.sql.SQLException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Future
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
 import org.bukkit.plugin.Plugin
 import so.alaz.slate.crate.anchor.CrateAnchor
 import so.alaz.slate.key.KeyType
+import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.platform.Redaction
 import so.alaz.taffy.storage.Baseline
 import so.alaz.taffy.storage.Migration
 import so.alaz.taffy.storage.Row
@@ -31,6 +36,7 @@ import so.alaz.taffy.storage.TxWork
  * cancelled while it waits cancels that future, so the storage the start builds closes itself.
  * [shutdown] cancels a start still running and closes the storage a start built, on the calling thread, waiting up to
  * [CLOSE_DRAIN] for the work already queued. It does nothing when [initialize] was never called.
+ * [diagnostics] gives the state of storage for the server owner.
  *
  * Every other method runs one transaction: a read through [Storage.read] and a write through [Storage.async]. The
  * calling coroutine resumes on its own dispatcher once the transaction has ended. A write runs and is awaited even
@@ -54,10 +60,38 @@ class TaffyStorage(
     @Volatile
     private var storage: Storage? = null
 
+    @Volatile
+    private var driverRead: CompletableFuture<String>? = null
+
     override suspend fun initialize() {
         val start = Storage.start(plugin, errors, settings, MIGRATIONS, BASELINE, clock)
         starting = start
-        storage = start.await()
+        val started = start.await()
+        storage = started
+        driverRead = started.read(TxWork { it.driverNameAndVersion() })
+    }
+
+    /**
+     * The state of storage, as the lines of a [DiagnosticReport] section. It never waits and never throws, so it is
+     * safe on any thread.
+     *
+     * Before [initialize] it is the one line `State: not started`. After it, it is the lines [Storage.diagnostics]
+     * gives for the start of [initialize]: the database, `State` with `open` or `closed` and the connections of each
+     * pool, or the one `State` line of a start that is running, was cancelled or failed. Storage that started adds the
+     * line `Driver` with the name and version of the JDBC driver of its connections, as [DatabaseMetaData] gives them,
+     * read in a [Storage.read] when the start completed, or with `being read` or `could not be read` and the reason.
+     *
+     * The lines hold no host, user, password, connection URL or file path. The message of a failed start and of a
+     * failed driver read pass through [Redaction.hide], and in them each occurrence of the configured server host, in
+     * any letter case, and of the configured user and password, between characters that are not letters, digits or
+     * underscores, is hidden.
+     */
+    fun diagnostics(): List<DiagnosticReport.Line> {
+        val start = starting ?: return listOf(DiagnosticReport.Line(STATE, "not started"))
+        val lines = Storage.diagnostics(start)
+        if (start.isCompletedExceptionally && !start.isCancelled) return lines.map(::hideServerValues)
+        val read = driverRead ?: return lines
+        return lines + driverLine(read)
     }
 
     override suspend fun shutdown() {
@@ -355,6 +389,46 @@ class TaffyStorage(
 
     private fun started(): Storage = checkNotNull(storage) { "Slate's storage has not started" }
 
+    private fun driverLine(read: CompletableFuture<String>): DiagnosticReport.Line = when (read.state()) {
+        Future.State.RUNNING -> DiagnosticReport.Line(DRIVER, "being read")
+        Future.State.SUCCESS -> DiagnosticReport.Line(DRIVER, read.resultNow())
+        Future.State.CANCELLED -> DiagnosticReport.Line(DRIVER, "could not be read")
+        Future.State.FAILED -> {
+            val failure = read.exceptionNow()
+            val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.name
+            hideServerValues(DiagnosticReport.Line.redacted(DRIVER, "could not be read: $reason"))
+        }
+    }
+
+    private fun hideServerValues(line: DiagnosticReport.Line): DiagnosticReport.Line {
+        val server = settings.server() ?: return line
+        val value = line.value()
+            .hideWord(server.host(), HOST_HIDDEN, ignoreCase = true)
+            .hideWord(server.user(), USER_HIDDEN, ignoreCase = false)
+            .hideWord(server.password(), PASSWORD_HIDDEN, ignoreCase = false)
+        return DiagnosticReport.Line(line.label(), value)
+    }
+
+    private fun String.hideWord(word: String, hidden: String, ignoreCase: Boolean): String {
+        if (word.isBlank()) return this
+        val options = if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
+        return Regex(NOT_WORD_BEFORE + Regex.escape(word) + NOT_WORD_AFTER, options)
+            .replace(this, Regex.escapeReplacement(hidden))
+    }
+
+    /** The name and version of the JDBC driver of this transaction's connection. */
+    private fun Tx.driverNameAndVersion(): String {
+        val metaData = connection().metaData
+        return "${metaData.driverName} ${metaData.driverVersion}"
+    }
+
+    /** The connection of this transaction, held in the one [Connection] field of [Tx], which has no accessor. */
+    private fun Tx.connection(): Connection {
+        val field = Tx::class.java.declaredFields.single { it.type == Connection::class.java }
+        field.isAccessible = true
+        return field.get(this) as Connection
+    }
+
     private fun Tx.count(sql: String, binder: Tx.Binder): Int =
         queryOne(sql, binder) { it.long("opens") }.orElse(0L).toInt()
 
@@ -451,20 +525,23 @@ class TaffyStorage(
         val CLOSE_DRAIN: Duration = Duration.ofSeconds(10)
 
         /**
-         * The reason [failure], a failure of [initialize], gives the server owner, as its message on one line, or
-         * null when [failure] is not a failure of the database or its settings. Those are a [StorageException] and a
-         * failure that is, or is caused by, an [SQLException], such as a statement the database refuses or a
-         * connection pool that cannot connect.
+         * Whether [failure], a failure of [initialize], is a failure of the database or its settings: a
+         * [StorageException], or a failure that is, or is caused by, an [SQLException], such as a statement the
+         * database refuses or a connection pool that cannot connect.
          */
-        fun startFailureReason(failure: Throwable): String? {
-            val ofDatabase = failure is StorageException ||
+        fun isDatabaseFailure(failure: Throwable): Boolean =
+            failure is StorageException ||
                 generateSequence(failure) { it.cause }.take(MAX_CAUSE_DEPTH).any { it is SQLException }
-            if (!ofDatabase) return null
-            val message = failure.message?.takeIf { it.isNotBlank() } ?: return failure.javaClass.name
-            return message.lineSequence().map(String::trim).filter(String::isNotEmpty).joinToString(" ")
-        }
 
         private const val MAX_CAUSE_DEPTH = 16
+
+        private const val STATE = "State"
+        private const val DRIVER = "Driver"
+        private const val HOST_HIDDEN = "[host hidden]"
+        private const val USER_HIDDEN = "[user hidden]"
+        private const val PASSWORD_HIDDEN = "[redacted]"
+        private const val NOT_WORD_BEFORE = "(?<![\\p{L}\\p{N}_])"
+        private const val NOT_WORD_AFTER = "(?![\\p{L}\\p{N}_])"
 
         private val PLAYER_CRATE = listOf("uuid", "crate_id")
         private val VIRTUAL_KEY_COLUMNS = listOf("uuid", "crate_id", "amount")

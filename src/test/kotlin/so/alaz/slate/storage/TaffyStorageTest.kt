@@ -1,7 +1,7 @@
 package so.alaz.slate.storage
 
 import io.mockk.every
-import java.nio.file.Files
+import java.net.ServerSocket
 import java.nio.file.Path
 import java.sql.SQLException
 import java.util.UUID
@@ -10,14 +10,13 @@ import kotlinx.coroutines.test.runTest
 import org.bukkit.plugin.Plugin
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.StorageException
 import so.alaz.taffy.storage.StorageSettings
 
@@ -52,41 +51,38 @@ class TaffyStorageTest {
     }
 
     @Test
-    fun `a start that cannot open the database fails with a reason on one line`() = runTest {
-        Files.createDirectories(dataPath.resolve(SQLITE_FILE))
-        val storage = storage()
-
-        val failure = assertThrows<Exception> { storage.initialize() }
-
-        val reason = TaffyStorage.startFailureReason(failure)
-        assertNotNull(reason) { failure.stackTraceToString() }
-        assertFalse(reason!!.contains('\n')) { reason }
-        storage.shutdown()
+    fun `a start against an unreachable mysql server names neither the host, the user nor the password`() = runTest {
+        assertUnreachableStartHidesServerValues(Dialect.MYSQL)
     }
 
     @Test
-    fun `the start failure reason joins the lines of a database failure`() {
-        val refused = SQLException("Communications link failure\n\nThe last packet was sent 0 ms ago.")
-
-        assertEquals(
-            "Communications link failure The last packet was sent 0 ms ago.",
-            TaffyStorage.startFailureReason(refused),
-        )
-        assertEquals(
-            "Failed to initialize pool: Communications link failure",
-            TaffyStorage.startFailureReason(
-                RuntimeException("Failed to initialize pool: Communications link failure", refused),
-            ),
-        )
-        assertEquals(
-            "V1__init.sql is missing",
-            TaffyStorage.startFailureReason(StorageException("V1__init.sql is missing")),
-        )
+    fun `a start against an unreachable mariadb server names neither the host, the user nor the password`() = runTest {
+        assertUnreachableStartHidesServerValues(Dialect.MARIADB)
     }
 
     @Test
-    fun `the start failure reason is null for a failure that is not of the database`() {
-        assertNull(TaffyStorage.startFailureReason(IllegalStateException("broken")))
+    fun `a start against an unreachable postgresql server names neither the host, the user nor the password`() =
+        runTest {
+            assertUnreachableStartHidesServerValues(Dialect.POSTGRES)
+        }
+
+    @Test
+    fun `a failure of the database or its settings is a database failure`() {
+        val refused = SQLException("Communications link failure")
+
+        assertTrue(TaffyStorage.isDatabaseFailure(refused))
+        assertTrue(TaffyStorage.isDatabaseFailure(RuntimeException("Failed to initialize pool", refused)))
+        assertTrue(TaffyStorage.isDatabaseFailure(StorageException("V1__init.sql is missing")))
+    }
+
+    @Test
+    fun `any other failure is not a database failure`() {
+        assertFalse(TaffyStorage.isDatabaseFailure(IllegalStateException("broken")))
+    }
+
+    @Test
+    fun `diagnostics before the start give the not started line`() {
+        assertEquals(listOf("State: not started"), storage().diagnostics().map { it.plain() })
     }
 
     @Test
@@ -108,5 +104,30 @@ class TaffyStorageTest {
         } finally {
             storage.shutdown()
         }
+    }
+
+    /**
+     * Starts storage on [dialect] at `localhost` on a port nothing listens on, and checks that the start fails with
+     * one `State` line that holds neither the host, the user nor the password.
+     */
+    private suspend fun assertUnreachableStartHidesServerValues(dialect: Dialect) {
+        val port = ServerSocket(0).use { it.localPort }
+        val user = "slate_owner"
+        val password = "owner-secret-42"
+        val settings = StorageSettings.server(
+            dialect,
+            StorageSettings.Server.of("localhost", port, "slate", user, password, StorageSettings.SslMode.DISABLE),
+        )
+        val storage = TaffyStorage(storagePlugin(dataPath), ErrorReports(), settings)
+
+        val failure = assertThrows<Exception> { storage.initialize() }
+
+        assertTrue(TaffyStorage.isDatabaseFailure(failure)) { failure.stackTraceToString() }
+        val line = storage.diagnostics().single().plain()
+        assertTrue(line.startsWith("State: failed to start: ")) { line }
+        assertFalse(line.contains("localhost", ignoreCase = true)) { line }
+        assertFalse(line.contains(user)) { line }
+        assertFalse(line.contains(password)) { line }
+        storage.shutdown()
     }
 }

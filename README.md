@@ -73,7 +73,7 @@ Admin commands:
 - `/sla crate chances|validate|simulate ...`
 - `/sla reward weight|chance|tier ...`
 - `/sla tier list|create|delete|rename|weight|info|rewards ...`
-- `/sla debug helditem|key|crate|player|eligibility|placeholder|database|scheduler|integrations|dump|toggle`
+- `/sla debug helditem|key|crate|player|eligibility|placeholder|database|storage|scheduler|integrations|dump|toggle`
 - `/sla pity get|reset ...`, `/sla backup`, `/sla restore <backupFile>`, `/sla audit [limit]`
 
 See `COMMANDS.md` for the full command, flag, and permission reference.

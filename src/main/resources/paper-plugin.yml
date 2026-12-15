@@ -247,7 +247,7 @@ permissions:
     description: Dump probability placeholder values with /slate debug placeholder
     default: op
   slate.admin.debug.database:
-    description: Show database settings with /slate debug database
+    description: Show the database settings and state with /slate debug database and /slate debug storage
     default: op
   slate.admin.debug.scheduler:
     description: Show the scheduler platform with /slate debug scheduler

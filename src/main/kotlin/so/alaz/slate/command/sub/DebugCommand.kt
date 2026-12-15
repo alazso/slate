@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bukkit.Material
 import org.bukkit.attribute.Attribute
+import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import org.bukkit.persistence.PersistentDataType
 import so.alaz.slate.SlateKeys
@@ -209,6 +210,11 @@ object DebugCommand {
                     },
             )
             .then(
+                Commands.literal("storage")
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_DATABASE))
+                    .executes { context -> debugStorage(context.source.sender) },
+            )
+            .then(
                 Commands.literal("scheduler")
                     .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_SCHEDULER))
                     .executes { context ->
@@ -297,6 +303,24 @@ object DebugCommand {
                     },
             )
             .build()
+
+    /** Sends the lines of [so.alaz.slate.storage.TaffyStorage.diagnostics], which neither wait nor take a connection. */
+    private fun debugStorage(sender: CommandSender): Int {
+        val plugin = SlateAPI.plugin()
+        if (plugin == null) {
+            CommandMessages.notInitialized(sender)
+            return 0
+        }
+        CommandMessages.chat(sender, MessageKeys.DEBUG_STORAGE_HEADER)
+        plugin.storageService.diagnostics().forEach { line ->
+            CommandMessages.chat(
+                sender,
+                MessageKeys.DEBUG_STORAGE_LINE,
+                mapOf("label" to line.label(), "value" to line.value()),
+            )
+        }
+        return Command.SINGLE_SUCCESS
+    }
 
     private fun debugCrates(source: CommandSourceStack, crateId: String?): Int {
         val crateManager = SlateAPI.crateManager()

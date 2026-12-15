@@ -9,12 +9,14 @@ import java.sql.DriverManager
 import java.util.HexFormat
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
+import kotlin.time.Duration.Companion.seconds
 import org.bukkit.plugin.Plugin
 import org.testcontainers.containers.JdbcDatabaseContainer
 import org.testcontainers.containers.MariaDBContainer
 import org.testcontainers.containers.MySQLContainer
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
+import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.StorageSettings
 
@@ -144,6 +146,21 @@ fun storagePlugin(dataFolder: Path): Plugin {
         }
     }
 }
+
+/**
+ * The lines of [TaffyStorage.diagnostics] once the `Driver` line no longer reads `being read`, or after 10 seconds.
+ */
+fun TaffyStorage.diagnosticsOnceDriverRead(): List<DiagnosticReport.Line> {
+    val deadline = System.nanoTime() + DRIVER_READ_WAIT.inWholeNanoseconds
+    while (true) {
+        val lines = diagnostics()
+        val reading = lines.any { it.label() == "Driver" && it.value() == "being read" }
+        if (!reading || System.nanoTime() > deadline) return lines
+        Thread.sleep(10)
+    }
+}
+
+private val DRIVER_READ_WAIT = 10.seconds
 
 /**
  * The rows of every table of the database, by table name in lowercase. Each row is the text of its values, with a

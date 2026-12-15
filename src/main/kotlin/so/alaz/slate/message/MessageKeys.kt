@@ -157,6 +157,8 @@ object MessageKeys {
     const val DEBUG_HELDITEM_HEADER = "messages.chat.debug.helditem_header"
     const val DEBUG_KEY_EMPTY = "messages.chat.debug.key_empty"
     const val DEBUG_DATABASE_SUMMARY = "messages.chat.debug.database_summary"
+    const val DEBUG_STORAGE_HEADER = "messages.chat.debug.storage_header"
+    const val DEBUG_STORAGE_LINE = "messages.chat.debug.storage_line"
     const val DEBUG_SCHEDULER_SUMMARY = "messages.chat.debug.scheduler_summary"
     const val DEBUG_INTEGRATIONS_SUMMARY = "messages.chat.debug.integrations_summary"
     const val DEBUG_DUMP_HEADER = "messages.chat.debug.dump_header"

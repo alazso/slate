@@ -1,5 +1,6 @@
 package so.alaz.slate.storage
 
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
@@ -15,7 +16,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import so.alaz.slate.key.KeyType
+import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.storage.Dialect
+import so.alaz.taffy.storage.StorageSettings
 
 /** The [TaffyStorage] suite, run by a subclass on the database its [databases] make, one new database per test. */
 @Tag("database")
@@ -305,6 +309,77 @@ abstract class StorageServiceSuite {
         }
     }
 
+    @Test
+    fun `diagnostics give the database, its pools and the driver of its connections, and no server value`() = runTest {
+        val expectedDriver = database.connect().use { "${it.metaData.driverName} ${it.metaData.driverVersion}" }
+        val storage = TaffyStorage(storagePlugin(dataPath), ErrorReports(), database.settings)
+        storage.initialize()
+        val lines = try {
+            storage.diagnosticsOnceDriverRead()
+        } finally {
+            storage.shutdown()
+        }
+
+        val pools = if (database.dialect == Dialect.SQLITE) listOf("Write pool", "Read pool") else listOf("Pool")
+        assertEquals(listOf("Database", "State") + pools + "Driver", lines.map { it.label() })
+        assertEquals(DATABASE_NAMES.getValue(database.dialect), lines[0].value())
+        assertEquals("open", lines[1].value())
+        assertEquals(expectedDriver, lines.last().value())
+        assertHoldsNoServerValue(lines, database.settings)
+        val closed = storage.diagnostics()
+        assertEquals("closed", closed[1].value())
+        assertEquals(expectedDriver, closed.last().value())
+    }
+
+    @Test
+    fun `a start the database refuses gives the failed-to-start line and no server value`() = runTest {
+        val refused = refusedSettings()
+        val storage = TaffyStorage(storagePlugin(dataPath), ErrorReports(), refused)
+
+        val failure = assertThrows<Exception> { storage.initialize() }
+
+        assertTrue(TaffyStorage.isDatabaseFailure(failure)) { failure.stackTraceToString() }
+        val lines = storage.diagnostics()
+        assertEquals(1, lines.size) { lines.toString() }
+        assertTrue(lines.single().plain().startsWith("State: failed to start: ")) { lines.toString() }
+        assertHoldsNoServerValue(lines, refused)
+        storage.shutdown()
+    }
+
+    /** Settings the database refuses: on SQLite a database file that is a folder, on a server a wrong password. */
+    private fun refusedSettings(): StorageSettings {
+        val server = database.settings.server()
+        if (server == null) {
+            Files.createDirectories(dataPath.resolve(SQLITE_FILE))
+            return database.settings
+        }
+        return StorageSettings.server(
+            database.dialect,
+            StorageSettings.Server.of(
+                server.host(),
+                server.port(),
+                server.database(),
+                server.user(),
+                "not-the-password-${UUID.randomUUID()}",
+                StorageSettings.SslMode.DISABLE,
+            ),
+        )
+    }
+
+    /** Checks that no line names the server's host, user or password, or the path of a SQLite database. */
+    private fun assertHoldsNoServerValue(lines: List<DiagnosticReport.Line>, settings: StorageSettings) {
+        val text = lines.joinToString("\n") { it.plain() }
+        val server = settings.server()
+        if (server == null) {
+            assertFalse(text.contains(dataPath.toAbsolutePath().toString())) { text }
+            assertFalse(text.contains(SQLITE_FILE)) { text }
+            return
+        }
+        assertFalse(text.contains(server.host(), ignoreCase = true)) { text }
+        assertFalse(text.contains(server.user())) { text }
+        assertFalse(text.contains(server.password())) { text }
+    }
+
     private suspend fun withStorage(block: suspend (TaffyStorage) -> Unit) {
         val storage = TaffyStorage(storagePlugin(dataPath), ErrorReports(), database.settings)
         try {
@@ -316,6 +391,13 @@ abstract class StorageServiceSuite {
     }
 
     private companion object {
+        val DATABASE_NAMES = mapOf(
+            Dialect.SQLITE to "SQLite",
+            Dialect.MYSQL to "MySQL",
+            Dialect.MARIADB to "MariaDB",
+            Dialect.POSTGRES to "PostgreSQL",
+        )
+
         val SLATE_TABLES = setOf(
             "virtual_keys",
             "pity",

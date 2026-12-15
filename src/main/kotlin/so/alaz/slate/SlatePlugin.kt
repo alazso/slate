@@ -234,7 +234,8 @@ class SlatePlugin : JavaPlugin() {
     /**
      * Starts [storageService] from the database config, waiting on the server thread up to [STORAGE_START_TIMEOUT].
      * Returns false, with the reason logged, when the config does not give valid settings or storage does not start.
-     * A timeout and a failure [TaffyStorage.startFailureReason] names are logged on one line and not reported.
+     * A timeout and a failure [TaffyStorage.isDatabaseFailure] accepts are logged on one line and not reported; that
+     * line of a failure holds the lines of [TaffyStorage.diagnostics].
      */
     private fun startStorage(): Boolean {
         val settings = try {
@@ -255,9 +256,8 @@ class SlatePlugin : JavaPlugin() {
             LogUtil.error("Cannot start the database: it did not start within ${STORAGE_START_TIMEOUT.inWholeSeconds} seconds")
             false
         } catch (failure: Exception) {
-            val reason = TaffyStorage.startFailureReason(failure)
-            if (reason != null) {
-                LogUtil.error("Cannot start the database: $reason")
+            if (TaffyStorage.isDatabaseFailure(failure)) {
+                LogUtil.error("Cannot start the database. ${storageService.diagnostics().joinToString(" ") { it.plain() }}")
             } else {
                 LogUtil.error("storage", "Cannot start the database", failure)
             }
