@@ -11,15 +11,17 @@ import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.plugin.java.JavaPlugin
+import org.jetbrains.annotations.VisibleForTesting
 import so.alaz.slate.economy.CurrencyAmount
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.config.SlotRangeParser
 import so.alaz.slate.config.ValidationResult
+import so.alaz.slate.config.ValidationWarning
 import so.alaz.slate.display.CrateDisplayConfig
 import so.alaz.slate.display.CrateItemDisplayConfig
 import so.alaz.slate.item.InvalidItemReferenceException
-import so.alaz.slate.key.KeyItems
+import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.probability.SelectionDefinition
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
@@ -27,6 +29,8 @@ import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.config.ConfigLoadException
 import so.alaz.taffy.config.ConfigProblem
 import so.alaz.taffy.config.YamlFolder
+import so.alaz.taffy.hooks.CustomItemPlugin
+import so.alaz.taffy.hooks.CustomItems
 import so.alaz.taffy.platform.Durations
 
 private const val CRATE_FILE_SUFFIX = ".yml"
@@ -38,9 +42,15 @@ class CrateManager(
 ) {
     private val crates = ConcurrentHashMap<String, CrateDefinition>()
     private val lastKnownGoodByFile = ConcurrentHashMap<String, CrateDefinition>()
+    private val filePaths = ConcurrentHashMap<String, String>()
+    private val itemProblems = ConcurrentHashMap<String, List<CrateItemProblem>>()
 
     fun byId(id: String): CrateDefinition? = crates[id]
     fun all(): Collection<CrateDefinition> = crates.values
+
+    /** The custom items of the crate [crateId] that were not built when its items were last checked. */
+    @VisibleForTesting
+    internal fun itemProblems(crateId: String): List<CrateItemProblem> = itemProblems[crateId].orEmpty()
 
     fun load(): ReloadSummary = reload()
 
@@ -52,6 +62,13 @@ class CrateManager(
      * than one file gives fails. A file that fails keeps the crate it last loaded. The outcomes are keyed by the path
      * of each file, as `File(cratesFolder, name).path` writes it. When the folder cannot be listed, the crates in
      * effect stay and the outcome of the folder is [ReloadFileStatus.FAILED].
+     *
+     * The custom items of every crate in effect are then checked through [CrateItemChecks]. An item that is not built
+     * leaves its crate loaded, and menus show it as a placeholder. Each one is logged as a warning naming the file,
+     * the setting, the item and the reason, and added to the warnings of its file in
+     * [ReloadSummary.cratePerFileResults], except an item whose plugin is still loading its items: one line per such
+     * plugin names the crates [recheckItems] checks once it has loaded them. The items whose plugin failed to build
+     * them are given to [ItemFactory.failedAtLastCheck], so menus show their placeholder without building them again.
      */
     fun reload(): ReloadSummary {
         val cratesDir = File(plugin.dataFolder, "crates").apply { mkdirs() }
@@ -133,6 +150,9 @@ class CrateManager(
 
         crates.clear()
         activeByFile.values.forEach { crates[it.id] = it }
+        filePaths.clear()
+        activeByFile.forEach { (path, crate) -> filePaths[crate.id] = path }
+        checkItems(activeByFile, results)
         val cratesFailed = filesFailed
 
         fileOutcomes.forEach { (path, outcome) ->
@@ -156,6 +176,63 @@ class CrateManager(
             fileOutcomes = fileOutcomes,
         )
     }
+
+    /**
+     * Checks again the custom items of every crate in effect that names an item of [plugin], as [reload] checks them,
+     * and gives the ids of those crates. An item that is not built is logged as a warning, as [reload] logs it, unless
+     * the last check of its crate found it not built for the same reason. The items whose plugin failed to build them
+     * are given to [ItemFactory.failedAtLastCheck] again.
+     */
+    fun recheckItems(plugin: CustomItemPlugin): Set<String> {
+        val checked = sortedSetOf<String>()
+        crates.values.filter { CrateItemChecks.usesPlugin(it, plugin) }.forEach { crate ->
+            val previous = itemProblems[crate.id].orEmpty()
+            val problems = CrateItemChecks.check(crate)
+            if (problems.isEmpty()) itemProblems.remove(crate.id) else itemProblems[crate.id] = problems
+            val path = filePaths[crate.id] ?: crate.id
+            problems.filterNot { it.waiting || it in previous }
+                .forEach { LogUtil.validationWarning(itemWarning(path, it)) }
+            checked += crate.id
+        }
+        publishFailedItems()
+        return checked
+    }
+
+    private fun checkItems(activeByFile: Map<String, CrateDefinition>, results: MutableMap<String, ValidationResult>) {
+        itemProblems.clear()
+        val waiting = sortedMapOf<String, MutableSet<String>>()
+        activeByFile.forEach { (path, crate) ->
+            val problems = CrateItemChecks.check(crate)
+            if (problems.isEmpty()) return@forEach
+            itemProblems[crate.id] = problems
+            val warnings = problems.filterNot { it.waiting }.map { itemWarning(path, it) }
+            warnings.forEach(LogUtil::validationWarning)
+            if (warnings.isNotEmpty()) {
+                val result = results[path] ?: ValidationResult(emptyList(), emptyList())
+                results[path] = result.copy(warnings = result.warnings + warnings)
+            }
+            problems.filter { it.waiting }
+                .forEach { waiting.getOrPut(it.item.plugin.plugin()) { sortedSetOf() } += crate.id }
+        }
+        waiting.forEach { (plugin, crateIds) ->
+            LogUtil.info(
+                "$plugin is still loading its items; the items of the crates ${crateIds.joinToString(", ")} " +
+                    "are checked once it has loaded them",
+            )
+        }
+        publishFailedItems()
+    }
+
+    private fun publishFailedItems() {
+        ItemFactory.failedAtLastCheck(
+            itemProblems.values.flatten()
+                .filter { it.reason == CustomItems.Built.Reason.FAILED }
+                .mapTo(HashSet()) { it.item },
+        )
+    }
+
+    private fun itemWarning(path: String, problem: CrateItemProblem): ValidationWarning =
+        ValidationWarning(path, problem.setting, "${problem.describe()}; menus show a placeholder in its place")
 
     private fun folderUnreadable(cratesDir: File, reason: String): ReloadSummary {
         LogUtil.warn("Reload failed for ${cratesDir.path} :: $reason; the loaded crates stay in effect")
@@ -289,9 +366,6 @@ class CrateManager(
             selection = selection,
             display = parseDisplayConfig(yaml),
         )
-        KeyItems.validate(crate)?.let { message ->
-            throw CrateConfigException(message)
-        }
         return crate
     }
 

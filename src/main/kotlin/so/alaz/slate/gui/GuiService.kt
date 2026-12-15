@@ -105,6 +105,27 @@ class GuiService(
         scheduler.delayedGlobal({ closeFinishedAnimation(player, session) }, Duration.ofSeconds(5))
     }
 
+    /**
+     * Rebuilds and redraws every open menu that [shows] accepts, other than an opening animation, each in a coroutine
+     * of the plugin scope.
+     */
+    fun refreshOpen(shows: (SlateGui) -> Boolean) {
+        sessionsByPlayer.values.toList().forEach { session ->
+            val gui = session.gui
+            if (gui is AnimationGui || !shows(gui)) return@forEach
+            val player = plugin.server.getPlayer(session.playerId) ?: return@forEach
+            pluginScope.launch {
+                runCatching {
+                    gui.rebuildAndRefresh(player, globalDispatcher, session.inventory)
+                }.onFailure {
+                    if (it !is CancellationException) {
+                        LogUtil.error("gui.refresh", "GUI refresh failed for ${player.name}", it)
+                    }
+                }
+            }
+        }
+    }
+
     fun register() {
         plugin.server.pluginManager.registerEvents(this, plugin)
     }

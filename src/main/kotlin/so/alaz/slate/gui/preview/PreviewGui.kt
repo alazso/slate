@@ -41,6 +41,10 @@ class PreviewGui(
     title = GuiTitle.message(MessageKeys.GUI_PREVIEW_TITLE, mapOf("name" to OwnerText(crate.name))),
     rows = 6,
 ) {
+    /** The id of the crate whose rewards this preview shows. */
+    val crateId: String
+        get() = crate.id
+
     private var page: Int = 0
     private var sortMode: SortMode = SortMode.BY_WEIGHT
     private var tierFilter: String? = initialTierFilter

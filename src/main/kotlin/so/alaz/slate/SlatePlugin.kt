@@ -28,7 +28,10 @@ import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.PlayerCrateQueryService
 import so.alaz.slate.gui.GuiService
+import so.alaz.slate.gui.preview.PreviewGui
+import so.alaz.slate.item.ItemPluginLoads
 import so.alaz.slate.item.SlateCustomItems
+import so.alaz.slate.key.HeldKeyGives
 import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.prize.PrizeEngineImpl
@@ -80,6 +83,9 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var playerCrateQueryService: PlayerCrateQueryService
         private set
+    internal lateinit var heldKeyGives: HeldKeyGives
+        private set
+    private lateinit var itemPluginLoads: ItemPluginLoads
     private lateinit var openingPipeline: OpeningPipeline
     private var placeholderExpansionHandle: Any? = null
 
@@ -139,7 +145,17 @@ class SlatePlugin : JavaPlugin() {
             ServicePriority.Normal,
         )
 
-        SlateCustomItems.detect(this, errorReports)
+        itemPluginLoads = ItemPluginLoads(
+            runGlobal = scheduler::global,
+            recheck = { plugin -> if (this::crateManager.isInitialized) crateManager.recheckItems(plugin) else emptySet() },
+            redraw = { crateIds ->
+                if (this::guiService.isInitialized) {
+                    guiService.refreshOpen { gui -> gui is PreviewGui && gui.crateId in crateIds }
+                }
+            },
+            deliverHeld = ::deliverHeldKeyGives,
+        )
+        detectCustomItems()
         crateManager = CrateManager(this, ConfigValidator()) { configManager.current }
         crateEligibilityService = CrateEligibilityService(WorldGuardRegionAccessService())
         keyService = KeyServiceImpl(crateManager, storageService, globalDispatcher)
@@ -193,6 +209,14 @@ class SlatePlugin : JavaPlugin() {
             DisplayLifecycleListener(displayService),
             this,
         )
+        heldKeyGives = HeldKeyGives(
+            scope = pluginScope,
+            keyService = keyService,
+            crates = crateManager::byId,
+            onlinePlayer = { id -> server.getPlayer(id) },
+            loading = SlateCustomItems::loading,
+        )
+        server.pluginManager.registerEvents(heldKeyGives, this)
 
         SlateAPI.init(
             this,
@@ -227,11 +251,29 @@ class SlatePlugin : JavaPlugin() {
             scheduler = if (this::scheduler.isInitialized) scheduler else null,
             openingPipeline = if (this::openingPipeline.isInitialized) openingPipeline else null,
             claimService = if (this::claimService.isInitialized) claimService else null,
+            closeHeldKeyGives = { if (this::heldKeyGives.isInitialized) heldKeyGives.close() },
             closeCustomItems = SlateCustomItems::close,
             storageService = if (this::storageService.isInitialized) storageService else null,
             scope = supervisorJob,
         )
         LogUtil.flushRepeats()
+    }
+
+    /**
+     * Detects the custom item plugins through [SlateCustomItems.detect]. Once a plugin loads or reloads its items,
+     * [ItemPluginLoads.itemsLoaded] checks the crate items again, redraws the open previews of the crates that use it
+     * and gives the held physical key gives on the global region thread. Crate anchor displays are built from the
+     * crate file alone, with no custom item, so they are not redrawn. Call on the server thread while Slate is enabled.
+     */
+    internal fun detectCustomItems() {
+        SlateCustomItems.detect(this, errorReports) { plugin ->
+            if (this::itemPluginLoads.isInitialized) itemPluginLoads.itemsLoaded(plugin)
+        }
+    }
+
+    /** Gives every held physical key give whose item plugin has loaded its items, through [HeldKeyGives.deliverReady]. */
+    internal fun deliverHeldKeyGives() {
+        if (this::heldKeyGives.isInitialized) heldKeyGives.deliverReady()
     }
 
     /**

@@ -202,6 +202,8 @@ object MessageKeys {
     const val GUI_CONTROL_PAGE_INDICATOR_NAME = "messages.gui.common.page_indicator.name"
     const val GUI_CONTROL_PAGE_INDICATOR_LORE = "messages.gui.common.page_indicator.lore"
     const val GUI_COMMON_NO_DATA = "messages.gui.common.no_data"
+    const val GUI_COMMON_MISSING_ITEM_NAME = "messages.gui.common.missing_item.name"
+    const val GUI_COMMON_MISSING_ITEM_LORE = "messages.gui.common.missing_item.lore"
     const val GUI_COMMON_DENIED_HOTBAR = "messages.gui.common.denied_hotbar"
 
     // ---- GUI: main menu --------------------------------------------------------------------

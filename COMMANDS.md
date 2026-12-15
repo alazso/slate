@@ -27,7 +27,7 @@ This document describes all currently registered command paths, flags, and permi
 
 | Command | Permission | Flags | Notes |
 |---|---|---|---|
-| `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. |
+| `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. A physical give whose key item plugin is still loading its items is held, also for an offline target, and given once that plugin has loaded them and the target is online. |
 | `/sla key take <player> <crate> <amount> [flags]` | `slate.admin.key.take` | `--virtual`, `--physical`, `--reason "<text>"` | Physical take requires target online. |
 | `/sla key set <player> <crate> <amount> [flags]` | `slate.admin.key.set` | `--virtual`, `--reason "<text>"` | Physical `set` is explicitly unsupported. |
 | `/sla key clear <player> [crate] [flags]` | `slate.admin.key.clear` | `--confirm`, `--reason "<text>"` | `--confirm` is required. Clears virtual keys. |
@@ -159,7 +159,7 @@ Flags are currently parsed only for `/sla key ...` commands.
 | Flag | Applies To | Behavior |
 |---|---|---|
 | `--virtual` | `key give/take/set` | Forces virtual mode. |
-| `--physical` | `key give/take` | Forces physical mode (target must be online). |
+| `--physical` | `key give/take` | Forces physical mode (target must be online, except for a give held while the key item plugin is loading its items). |
 | `--silent` | `key give` (virtual path) | Passes silent mode to virtual key grant. |
 | `--confirm` | `key clear` | Required safety flag; command fails without it. |
 | `--reason "<text>"` | `key give/take/set/clear` | Optional reason text appended to response output. |

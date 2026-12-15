@@ -298,6 +298,9 @@ messages:
         lore: "<dark_gray>{count} entries</dark_gray>"
       no_data: "<gray>Nothing to show.</gray>"
       denied_hotbar: "<red>You can't do that right now.</red>"
+      missing_item:
+        name: "<red>{item}</red>"
+        lore: "<gray>{reason}</gray>"
 
     menu:
       title: "<gold>Crates</gold>"

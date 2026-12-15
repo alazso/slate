@@ -68,7 +68,7 @@ class SlateShutdownTest {
         shutDown()
 
         assertEquals(
-            listOf("placeholders", "menus", "displays", "scheduler", "openings", "claims", "custom items", "storage", "scope"),
+            listOf("placeholders", "menus", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope"),
             steps.toList(),
         )
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -83,7 +83,7 @@ class SlateShutdownTest {
         shutDown()
 
         assertEquals(
-            listOf("placeholders", "displays", "scheduler", "openings", "claims", "custom items", "storage", "scope"),
+            listOf("placeholders", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope"),
             steps.toList(),
         )
         assertEquals(listOf("shutdown" to failure), reported.toList())
@@ -103,13 +103,14 @@ class SlateShutdownTest {
             scheduler = null,
             openingPipeline = null,
             claimService = null,
+            closeHeldKeyGives = { steps += "held key gives" },
             closeCustomItems = { steps += "custom items" },
             storageService = null,
             scope = scope,
             settleWait = Duration.ZERO,
         )
 
-        assertEquals(listOf("placeholders", "custom items", "scope"), steps.toList())
+        assertEquals(listOf("placeholders", "held key gives", "custom items", "scope"), steps.toList())
     }
 
     private fun shutDown() = shutDownSlate(
@@ -121,6 +122,7 @@ class SlateShutdownTest {
         scheduler = scheduler,
         openingPipeline = openingPipeline,
         claimService = claimService,
+        closeHeldKeyGives = { steps += "held key gives" },
         closeCustomItems = { steps += "custom items" },
         storageService = storageService,
         scope = scope,

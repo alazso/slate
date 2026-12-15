@@ -10,6 +10,7 @@ import so.alaz.slate.item.ItemBuildOutcome
 import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.ItemOverlay
+import so.alaz.taffy.hooks.CustomItemPlugin
 import so.alaz.taffy.hooks.CustomItems
 
 /**
@@ -21,27 +22,17 @@ internal object KeyItems {
      * Builds [amount] keys of [crate] in one stack, with the key's name, lore, glint and model, and without Slate's
      * key tag.
      *
-     * @throws CrateConfigException naming the crate and the reason when no item is built
+     * @throws ItemPluginLoadingException when the item plugin of the key is still loading its items
+     * @throws CrateConfigException naming the crate and the reason when no item is built for any other reason
      */
     fun mint(crate: CrateDefinition, amount: Int): ItemStack {
         val (customItem, outcome) = build(crate, amount)
-        return outcome.item ?: throw CrateConfigException(describeMiss(crate, customItem, outcome))
-    }
-
-    /**
-     * Builds one key of [crate] whose key names a custom item, and gives the reason none is built, or null when one
-     * is or when the item plugin is still loading its items. A vanilla key is not built, since its material is checked
-     * when the crate file is validated.
-     */
-    fun validate(crate: CrateDefinition): String? {
-        if (crate.keyDefinition.provider.plugin == null) return null
-        val (customItem, outcome) = try {
-            build(crate, 1)
-        } catch (failure: CrateConfigException) {
-            return failure.message
+        outcome.item?.let { return it }
+        val message = describeMiss(crate, customItem, outcome)
+        if (customItem != null && outcome.customItemMiss == CustomItems.Built.Reason.NOT_READY) {
+            throw ItemPluginLoadingException(customItem.plugin, message)
         }
-        if (outcome.item != null || outcome.customItemMiss == CustomItems.Built.Reason.NOT_READY) return null
-        return describeMiss(crate, customItem, outcome)
+        throw CrateConfigException(message)
     }
 
     private fun build(crate: CrateDefinition, amount: Int): Pair<CustomItemReference?, ItemBuildOutcome> {
@@ -81,3 +72,6 @@ internal object KeyItems {
             "key.material of crate '${crate.id}': ${crate.keyDefinition.material} was not built"
         }
 }
+
+/** No key was built because [plugin], which builds the key item, is still loading its items. */
+internal class ItemPluginLoadingException(val plugin: CustomItemPlugin, message: String) : CrateConfigException(message)

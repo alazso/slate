@@ -398,7 +398,7 @@ class CrateManagerReloadTest {
     }
 
     @Test
-    fun `a crate whose key provider is not installed fails without an error report`() {
+    fun `a crate whose key provider is not installed loads with a warning and without an error report`() {
         val reported = CopyOnWriteArrayList<String>()
         val reports = ErrorReports().apply { install { source, _ -> reported += source } }
         LogUtil.init(Logger.getAnonymousLogger().apply { useParentHandlers = false }, reports)
@@ -415,16 +415,19 @@ class CrateManagerReloadTest {
                 ),
             )
 
-            val summary = CrateManager(plugin, ConfigValidator()) { PluginConfig() }.reload()
+            val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+            val summary = manager.reload()
 
-            assertEquals(1, summary.filesFailed)
-            val details = summary.fileOutcomes[crateFile.path]?.details.orEmpty()
-            assertTrue(
-                details.contains(
-                    "key.providerItemId of crate 'alpha': itemsadder:keys/alpha was not built: " +
-                        "ItemsAdder is not installed, not enabled or not visible to Slate (PLUGIN_OFF)",
-                ),
-            ) { details }
+            assertEquals(0, summary.filesFailed)
+            assertNotNull(manager.byId("alpha"))
+            val warning = summary.cratePerFileResults[crateFile.path]?.warnings.orEmpty().single()
+            assertEquals("key.providerItemId", warning.keyPath)
+            assertEquals(
+                "itemsadder:keys/alpha was not built: " +
+                    "ItemsAdder is not installed, not enabled or not visible to Slate (PLUGIN_OFF); " +
+                    "menus show a placeholder in its place",
+                warning.message,
+            )
             assertEquals(emptyList<String>(), reported.toList())
         } finally {
             LogUtil.init(Logger.getLogger("Slate"), ErrorReports().apply { clear() })

@@ -15,6 +15,7 @@ import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.crate.CrateConfigException
+import so.alaz.slate.key.PhysicalKeyGive
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateText
 import so.alaz.slate.util.LogUtil
@@ -153,11 +154,12 @@ object KeyCommand {
             return 0
         }
 
-        val targetUuid = CommandHelpers.target(Bukkit.getServer(), playerArg)?.uniqueId
-        if (targetUuid == null) {
+        val target = CommandHelpers.target(Bukkit.getServer(), playerArg)
+        if (target == null) {
             CommandMessages.chat(sender, MessageKeys.KEYS_PLAYER_NOT_FOUND)
             return 0
         }
+        val targetUuid = target.uniqueId
 
         val crateManager = SlateAPI.crateManager()
         val crate = crateManager?.byId(crateId)
@@ -168,12 +170,29 @@ object KeyCommand {
 
         val scope = SlateAPI.pluginScope()
         val keyService = SlateAPI.keyService()
-        if (scope == null || keyService == null) {
+        val heldKeyGives = SlateAPI.plugin()?.heldKeyGives
+        if (scope == null || keyService == null || heldKeyGives == null) {
             CommandMessages.notInitialized(sender)
             return 0
         }
 
         val physicalTarget = if (usePhysical) Bukkit.getPlayer(targetUuid) else null
+        if (usePhysical && physicalTarget == null && type == MutationType.GIVE) {
+            val targetName = target.name ?: playerArg
+            val held = heldKeyGives.holdForOffline(targetUuid, targetName, crate, amount)
+            if (held != null) {
+                CommandMessages.chat(
+                    sender,
+                    MessageKeys.KEYS_GIVE_SUCCESS,
+                    mapOf(
+                        "message" to "Holding $amount physical key(s) for '$crateId' for $targetName until " +
+                            "${held.plugin.plugin()} has loaded its items and $targetName is online; they are given then.",
+                        "suffix" to reasonSuffix(reason),
+                    ),
+                )
+                return Command.SINGLE_SUCCESS
+            }
+        }
         val inputError = when {
             usePhysical && physicalTarget == null -> "Target must be online for physical key operations."
             usePhysical && type == MutationType.SET -> "Physical set mode is not supported. Use take/give."
@@ -192,8 +211,13 @@ object KeyCommand {
             val result = runCatching {
                 if (physicalTarget != null) {
                     if (type == MutationType.GIVE) {
-                        val given = keyService.givePhysicalKeys(physicalTarget, crate, amount)
-                        "Granted $given/$amount physical key(s) for '$crateId' to ${physicalTarget.name}."
+                        when (val give = heldKeyGives.give(physicalTarget, crate, amount)) {
+                            is PhysicalKeyGive.Given ->
+                                "Granted ${give.given}/$amount physical key(s) for '$crateId' to ${physicalTarget.name}."
+                            is PhysicalKeyGive.Held ->
+                                "Holding $amount physical key(s) for '$crateId' for ${physicalTarget.name} until " +
+                                    "${give.plugin.plugin()} has loaded its items; they are given then."
+                        }
                     } else {
                         val removed = keyService.takePhysicalKeys(physicalTarget, crate, amount)
                         "Removed $removed/$amount physical key(s) for '$crateId' from ${physicalTarget.name}."

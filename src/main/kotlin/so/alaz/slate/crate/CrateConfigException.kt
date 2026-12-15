@@ -5,4 +5,4 @@ package so.alaz.slate.crate
  * key provider whose plugin is not installed. Its message names the crate and the reason. Callers show or log the
  * message and do not report this exception as an error.
  */
-internal class CrateConfigException(message: String) : IllegalStateException(message)
+internal open class CrateConfigException(message: String) : IllegalStateException(message)

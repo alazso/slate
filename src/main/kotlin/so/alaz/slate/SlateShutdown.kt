@@ -19,10 +19,10 @@ internal val SETTLE_WAIT: Duration = Duration.ofSeconds(5)
 
 /**
  * Disables Slate's parts in the order Taffy documents: the PlaceholderAPI expansion, the open menus, the crate
- * displays, the scheduler, the running crate openings, the running prize claims, the custom item integrations through
- * [closeCustomItems], storage, then [scope]. A part that is null was never built, and its step is skipped. Each step
- * runs through [Shutdown.closeQuietly], so a step that throws is logged as a warning with its stack trace and reported
- * under `shutdown`, and the next step still runs.
+ * displays, the scheduler, the running crate openings, the running prize claims, the physical key gives still held
+ * through [closeHeldKeyGives], the custom item integrations through [closeCustomItems], storage, then [scope]. A part
+ * that is null was never built, and its step is skipped. Each step runs through [Shutdown.closeQuietly], so a step
+ * that throws is logged as a warning with its stack trace and reported under `shutdown`, and the next step still runs.
  *
  * Closing the menus ends every animation, and closing the scheduler fails every dispatch that has not started, so an
  * opening or claim waiting on either resumes. The openings and claims steps refuse new ones and wait up to
@@ -38,6 +38,7 @@ internal fun shutDownSlate(
     scheduler: Scheduler?,
     openingPipeline: OpeningPipeline?,
     claimService: ClaimService?,
+    closeHeldKeyGives: () -> Unit,
     closeCustomItems: () -> Unit,
     storageService: StorageService?,
     scope: Job,
@@ -66,6 +67,7 @@ internal fun shutDownSlate(
             }
         }
     }
+    step("log the held physical key gives", closeHeldKeyGives)
     step("close the custom item integrations", closeCustomItems)
     storageService?.let { storage ->
         step("close storage") { runBlocking { storage.shutdown() } }

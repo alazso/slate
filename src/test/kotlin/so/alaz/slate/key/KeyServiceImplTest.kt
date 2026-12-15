@@ -223,7 +223,7 @@ class KeyServiceImplTest {
     }
 
     @Test
-    fun `a key whose plugin is still loading its items passes validation`() {
+    fun `a key whose plugin is still loading its items is not minted and names the plugin`() {
         val crate = strictCrate(provider = KeyProvider.Nexo, providerItemId = "slate:key")
 
         mockkObject(ItemFactory)
@@ -231,14 +231,21 @@ class KeyServiceImplTest {
             every { ItemFactory.buildOutcome(any()) } returns
                 ItemBuildOutcome(null, CustomItems.Built.Reason.NOT_READY)
 
-            assertNull(KeyItems.validate(crate))
+            val loading = assertThrows<ItemPluginLoadingException> { KeyItems.mint(crate, 1) }
+
+            assertEquals(CustomItemPlugin.NEXO, loading.plugin)
+            assertEquals(
+                "key.providerItemId of crate '${crate.id}': nexo:slate:key was not built: " +
+                    "Nexo is still loading its items (NOT_READY)",
+                loading.message,
+            )
         } finally {
             unmockkObject(ItemFactory)
         }
     }
 
     @Test
-    fun `a key whose plugin has no item with its id fails validation with the reason`() {
+    fun `a key whose plugin has no item with its id is not minted and is not held`() {
         val crate = strictCrate(provider = KeyProvider.Nexo, providerItemId = "slate:key")
 
         mockkObject(ItemFactory)
@@ -246,10 +253,13 @@ class KeyServiceImplTest {
             every { ItemFactory.buildOutcome(any()) } returns
                 ItemBuildOutcome(null, CustomItems.Built.Reason.UNKNOWN_ID)
 
+            val refused = assertThrows<CrateConfigException> { KeyItems.mint(crate, 1) }
+
+            assertFalse(refused is ItemPluginLoadingException)
             assertEquals(
                 "key.providerItemId of crate '${crate.id}': nexo:slate:key was not built: " +
                     "Nexo has no item with that id (UNKNOWN_ID)",
-                KeyItems.validate(crate),
+                refused.message,
             )
         } finally {
             unmockkObject(ItemFactory)

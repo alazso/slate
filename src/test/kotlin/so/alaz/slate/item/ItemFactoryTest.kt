@@ -7,14 +7,19 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import org.bukkit.Material
 import org.bukkit.inventory.ItemStack
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import so.alaz.taffy.hooks.CustomItemPlugin
 import so.alaz.taffy.hooks.CustomItems
+import so.alaz.taffy.hooks.HookState
+import so.alaz.taffy.hooks.HookStatus
 
 class ItemFactoryTest {
     private val items = mockk<CustomItems>()
@@ -22,7 +27,78 @@ class ItemFactoryTest {
     @AfterEach
     fun releaseCustomItems() {
         SlateCustomItems.hold(null)
-        unmockkObject(ItemStackCodec)
+        ItemFactory.failedAtLastCheck(emptySet())
+        unmockkObject(ItemStackCodec, MissingItemPlaceholder)
+    }
+
+    @Test
+    fun `a custom item that is not built shows as the placeholder of its reference and reason`() {
+        val placeholder = mockk<ItemStack>()
+        mockkObject(MissingItemPlaceholder)
+        every { MissingItemPlaceholder.create(any(), any()) } returns placeholder
+        SlateCustomItems.hold(items)
+        val ruby = CustomItemReference.parse("nexo:ruby")
+
+        for (reason in listOf(
+            CustomItems.Built.Reason.NOT_READY,
+            CustomItems.Built.Reason.UNKNOWN_ID,
+            CustomItems.Built.Reason.FAILED,
+            CustomItems.Built.Reason.PLUGIN_OFF,
+        )) {
+            every { items.build("nexo:ruby") } returns CustomItems.Built(null, reason)
+
+            val shown = ItemFactory.buildVisual(ItemBuildRequest(material = "STONE", customItem = ruby), Material.PAPER)
+
+            assertSame(placeholder, shown)
+            verify { MissingItemPlaceholder.create(ruby, reason) }
+        }
+    }
+
+    @Test
+    fun `the placeholder is a barrier, neither stone nor paper`() {
+        val material = MissingItemPlaceholder.MATERIAL
+
+        assertEquals(Material.BARRIER, material)
+        assertFalse(material == Material.STONE || material == Material.PAPER)
+    }
+
+    @Test
+    fun `a plugin that throws from a build misses with FAILED and is reported under its hook`() {
+        val reported = java.util.concurrent.CopyOnWriteArrayList<String>()
+        so.alaz.slate.util.LogUtil.init(
+            java.util.logging.Logger.getAnonymousLogger().apply { useParentHandlers = false },
+            so.alaz.taffy.platform.ErrorReports().apply { install { source, _ -> reported += source } },
+        )
+        try {
+            every { items.build("nexo:ruby") } throws IllegalStateException("Nexo broke")
+            SlateCustomItems.hold(items)
+
+            val built = SlateCustomItems.build(CustomItemReference.parse("nexo:ruby"))
+
+            assertNull(built.item())
+            assertEquals(CustomItems.Built.Reason.FAILED, built.reason())
+            assertEquals(listOf("hook.nexo"), reported.toList())
+        } finally {
+            so.alaz.slate.util.LogUtil.init(
+                java.util.logging.Logger.getLogger("Slate"),
+                so.alaz.taffy.platform.ErrorReports().apply { clear() },
+            )
+        }
+    }
+
+    @Test
+    fun `loading reads whether the plugin's status is LOADING`() {
+        every { items.statuses() } returns listOf(
+            HookStatus("Nexo", HookState.LOADING, "1.0", null),
+            HookStatus("ItemsAdder", HookState.ON, "4.0", null),
+        )
+        SlateCustomItems.hold(items)
+
+        assertTrue(SlateCustomItems.loading(CustomItemPlugin.NEXO))
+        assertFalse(SlateCustomItems.loading(CustomItemPlugin.ITEMSADDER))
+        assertFalse(SlateCustomItems.loading(CustomItemPlugin.CRAFTENGINE))
+        SlateCustomItems.hold(null)
+        assertFalse(SlateCustomItems.loading(CustomItemPlugin.NEXO))
     }
 
     @Test
