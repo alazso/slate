@@ -4,7 +4,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
-import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,9 +11,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
-import so.alaz.slate.key.KeyType
 import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.storage.StorageException
 import so.alaz.taffy.storage.StorageSettings
 
 @Tag("database")
@@ -69,34 +69,25 @@ class SqliteMigrationTest {
     }
 
     @Test
-    fun `migration recovers when V001 ran without later tables`() = runTest {
+    fun `a database that lacks tables of the version its old version table records stops the start unchanged`() = runTest {
         createPartiallyMigratedV1Database()
-        val playerId = UUID.randomUUID()
-        val crateId = "legendary"
-        val openAt = Instant.parse("2026-01-01T00:00:00Z")
+        val before = SqliteTestDatabases.create(dataPath).rows()
+        val storage = storage()
 
-        val storage = start()
-        try {
-            assertTrue(Files.list(dataPath.resolve("backups")).use { files -> files.count() } == 1L)
-            assertEquals(0, storage.getPityCount(playerId, crateId))
-            assertEquals(null, storage.getCooldown(playerId, crateId))
+        val failure = assertThrows<StorageException> { storage.initialize() }
+        storage.shutdown()
 
-            storage.setPityCount(playerId, crateId, 2)
-            storage.setCooldown(playerId, crateId, openAt)
-            storage.addPendingPrize(playerId, crateId, "diamond_pack")
-            storage.logOpen(playerId, crateId, "diamond_pack", "Diamond Pack", KeyType.Virtual)
-
-            assertEquals(2, storage.getPityCount(playerId, crateId))
-            assertEquals(openAt, storage.getCooldown(playerId, crateId))
-            assertEquals(1, storage.getPendingPrizes(playerId).size)
-            assertEquals(1, storage.countOpens(playerId, crateId))
-        } finally {
-            storage.shutdown()
-        }
+        val message = failure.message.orEmpty()
+        assertTrue("slate_schema_version" in message) { message }
+        listOf("pity", "cooldowns", "open_log", "pending_prizes").forEach { assertTrue(it in message) { message } }
+        assertEquals(before, SqliteTestDatabases.create(dataPath).rows())
+        assertFalse(Files.exists(dataPath.resolve("backups")))
     }
 
-    private suspend fun start(): TaffyStorage =
-        TaffyStorage(storagePlugin(dataPath), ErrorReports(), StorageSettings.sqlite(SQLITE_FILE)).apply { initialize() }
+    private fun storage(): TaffyStorage =
+        TaffyStorage(storagePlugin(dataPath), ErrorReports(), StorageSettings.sqlite(SQLITE_FILE))
+
+    private suspend fun start(): TaffyStorage = storage().apply { initialize() }
 
     private fun connect(): Connection = DriverManager.getConnection("jdbc:sqlite:${dbPath.toAbsolutePath()}")
 

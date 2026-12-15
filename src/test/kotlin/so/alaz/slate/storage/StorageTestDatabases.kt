@@ -6,6 +6,7 @@ import io.papermc.paper.plugin.configuration.PluginMeta
 import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
+import java.util.HexFormat
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
 import org.bukkit.plugin.Plugin
@@ -41,13 +42,19 @@ object DatabaseImages {
     fun postgres(): PostgreSQLContainer<*> = PostgreSQLContainer<Nothing>(DockerImageName.parse(POSTGRES))
 }
 
-/** One empty database of a storage test. */
+/** One database of a storage test. */
 interface TestDatabase {
+    /** The database it is. */
+    val dialect: Dialect
+
     /** The settings that reach the database. */
     val settings: StorageSettings
 
+    /** A new connection to the database, in autocommit mode, which the caller closes. */
+    fun connect(): Connection
+
     /** The names of the tables the database holds, in lowercase. */
-    fun tables(): Set<String>
+    fun tables(): Set<String> = connect().use { it.tableNames(dialect) }
 }
 
 /** Where a storage suite makes its databases. */
@@ -59,12 +66,12 @@ fun interface TestDatabaseSource {
 /** A SQLite database in the file [SQLITE_FILE] of the test's data folder. */
 object SqliteTestDatabases : TestDatabaseSource {
     override fun create(dataPath: Path): TestDatabase = object : TestDatabase {
+        override val dialect: Dialect = Dialect.SQLITE
+
         override val settings: StorageSettings = StorageSettings.sqlite(SQLITE_FILE)
 
-        override fun tables(): Set<String> =
-            DriverManager.getConnection("jdbc:sqlite:${dataPath.resolve(SQLITE_FILE).toAbsolutePath()}").use {
-                it.tableNames(Dialect.SQLITE)
-            }
+        override fun connect(): Connection =
+            DriverManager.getConnection("jdbc:sqlite:${dataPath.resolve(SQLITE_FILE).toAbsolutePath()}")
     }
 }
 
@@ -76,40 +83,48 @@ class ServerTestDatabases(
     private val dialect: Dialect,
     private val container: JdbcDatabaseContainer<*>,
 ) : TestDatabaseSource {
-    override fun create(dataPath: Path): TestDatabase {
+    override fun create(dataPath: Path): ServerTestDatabase {
         val name = "slate_${NEXT_DATABASE.incrementAndGet()}"
         container.createConnection("").use { admin ->
             admin.createStatement().use { it.execute("CREATE DATABASE $name") }
         }
-        val host = container.host
-        val port = container.firstMappedPort
-        val server = StorageSettings.Server.of(
+        return ServerTestDatabase(dialect, container, name)
+    }
+
+    private companion object {
+        val NEXT_DATABASE = AtomicInteger()
+    }
+}
+
+/** The database [name] on the server of [container], reached with the container's user. */
+class ServerTestDatabase(
+    override val dialect: Dialect,
+    private val container: JdbcDatabaseContainer<*>,
+    val name: String,
+) : TestDatabase {
+    private val host = container.host
+    private val port = container.firstMappedPort
+
+    override val settings: StorageSettings = StorageSettings.server(
+        dialect,
+        StorageSettings.Server.of(
             host,
             port,
             name,
             container.username,
             container.password,
             StorageSettings.SslMode.DISABLE,
-        )
-        return object : TestDatabase {
-            override val settings: StorageSettings = StorageSettings.server(dialect, server)
+        ),
+    )
 
-            override fun tables(): Set<String> {
-                val url = when (dialect) {
-                    Dialect.MYSQL -> "jdbc:mysql://$host:$port/$name?sslMode=DISABLED&allowPublicKeyRetrieval=true"
-                    Dialect.MARIADB -> "jdbc:mariadb://$host:$port/$name"
-                    Dialect.POSTGRES -> "jdbc:postgresql://$host:$port/$name"
-                    Dialect.SQLITE -> error("a server database is not SQLite")
-                }
-                return DriverManager.getConnection(url, container.username, container.password).use {
-                    it.tableNames(dialect)
-                }
-            }
+    override fun connect(): Connection {
+        val url = when (dialect) {
+            Dialect.MYSQL -> "jdbc:mysql://$host:$port/$name?sslMode=DISABLED&allowPublicKeyRetrieval=true"
+            Dialect.MARIADB -> "jdbc:mariadb://$host:$port/$name"
+            Dialect.POSTGRES -> "jdbc:postgresql://$host:$port/$name"
+            Dialect.SQLITE -> error("a server database is not SQLite")
         }
-    }
-
-    private companion object {
-        val NEXT_DATABASE = AtomicInteger()
+        return DriverManager.getConnection(url, container.username, container.password)
     }
 }
 
@@ -128,6 +143,31 @@ fun storagePlugin(dataFolder: Path): Plugin {
             TaffyStorage::class.java.classLoader.getResourceAsStream(firstArg<String>())
         }
     }
+}
+
+/**
+ * The rows of every table of the database, by table name in lowercase. Each row is the text of its values, with a
+ * byte array in hexadecimal and `NULL` for a null, and the rows of a table are sorted.
+ */
+fun TestDatabase.rows(): Map<String, List<List<String>>> = connect().use { it.rows(dialect) }
+
+/** The rows of every table of the database behind this connection, as [TestDatabase.rows] gives them. */
+fun Connection.rows(dialect: Dialect): Map<String, List<List<String>>> =
+    tableNames(dialect).associateWith { table ->
+        createStatement().use { statement ->
+            statement.executeQuery("SELECT * FROM $table").use { result ->
+                val columns = result.metaData.columnCount
+                buildList {
+                    while (result.next()) add((1..columns).map { result.getObject(it).asText() })
+                }.sortedBy { it.toString() }
+            }
+        }
+    }
+
+private fun Any?.asText(): String = when (this) {
+    null -> "NULL"
+    is ByteArray -> HexFormat.of().formatHex(this)
+    else -> toString()
 }
 
 private fun Connection.tableNames(dialect: Dialect): Set<String> = createStatement().use { statement ->

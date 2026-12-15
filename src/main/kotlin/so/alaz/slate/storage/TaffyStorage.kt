@@ -13,6 +13,7 @@ import org.bukkit.plugin.Plugin
 import so.alaz.slate.crate.anchor.CrateAnchor
 import so.alaz.slate.key.KeyType
 import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.storage.Baseline
 import so.alaz.taffy.storage.Migration
 import so.alaz.taffy.storage.Row
 import so.alaz.taffy.storage.Storage
@@ -25,8 +26,9 @@ import so.alaz.taffy.storage.TxWork
  * [StorageService] over Taffy's [Storage], on SQLite, MySQL, MariaDB or PostgreSQL.
  *
  * [initialize] starts storage for [plugin] with [settings] and brings the schema up to date from the scripts
- * `db/migration/<dialect>/V<n>__<name>.sql` of [MIGRATIONS]. It fails with what the future of [Storage.start] fails
- * with, and a coroutine cancelled while it waits cancels that future, so the storage the start builds closes itself.
+ * `db/migration/<dialect>/V<n>__<name>.sql` of [MIGRATIONS], first taking over a database that Slate 0.6.0 or earlier
+ * set up, as [BASELINE] describes. It fails with what the future of [Storage.start] fails with, and a coroutine
+ * cancelled while it waits cancels that future, so the storage the start builds closes itself.
  * [shutdown] cancels a start still running and closes the storage a start built, on the calling thread, waiting up to
  * [CLOSE_DRAIN] for the work already queued. It does nothing when [initialize] was never called.
  *
@@ -53,7 +55,7 @@ class TaffyStorage(
     private var storage: Storage? = null
 
     override suspend fun initialize() {
-        val start = Storage.start(plugin, errors, settings, MIGRATIONS, clock)
+        val start = Storage.start(plugin, errors, settings, MIGRATIONS, BASELINE, clock)
         starting = start
         storage = start.await()
     }
@@ -426,6 +428,24 @@ class TaffyStorage(
             Migration(6, "open_log_indexes"),
             Migration(7, "currency"),
         )
+
+        /**
+         * The version table of Slate 0.6.0 and earlier, `slate_schema_version`, with one row per applied migration.
+         *
+         * On a database that has no version table of Taffy's yet, a start records the migrations up to the highest
+         * version in it as applied without running them, renames it to `slate_schema_version_baseline` and runs the
+         * migrations above that version. On SQLite it first copies the database file into `backups/`. When the
+         * database lacks a table or a column that the scripts of those migrations create, the start stops before it
+         * changes anything.
+         *
+         * Taffy's version table on MySQL, MariaDB and PostgreSQL has the same name, so a table of that name in another
+         * layout is taken over, and one in Taffy's layout is Taffy's own and the baseline is ignored. On SQLite Taffy's
+         * version table is `schema_version`.
+         *
+         * The rows are read as stored: Slate 0.6.0 wrote UUIDs on SQLite as 16-byte blobs and on PostgreSQL as `uuid`,
+         * the shapes [so.alaz.taffy.storage.Params.uuid] binds.
+         */
+        val BASELINE: Baseline = Baseline.versionTable("slate_schema_version").takeOverSameName().checkSchema()
 
         /** How long [shutdown] waits for the database work already queued. */
         val CLOSE_DRAIN: Duration = Duration.ofSeconds(10)

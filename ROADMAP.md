@@ -11,7 +11,7 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 - Root config loading and validation for database and bulk-open settings.
 - Crate YAML loading with validation, filename-derived ids, optional recursive scanning, and last-known-good retention on reload failures.
 - Persistent SQLite/PostgreSQL storage mappings for virtual keys, pity, cooldowns, open logs, pending prizes, crate anchors, and open-operation audit records.
-- Dialect-specific SQL migrations through `V004`, including recovery for older V001 databases that are missing later core tables.
+- Dialect-specific SQL migrations `V1` to `V7` for SQLite, MySQL, MariaDB and PostgreSQL. The first start on a SQLite or PostgreSQL database of 0.6.0 or earlier takes over its `slate_schema_version` table, keeping every row, and refuses a database that lacks a table or column of the schema version that table records.
 - Virtual keys and physical Slate keys, including strict PDC matching, amount-aware key counting for multi-key crates, and vanilla/Nexo/CraftEngine physical key provider support.
 - Reward item delivery for vanilla and reflected external providers: Nexo, CraftEngine, Oraxen, ItemsAdder, and MMOItems.
 - Opening pipeline with idempotent operation records, fresh per-command batch request ids, amount-aware key consumption/failure reasons, cooldown/max-pulls/world checks, events, pity handling, item/command/message delivery, pending-prize queueing, and open history logging.
