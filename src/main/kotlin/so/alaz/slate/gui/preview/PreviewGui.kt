@@ -11,14 +11,16 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
+import so.alaz.slate.message.SlateText
 import so.alaz.slate.probability.ChanceFormatter
 import so.alaz.slate.probability.ProbabilityEngine
-import so.alaz.slate.util.ComponentUtil
 
 /**
  * Preview GUI — opened from `/crates preview <crate>` or from the Crate Detail "Preview Rewards" tile.
@@ -36,7 +38,7 @@ class PreviewGui(
     private val backFactory: ((Player) -> SlateGui)? = null,
     initialTierFilter: String? = null,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_PREVIEW_TITLE, mapOf("name" to ComponentUtil.stripTags(crate.name))),
+    title = GuiTitle.message(MessageKeys.GUI_PREVIEW_TITLE, mapOf("name" to OwnerText(crate.name))),
     rows = 6,
 ) {
     private var page: Int = 0
@@ -99,7 +101,7 @@ class PreviewGui(
             type = runCatching { crate.keyDefinition.material }.getOrDefault(Material.CHEST)
         }
         val placeholders = mapOf(
-            "name" to crate.name,
+            "name" to OwnerText(crate.name),
             "mode" to crate.selection.mode.name,
             "structure" to crate.selection.structure.name,
             "count" to count,
@@ -125,7 +127,7 @@ class PreviewGui(
             "tier" to (prize.tier ?: "—"),
         )
         stack.editMeta { meta ->
-            meta.displayName(ComponentUtil.parse(prize.name))
+            meta.displayName(SlateText.owner(prize.name))
             val lore = mutableListOf<net.kyori.adventure.text.Component>()
             lore += GuiText.lore(MessageKeys.GUI_PREVIEW_REWARD_LORE_BASE, placeholders)
             if (prize.tier != null) lore += GuiText.lore(MessageKeys.GUI_PREVIEW_REWARD_LORE_TIER, placeholders)
@@ -141,7 +143,7 @@ class PreviewGui(
 
     private fun sortTile(): StaticSlot {
         val item = ItemStack(Material.HOPPER)
-        val modeLabel = GuiText.raw(sortMode.localeKey)
+        val modeLabel = GuiText.component(sortMode.localeKey)
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_PREVIEW_SORT_NAME, mapOf("mode" to modeLabel)))
             meta.lore(GuiText.lore(MessageKeys.GUI_PREVIEW_SORT_LORE))
@@ -156,7 +158,7 @@ class PreviewGui(
     private fun filterTile(): StaticSlot {
         val tier = orderedTiers.getOrNull(tierFilterIndex)
         tierFilter = tier
-        val label = tier ?: GuiText.raw(MessageKeys.GUI_PREVIEW_FILTER_ALL)
+        val label = tier ?: GuiText.component(MessageKeys.GUI_PREVIEW_FILTER_ALL)
         val material = if (tier == null) Material.NETHER_STAR else Material.WHITE_DYE
         val item = ItemStack(material)
         item.editMeta { meta ->
@@ -257,7 +259,7 @@ class PreviewGui(
 
     private fun sortPrizes(prizes: List<Prize>, mode: SortMode): List<Prize> {
         val byNameThenId = compareBy<Prize>(
-            { ComponentUtil.stripTags(it.name).trim().lowercase() },
+            { SlateText.stripTags(it.name).trim().lowercase() },
             { it.id.lowercase() },
         )
         return when (mode) {

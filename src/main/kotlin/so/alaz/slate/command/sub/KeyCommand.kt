@@ -9,12 +9,14 @@ import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
+import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.crate.CrateConfigException
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.SlateText
 import so.alaz.slate.util.LogUtil
 
 object KeyCommand {
@@ -255,7 +257,7 @@ object KeyCommand {
             }
             CommandMessages.dispatchForSender(sender) {
                 result.onSuccess { message ->
-                    val suffix = reason?.let { " <gray>reason=$it</gray>" }.orEmpty()
+                    val suffix = reasonSuffix(reason)
                     val key = when (type) {
                         MutationType.GIVE -> MessageKeys.KEYS_GIVE_SUCCESS
                         MutationType.TAKE -> MessageKeys.KEYS_TAKE_SUCCESS
@@ -310,7 +312,7 @@ object KeyCommand {
         scope.launch {
             crates.forEach { id -> keyService.setVirtualKeys(targetUuid, id, 0) }
             CommandMessages.dispatchForSender(sender) {
-                val suffix = reason?.let { " <gray>reason=$it</gray>" }.orEmpty()
+                val suffix = reasonSuffix(reason)
                 val target = crateId ?: "all crates"
                 CommandMessages.chat(
                     sender,
@@ -373,4 +375,7 @@ object KeyCommand {
         TAKE,
         SET,
     }
+
+    private fun reasonSuffix(reason: String?): Component =
+        reason?.let { SlateText.code(" <gray>reason=<reason></gray>", mapOf("reason" to it)) } ?: Component.empty()
 }

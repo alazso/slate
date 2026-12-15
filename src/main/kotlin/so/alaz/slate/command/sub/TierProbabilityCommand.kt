@@ -8,6 +8,7 @@ import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.probability.ChanceFormatter
 import so.alaz.slate.probability.ProbabilityEngine
 import so.alaz.slate.probability.SelectionStructure
@@ -80,11 +81,11 @@ object TierProbabilityCommand {
                                 }
                                 val mutability = ProbabilityCommandSupport.mutability(crate)
                                 if (!mutability.allowed) {
-                                    CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                     return@executes 0
                                 }
                                 if (mutability.warning != null) {
-                                    CommandMessages.raw(context.source.sender, "<yellow>${mutability.warning}</yellow>")
+                                    CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                 }
                                 val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                 if (loaded == null) {
@@ -101,7 +102,7 @@ object TierProbabilityCommand {
                                 TierMutationSupport.writeToYaml(state, yaml)
                                 val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                 if (!reloadResult.success) {
-                                    CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                     return@executes 0
                                 }
                                 CommandMessages.chat(context.source.sender, MessageKeys.TIER_CREATED, mapOf("tier" to tierId, "crate" to crateId))
@@ -131,11 +132,11 @@ object TierProbabilityCommand {
                                 }
                                 val mutability = ProbabilityCommandSupport.mutability(crate)
                                 if (!mutability.allowed) {
-                                    CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                     return@executes 0
                                 }
                                 if (mutability.warning != null) {
-                                    CommandMessages.raw(context.source.sender, "<yellow>${mutability.warning}</yellow>")
+                                    CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                 }
                                 val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                 if (loaded == null) {
@@ -156,7 +157,7 @@ object TierProbabilityCommand {
                                 TierMutationSupport.writeToYaml(state, yaml)
                                 val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                 if (!reloadResult.success) {
-                                    CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                     return@executes 0
                                 }
                                 CommandMessages.chat(context.source.sender, MessageKeys.TIER_DELETED, mapOf("tier" to tierId, "crate" to crateId))
@@ -189,11 +190,11 @@ object TierProbabilityCommand {
                                         }
                                         val mutability = ProbabilityCommandSupport.mutability(crate)
                                         if (!mutability.allowed) {
-                                            CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                             return@executes 0
                                         }
                                         if (mutability.warning != null) {
-                                            CommandMessages.raw(context.source.sender, "<yellow>${mutability.warning}</yellow>")
+                                            CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                         }
                                         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                         if (loaded == null) {
@@ -218,7 +219,7 @@ object TierProbabilityCommand {
                                         TierMutationSupport.writeToYaml(state, yaml)
                                         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                         if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                             return@executes 0
                                         }
                                         CommandMessages.chat(context.source.sender, MessageKeys.TIER_RENAMED, mapOf("oldTier" to oldTier, "newTier" to newTier, "crate" to crateId))
@@ -252,11 +253,11 @@ object TierProbabilityCommand {
                                         }
                                         val mutability = ProbabilityCommandSupport.mutability(crate)
                                         if (!mutability.allowed) {
-                                            CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                             return@executes 0
                                         }
                                         if (mutability.warning != null) {
-                                            CommandMessages.raw(context.source.sender, "<yellow>${mutability.warning}</yellow>")
+                                            CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                         }
                                         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                         if (loaded == null) {
@@ -276,7 +277,7 @@ object TierProbabilityCommand {
                                         TierMutationSupport.writeToYaml(state, yaml)
                                         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                         if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                             return@executes 0
                                         }
                                         CommandMessages.chat(context.source.sender, MessageKeys.TIER_WEIGHT_SET, mapOf("tier" to tierId, "weight" to weight, "crate" to crateId))
@@ -318,7 +319,7 @@ object TierProbabilityCommand {
                                     MessageKeys.TIER_INFO,
                                     mapOf(
                                         "tier" to tierId,
-                                        "name" to tier.displayName,
+                                        "name" to OwnerText(tier.displayName),
                                         "weight" to tier.weight,
                                         "chance" to ChanceFormatter.percent(tierChance),
                                         "rewards" to tierRows.size,

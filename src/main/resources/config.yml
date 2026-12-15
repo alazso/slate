@@ -4,6 +4,17 @@ language: en
 broadcastPrefix: "<gold>[Slate]</gold> "
 crateScanRecursive: false
 maxBulkOpenAmount: 10
+locales:
+  # When Slate starts, every message locales/en.yml lacks is added at the end of the file with its
+  # shipped text, so each message can be edited there while language is en. The files of other
+  # languages are not changed. Set to false to leave locales/en.yml as it is.
+  add-missing-keys: true
+placeholders:
+  # MiniMessage tags in PlaceholderAPI output are shown as written, and only its section-sign color
+  # and format codes apply. Set to true to also read the color, decoration, gradient, rainbow and
+  # reset tags it returns in hologram lines and menu titles. Click, hover and other tags in it are
+  # still shown as written.
+  formatted-output: false
 gui:
   click-cooldown-ms: 100
   animation-timeout-seconds: 30

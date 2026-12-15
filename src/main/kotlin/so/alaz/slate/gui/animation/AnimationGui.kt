@@ -15,7 +15,9 @@ import so.alaz.slate.crate.Prize
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
+import so.alaz.slate.message.MessageKeys
 import so.alaz.taffy.platform.Scheduler
 
 enum class AnimationState {
@@ -37,7 +39,7 @@ class AnimationGui(
     private val tickPitchRise: Float = 0.0f,
     private val revealVolume: Float = 1.0f,
     private val revealPitch: Float = 1.0f,
-) : SlateGui("Opening...", 3) {
+) : SlateGui(GuiTitle.message(MessageKeys.GUI_ANIMATION_TITLE), 3) {
     private val stateBySession = ConcurrentHashMap<UUID, AnimationState>()
     private val pitchPeakTick = lastTickSoundTick(template)
     private val forceCompleteRequests = ConcurrentHashMap<UUID, Boolean>()

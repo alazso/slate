@@ -54,7 +54,7 @@ class GuiRefreshLifecycleTest {
         )
     }
 
-    private class CounterGui : SlateGui(title = "Test", rows = 1) {
+    private class CounterGui : SlateGui(title = GuiTitle.template("Test"), rows = 1) {
         var counter: Int = 0
         var beforeOpenCalls: Int = 0
 

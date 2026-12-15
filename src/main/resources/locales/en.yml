@@ -139,8 +139,8 @@ messages:
       sim_done: "<green>Simulation complete for '{crate}' ({rolls} rolls).</green>"
       sim_line: "<gray>{line}</gray>"
       created: "<green>Created crate '{crate}'.</green>"
-      cloned: "<green>Cloned crate '{source}' -> '{target}'.</green>"
-      renamed: "<green>Renamed crate '{old}' -> '{new}'.</green>"
+      cloned: "<green>Cloned crate '{source}' → '{target}'.</green>"
+      renamed: "<green>Renamed crate '{old}' → '{new}'.</green>"
       deleted: "<green>Deleted crate '{crate}'.</green>"
       confirm_required: "<red>Add --confirm to continue.</red>"
       path_value: "<gray>{path} = {value}</gray>"
@@ -162,7 +162,7 @@ messages:
       list: "<green>Tiers for '{crate}':</green> <gray>{list}</gray>"
       created: "<green>Tier '{tier}' created in '{crate}'.</green>"
       deleted: "<green>Tier '{tier}' deleted from '{crate}'.</green>"
-      renamed: "<green>Tier renamed:</green> <gray>{oldTier} -> {newTier} (crate: {crate})</gray>"
+      renamed: "<green>Tier renamed:</green> <gray>{oldTier} → {newTier} (crate: {crate})</gray>"
       weight_set: "<green>Tier weight updated.</green> <gray>{tier} = {weight} (crate: {crate})</gray>"
       info: "<green>Tier '{tier}'</green> <gray>Name: {name} | Weight: {weight} | Chance: {chance} | Rewards: {rewards}</gray>"
       rewards_header: "<green>Rewards in tier '{tier}':</green>"
@@ -273,13 +273,13 @@ messages:
         lore: "<gray>Keys:</gray> <green>{availableKeys}</green><gray>/</gray><yellow>{requiredKeys}</yellow>\n<gray>{costSummary}</gray>\n<dark_gray>Click to open one</dark_gray>"
       open_blocked:
         name: "<red>Cannot Open</red>"
-        lore: "<red>{reason}</red>\n<gray>Keys:</gray> <yellow>{availableKeys}</yellow><gray>/{requiredKeys}</yellow>\n<gray>{costSummary}</gray>"
+        lore: "<red>{reason}</red>\n<gray>Keys:</gray> <yellow>{availableKeys}</yellow><gray>/</gray><yellow>{requiredKeys}</yellow>\n<gray>{costSummary}</gray>"
       bulk:
         name: "<gold>Bulk Open</gold>"
         lore: "<gray>Choose how many crates to open at once.</gray>\n<dark_gray>Click to open the bulk menu</dark_gray>"
       tier_header: "<aqua>Tier Previews</aqua>"
       tier_tile:
-        name: "<{tierColor}>{tierName}</{tierColor}>"
+        name: "<tier_color>{tierName}</tier_color>"
         lore: "<gray>Drop chance:</gray> <yellow>{tierChance}</yellow>\n<gray>Rewards in tier:</gray> <yellow>{rewardCount}</yellow>"
       open_ready_hotbar: "<green>Opening {crate}...</green>"
 
@@ -463,6 +463,8 @@ messages:
     editor:
       title: "<gold>{crate} Editor</gold>"
       tab:
+        name: "<aqua>{tab}</aqua>"
+        lore: "<gray>Click to switch tab.</gray>"
         general:
           name: "<gold>General</gold>"
           lore: "<gray>Name, lifecycle, cooldown, max pulls.</gray>"
@@ -508,9 +510,6 @@ messages:
       header:
         name: "<gold>{name}</gold> <dark_gray>({id})</dark_gray>"
         lore: "<gray>State:</gray> <yellow>{state}</yellow>\n<gray>Tiers:</gray> <yellow>{tiers}</yellow>\n<gray>Rewards:</gray> <yellow>{rewards}</yellow>\n<gray>Costs:</gray> <yellow>{costs}</yellow>"
-      tab:
-        name: "<aqua>{tab}</aqua>"
-        lore: "<gray>Click to switch tab.</gray>"
       field:
         name: "<yellow>{label}:</yellow> <white>{value}</white>"
         lore: "<dark_gray>Click to edit</dark_gray>"
@@ -527,6 +526,29 @@ messages:
       reward:
         name: "<gold>{name}</gold>"
         lore: "<gray>Tier:</gray> <yellow>{tier}</yellow>\n<gray>Weight:</gray> <yellow>{weight}</yellow>"
+      general:
+        name_updated: "<green>Crate name set to {name}.</green>"
+        state_updated: "<green>Crate state set to {state}.</green>"
+        required_keys_updated: "<green>Required keys set to {amount}.</green>"
+        cooldown_updated: "<green>Cooldown set to {duration}.</green>"
+        max_pulls_updated: "<green>Max pulls set to {amount}.</green>"
+        allowed_worlds_updated: "<green>Allowed worlds set to {worlds}.</green>"
+      costs:
+        added: "<green>Cost added: {entry}.</green>"
+        edited: "<green>Cost {index} set to {amount}.</green>"
+        removed: "<green>Cost {index} removed.</green>"
+      eligibility:
+        permissions_updated: "<green>{scope} permissions set to {permissions}.</green>"
+        regions_updated: "<green>{scope} regions set to {regions}.</green>"
+        worldguard_toggled: "<green>WorldGuard region checks: {state}.</green>"
+      animation:
+        toggled: "<green>Animation: {state}.</green>"
+        template: "<green>Animation template set to {template}.</green>"
+        duration: "<green>Animation duration set to {ticks} ticks.</green>"
+        tick_interval: "<green>Animation tick interval set to {ticks} ticks.</green>"
+        decoys: "<green>Decoy count set to {count}.</green>"
+        spin_speed: "<green>Spin speed set to {speed}.</green>"
+        sound: "<green>{which} sound set to {sound}.</green>"
 
     reward_editor:
       title: "<gold>Reward Editor</gold> <dark_gray>({crate})</dark_gray>"
@@ -555,5 +577,5 @@ messages:
       save_lore: "<gray>Writes draft to YAML and reloads.</gray>"
       save_ok: "<green>Reward saved & reloaded ({crate}).</green>"
 
-  hotbar: {}
-  title: {}
+    animation:
+      title: "<gold>Opening...</gold>"

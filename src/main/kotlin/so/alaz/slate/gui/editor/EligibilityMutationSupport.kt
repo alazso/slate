@@ -1,6 +1,5 @@
 package so.alaz.slate.gui.editor
 
-import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.gui.GuiClickContext
 
 /**
@@ -25,7 +24,6 @@ internal object EligibilityMutationSupport {
         val raw = EditorPromptSupport.prompt(
             context,
             "Enter comma-separated ${scope.name.lowercase()} permission nodes (blank to clear).",
-            SlateAPI.messageService(),
         ) ?: return false
         val perms = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         return EditorMutationSupport.applyMutation(
@@ -44,7 +42,6 @@ internal object EligibilityMutationSupport {
         val raw = EditorPromptSupport.prompt(
             context,
             "Enter comma-separated WorldGuard region ids for ${scope.name.lowercase()} (blank to clear).",
-            SlateAPI.messageService(),
         ) ?: return false
         val regions = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         return EditorMutationSupport.applyMutation(

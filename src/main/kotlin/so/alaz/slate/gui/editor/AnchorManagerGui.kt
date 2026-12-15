@@ -17,6 +17,7 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
@@ -35,7 +36,7 @@ import so.alaz.slate.util.LogUtil
 class AnchorManagerGui(
     private val backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() },
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_ANCHOR_MANAGER_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_ANCHOR_MANAGER_TITLE),
     rows = 6,
 ) {
     private var page: Int = 0
@@ -131,7 +132,7 @@ class AnchorManagerGui(
                     CommandMessages.dispatchForSender(context.player) {
                         if (removed) {
                             GuiSounds.success(context.player)
-                            SlateAPI.messageService()?.hotbar(
+                            SlateAPI.messages()?.sendActionBar(
                                 context.player,
                                 MessageKeys.GUI_ANCHOR_MANAGER_REMOVE_HOTBAR,
                                 mapOf("crate" to anchor.crateId),
@@ -157,7 +158,7 @@ class AnchorManagerGui(
                 GuiSounds.navigate(context.player)
                 scheduler.entity(context.player) {
                     context.player.teleport(location)
-                    SlateAPI.messageService()?.hotbar(
+                    SlateAPI.messages()?.sendActionBar(
                         context.player,
                         MessageKeys.GUI_ANCHOR_MANAGER_TP_HOTBAR,
                         mapOf("crate" to anchor.crateId),

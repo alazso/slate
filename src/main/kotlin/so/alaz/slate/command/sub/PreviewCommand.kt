@@ -11,6 +11,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.display.DisplayTextResolver
 import so.alaz.slate.gui.preview.PreviewGui
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.probability.ChanceFormatter
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.probability.ProbabilityEngine
@@ -69,7 +70,7 @@ object PreviewCommand {
                             MessageKeys.PREVIEW_HEADER,
                             mapOf(
                                 "crate" to crate.id,
-                                "name" to crate.name,
+                                "name" to OwnerText(crate.name),
                                 "prizes" to crate.prizes.size,
                                 "requiredKeys" to crate.requiredKeys,
                                 "cooldown" to crate.cooldown,
@@ -88,7 +89,7 @@ object PreviewCommand {
                         CommandMessages.chat(
                             context.source.sender,
                             MessageKeys.PREVIEW_SUMMARY,
-                            mapOf("summary" to DisplayTextResolver.renderCrateTemplate(crate.id, "top=<top_reward> (<top_chance>) rarest=<rarest_reward> (<rarest_chance>)")),
+                            mapOf("summary" to OwnerText(DisplayTextResolver.renderCrateTemplate(crate.id, "top=<top_reward> (<top_chance>) rarest=<rarest_reward> (<rarest_chance>)"))),
                         )
                         firstPrizes.forEach { row ->
                             val tierPart = if (table.structure == SelectionStructure.TIERS) {

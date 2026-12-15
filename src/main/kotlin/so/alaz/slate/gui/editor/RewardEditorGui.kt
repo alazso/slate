@@ -14,11 +14,13 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 
 /**
  * Reward Editor.
@@ -37,7 +39,7 @@ class RewardEditorGui(
     private val crate: CrateDefinition,
     selectedRewardId: String? = null,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_REWARD_EDITOR_TITLE, mapOf("crate" to crate.id)),
+    title = GuiTitle.message(MessageKeys.GUI_REWARD_EDITOR_TITLE, mapOf("crate" to crate.id)),
     rows = 5,
 ) {
     private val draft: RewardEditorDraft = RewardEditorDraft.fromCrate(crate, selectedRewardId)
@@ -55,7 +57,7 @@ class RewardEditorGui(
         }
 
         slot(4, headerTile(reward))
-        slot(9, fieldTile(Material.NAME_TAG, "Name", reward.name) { promptName(it) })
+        slot(9, fieldTile(Material.NAME_TAG, "Name", OwnerText(reward.name)) { promptName(it) })
         slot(10, fieldTile(Material.PAPER, "Tier", reward.tier ?: "none") { promptTier(it) })
         slot(11, fieldTile(Material.IRON_INGOT, "Weight", reward.weight.toString()) { promptWeight(it) })
         slot(12, fieldTile(Material.CLOCK, "Chance", reward.chance?.let { "${it}%" } ?: "(auto)") { promptChance(it) })
@@ -76,7 +78,7 @@ class RewardEditorGui(
             ?: ItemStack(Material.PAPER)
         val placeholders = mapOf(
             "id" to reward.id,
-            "name" to reward.name,
+            "name" to OwnerText(reward.name),
             "tier" to (reward.tier ?: "none"),
             "weight" to reward.weight,
             "items" to reward.items.size,
@@ -118,17 +120,17 @@ class RewardEditorGui(
     }
 
     private suspend fun promptName(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter reward display name.", SlateAPI.messageService()) ?: return
+        val value = EditorPromptSupport.prompt(context, "Enter reward display name.") ?: return
         applyMutation(context, draft.setSelectedName(value))
     }
 
     private suspend fun promptTier(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter tier id (blank to clear).", SlateAPI.messageService()) ?: return
+        val value = EditorPromptSupport.prompt(context, "Enter tier id (blank to clear).") ?: return
         applyMutation(context, draft.setSelectedTier(value.trim()))
     }
 
     private suspend fun promptWeight(context: GuiClickContext) {
-        val raw = EditorPromptSupport.prompt(context, "Enter positive integer weight.", SlateAPI.messageService()) ?: return
+        val raw = EditorPromptSupport.prompt(context, "Enter positive integer weight.") ?: return
         val parsed = raw.trim().toIntOrNull()
         if (parsed == null || parsed <= 0) {
             GuiSounds.denied(context.player)
@@ -139,7 +141,7 @@ class RewardEditorGui(
     }
 
     private suspend fun promptChance(context: GuiClickContext) {
-        val raw = EditorPromptSupport.prompt(context, "Enter chance % (0.000001-100).", SlateAPI.messageService()) ?: return
+        val raw = EditorPromptSupport.prompt(context, "Enter chance % (0.000001-100).") ?: return
         val parsed = raw.trim().toDoubleOrNull()
         if (parsed == null) {
             GuiSounds.denied(context.player)
@@ -167,13 +169,13 @@ class RewardEditorGui(
     }
 
     private suspend fun addCommand(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter command (no leading slash).", SlateAPI.messageService()) ?: return
+        val value = EditorPromptSupport.prompt(context, "Enter command (no leading slash).") ?: return
         val existing = draft.selectedReward()?.commands ?: emptyList()
         applyMutation(context, draft.setSelectedCommands(existing + value.trim()))
     }
 
     private suspend fun addMessage(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter message line.", SlateAPI.messageService()) ?: return
+        val value = EditorPromptSupport.prompt(context, "Enter message line.") ?: return
         val existing = draft.selectedReward()?.messages ?: emptyList()
         applyMutation(context, draft.setSelectedMessages(existing + value))
     }
@@ -206,7 +208,7 @@ class RewardEditorGui(
         val mutability = EditorCrateAccess.mutability(loaded.crate)
         if (!mutability.allowed) {
             GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>${mutability.warning ?: "Crate is immutable."}</red>", withPrefix = true)
+            CommandMessages.raw(context.player, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "Crate is immutable.")), withPrefix = true)
             return
         }
         if (!draft.dirty) {
@@ -218,11 +220,11 @@ class RewardEditorGui(
         val result = EditorCrateAccess.saveAndReload(loaded.file, loaded.yaml)
         if (!result.success) {
             GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>${result.message ?: "Save failed."}</red>", withPrefix = true)
+            CommandMessages.raw(context.player, "<red>{error}</red>", mapOf("error" to (result.message ?: "Save failed.")), withPrefix = true)
             return
         }
         GuiSounds.success(context.player)
-        SlateAPI.messageService()?.hotbar(context.player, MessageKeys.GUI_REWARD_EDITOR_SAVE_OK, mapOf("crate" to crate.id))
+        SlateAPI.messages()?.sendActionBar(context.player, MessageKeys.GUI_REWARD_EDITOR_SAVE_OK, mapOf("crate" to crate.id))
         val refreshed = EditorCrateAccess.findCrate(crate.id)
         if (refreshed != null) {
             EditorNavigationSupport.openGui(context, RewardEditorGui(refreshed, draft.selectedRewardId))
@@ -230,7 +232,7 @@ class RewardEditorGui(
     }
 
     private suspend fun addRewardTile(): StaticSlot = actionTile(Material.LIME_DYE, "Add Reward", "messages.gui.reward_editor.add_reward_lore") { context ->
-        val rewardId = EditorPromptSupport.prompt(context, "Enter new reward id.", SlateAPI.messageService()) ?: return@actionTile
+        val rewardId = EditorPromptSupport.prompt(context, "Enter new reward id.") ?: return@actionTile
         applyMutation(context, draft.createReward(rewardId.trim()))
     }
 
@@ -240,7 +242,7 @@ class RewardEditorGui(
         return item
     }
 
-    private fun fieldTile(material: Material, label: String, value: String, action: suspend (GuiClickContext) -> Unit): StaticSlot {
+    private fun fieldTile(material: Material, label: String, value: Any, action: suspend (GuiClickContext) -> Unit): StaticSlot {
         val item = ItemStack(material)
         val placeholders = mapOf("label" to label, "value" to value)
         item.editMeta { meta ->
@@ -295,7 +297,7 @@ class RewardEditorGui(
     private fun messageTile(message: String, index: Int): StaticSlot {
         val item = ItemStack(Material.PAPER)
         item.editMeta { meta ->
-            meta.displayName(GuiText.component(MessageKeys.GUI_REWARD_EDITOR_MESSAGE_NAME, mapOf("message" to message)))
+            meta.displayName(GuiText.component(MessageKeys.GUI_REWARD_EDITOR_MESSAGE_NAME, mapOf("message" to OwnerText(message))))
             meta.lore(GuiText.lore(MessageKeys.GUI_REWARD_EDITOR_MESSAGE_LORE, mapOf("index" to index)))
         }
         return StaticSlot(item) { ctx ->
@@ -353,7 +355,7 @@ class RewardEditorGui(
             RewardMutationSupport.Error.ITEMS_REQUIRED -> "At least one item entry required."
             null -> "Reward edit failed."
         }
-        CommandMessages.raw(context.player, "<red>$message</red>", withPrefix = true)
+        CommandMessages.raw(context.player, "<red>{error}</red>", mapOf("error" to message), withPrefix = true)
     }
 
     private fun serializeItemStack(stack: ItemStack): String {

@@ -11,12 +11,14 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.key.KeyType
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.storage.OpenHistoryEntry
 
 /**
@@ -32,7 +34,7 @@ class OpenHistoryGui(
     private val owner: Player,
     private val backFactory: ((Player) -> SlateGui)? = null,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_HISTORY_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_HISTORY_TITLE),
     rows = 6,
 ) {
     private var page: Int = 0
@@ -101,8 +103,8 @@ class OpenHistoryGui(
             ?.let { ItemFactory.visualStackForPrizeItem(it, Material.PAPER) }
             ?: ItemStack(Material.PAPER)
         val placeholders = mapOf(
-            "prize" to entry.prizeName,
-            "crate" to (crate?.name ?: entry.crateId),
+            "prize" to OwnerText(entry.prizeName),
+            "crate" to (crate?.name?.let(::OwnerText) ?: entry.crateId),
             "tier" to (prize?.tier ?: "—"),
             "keyType" to keyTypeLabel(entry.keyType),
             "when" to relativeTime(entry.openedAt),
@@ -116,7 +118,7 @@ class OpenHistoryGui(
 
     private fun filterTile(currentFilter: String?): StaticSlot {
         val item = ItemStack(Material.CHEST)
-        val label = currentFilter ?: GuiText.raw(MessageKeys.GUI_HISTORY_FILTER_ALL)
+        val label = currentFilter ?: GuiText.component(MessageKeys.GUI_HISTORY_FILTER_ALL)
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_HISTORY_FILTER_NAME, mapOf("crate" to label)))
             meta.lore(GuiText.lore(MessageKeys.GUI_HISTORY_FILTER_LORE))

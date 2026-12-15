@@ -21,6 +21,7 @@ import so.alaz.slate.item.ItemOverlay
 import so.alaz.slate.item.ItemProviderRegistry
 import so.alaz.slate.key.PhysicalKeyUtil
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.probability.ProbabilityVariableService
 import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.util.ItemUtil
@@ -334,7 +335,7 @@ object DebugCommand {
         CommandMessages.chat(
             source.sender,
             MessageKeys.DEBUG_CRATE_HEADER,
-            mapOf("crate" to crate.id, "name" to crate.name),
+            mapOf("crate" to crate.id, "name" to OwnerText(crate.name)),
         )
         CommandMessages.chat(
             source.sender,

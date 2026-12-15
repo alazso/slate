@@ -14,7 +14,7 @@ import so.alaz.slate.display.DisplayService
 import so.alaz.slate.economy.SlateEconomyService
 import so.alaz.slate.gui.GuiService
 import so.alaz.slate.key.KeyService
-import so.alaz.slate.message.MessageService
+import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.PlayerCrateQueryService
@@ -33,7 +33,7 @@ object SlateAPI {
     private var displayService: DisplayService? = null
     private var guiService: GuiService? = null
     private var pluginScope: CoroutineScope? = null
-    private var messageService: MessageService? = null
+    private var messages: SlateMessages? = null
     private var economyService: SlateEconomyService? = null
     private var claimService: ClaimService? = null
     private var playerCrateQueryService: PlayerCrateQueryService? = null
@@ -50,7 +50,7 @@ object SlateAPI {
         displayService: DisplayService,
         guiService: GuiService,
         pluginScope: CoroutineScope,
-        messageService: MessageService,
+        messages: SlateMessages,
         economyService: SlateEconomyService,
         claimService: ClaimService,
         playerCrateQueryService: PlayerCrateQueryService,
@@ -66,7 +66,7 @@ object SlateAPI {
         this.displayService = displayService
         this.guiService = guiService
         this.pluginScope = pluginScope
-        this.messageService = messageService
+        this.messages = messages
         this.economyService = economyService
         this.claimService = claimService
         this.playerCrateQueryService = playerCrateQueryService
@@ -87,7 +87,7 @@ object SlateAPI {
     fun guiService(): GuiService? = guiService
     fun pluginScope(): CoroutineScope? = pluginScope
     fun plugin(): SlatePlugin? = plugin
-    fun messageService(): MessageService? = messageService
+    fun messages(): SlateMessages? = messages
     fun economyService(): SlateEconomyService? = economyService
     fun claimService(): ClaimService? = claimService
     fun playerCrateQueryService(): PlayerCrateQueryService? = playerCrateQueryService

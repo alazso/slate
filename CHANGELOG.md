@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `paper-plugin.yml` declares WorldGuard, WorldEdit, Nexo, ItemsAdder, Oraxen, CraftEngine, MMOItems, HeadDatabase and CrazyCrates as optional dependencies loaded before Slate, beside Vault and PlaceholderAPI.
 - `paper-plugin.yml` declares every Slate permission node with a description and a default, and the wildcards `slate.*`, `slate.player.*`, `slate.admin.*`, `slate.admin.key.*`, `slate.admin.anchor.*`, `slate.admin.debug.*`, `slate.crate.*`, `slate.reward.*` and `slate.tier.*`. Every node defaults to operators only, except `slate.animation.skip`, which defaults to false and is granted by no wildcard.
 - `config.yml` and every crate file carry a layout version under `config-version`, and Slate upgrades an older file when it loads it, keeping the previous file beside it as `<file name>.v<N>.bak`. A 0.6.0 `config.yml` (version 1) moves to version 2, gains every key it lacks with its comments and loses the `cluster.redis` section and the `currency.ledger` setting. The comments above `currency.default-provider` and `currency.default-currency` are replaced with the 0.7.0 ones unless the owner changed them. The upgrade keeps every value, so a file with `currency.default-provider: ledger` stops Slate from enabling until it is set to `auto` or `vault`. A crate file without `config-version` moves to version 1, with its `crate-version` key renamed to `config-version`.
+- `locales.add-missing-keys` in `config.yml`, on by default: when Slate enables, every message `locales/en.yml` lacks is added at the end of the file with its shipped text. The owner's own lines stay as they are. The start that adds them still logs the warning that lists the messages the file lacks, before the line that counts the messages added.
+- `placeholders.formatted-output` in `config.yml`, off by default: when on, the color, decoration, gradient, rainbow and reset tags in PlaceholderAPI output are read in hologram lines and menu titles. Click, hover and other tags in that output, and every tag in PlaceholderAPI output in chat messages, are shown as written. Reward commands fill in `%player%` alone and no PlaceholderAPI placeholder.
+- Messages for the crate editor's notices after a change, for its General, Costs, Eligibility, Animation, Rewards and Preview tab tiles, and for the opening animation's menu title.
 
 ### Changed
 
@@ -38,6 +41,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/slate crate create`, `clone` and `rename` and the crate editor's create and clone prompts refuse a new crate id that starts with a dot, before they write, copy or move a file.
 - Crate files that give one crate id, such as two files of one name in different subfolders read with `crateScanRecursive`, all fail to load with a line naming them, instead of one replacing the other. A crate already loaded from one of them stays in effect.
 - `/slate reload` logs the errors of a `config.yml` it does not apply.
+- Messages, menu text and hologram lines render through Taffy's `Text` and `Messages`. PlaceholderAPI fills in the placeholders of a template once, and those of an inserted crate, prize or tier name or other text the owner wrote once. It never fills in those of any other inserted value. A MiniMessage tag in what a placeholder returns is shown as written, so a nickname or other placeholder output holding a tag cannot add a click event. Section-sign color and format codes in that output still apply, to the output only. A player name, typed input or error inserted into a message is shown as written, and crate, prize and tier names keep their formatting. A color or format that a crate, prize or tier name leaves open no longer carries into the text after the name.
+- A message sent to a player is rendered on the player's thread, with PlaceholderAPI asked for that player. Menu text without a viewer and a message sent to the console ask PlaceholderAPI for no player.
+- Menu titles show their colors and are no longer cut to 32 characters.
+- The crate editor's General, Costs, Eligibility, Animation, Rewards and Preview tab tiles show their own name and a description line from `messages.gui.editor.tab.<tab>`, above the common tab lore.
+- A `{name}` in a locale file is read in any letter case.
+- With `language` set to anything other than `en`, a message that `locales/<language>.yml` lacks is shown in the English text bundled with Slate instead of the text in `locales/en.yml`, and each time the locale files are read a warning lists those messages. When `locales/<language>.yml` does not exist, every message is shown in the bundled English text instead of the text in `locales/en.yml`, with a warning that names the missing file. Changes to `locales/en.yml` show only while `language` is `en`. `locales.add-missing-keys` adds messages to `locales/en.yml` alone and never writes to the file of another language, so a message new in 0.7.0 shows in the bundled English text until it is added to that file by hand.
+- Log lines no longer start with a second `[Slate]`, and debug lines start with `[DEBUG]`.
+- The bundled crate detail tier tile colors the tier name with `<tier_color>`. A locale file that writes the color as `<{tierColor}>` still shows it.
+- The bundled messages for a cloned or renamed crate and a renamed tier write `→` in place of `->`.
 - The bundled crate files and the crate files the editor and `/slate crate create` write carry `config-version: 1` in place of `crate-version: 1`.
 
 ### Removed
@@ -49,11 +61,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `/sla session` and `/sla migrate` commands and the `slate.admin.session` and `slate.admin.migrate` permissions.
 - `PlatformScheduler`, `CancellableTask` and `BukkitMainDispatcher`, with `SlatePlugin.platformScheduler` and `SlatePlugin.mainDispatcher`.
 - `ServerPlatform.current`, replaced by `ServerPlatform.of`, which names the platform from `Scheduler.mode()`.
+- `LocaleManager`, `MessageService` and `ComponentUtil`, with `SlateAPI.messageService()`, `SlatePlugin.localeManager` and `SlatePlugin.messageService`. `SlateAPI.messages()` returns the `SlateMessages` that replaces them.
+- `GuiText.raw`, `GuiText.loreBlock` and the `SlateGui.title` property. A `SlateGui` takes its title as a `GuiTitle`, rendered for the viewer when the menu opens, and `DisplayService` takes the function that renders a hologram line.
 
 ### Fixed
 
 - Opening a crate with a held key no longer places the key item or uses the clicked block.
 - The debug command reads held item tags by their stored type.
+- The crate editor's notices after a change show their text instead of a message key.
+- The key count on the crate detail menu's Cannot Open tile closes its tags.
+- The crate editor's title shows the crate name instead of `{crate}`.
+- A message that is empty in the locale file sends nothing instead of `broadcastPrefix` alone.
 - An opening, a pending prize claim or a crate interaction whose player leaves before Slate reaches the player's thread no longer waits for good. An opening that already chose its prize pays its currency grants and keeps its items and commands pending, also on Paper, where the items were given to the player who had left, and when the player has left and rejoined since.
 - Stopping the server during an opening no longer logs `IllegalPluginAccessException`, and an opening waiting on the player's thread or in its animation ends and records its prize as pending instead of waiting for good.
 - A crate opening or pending prize claim cancelled while it waits for the player's thread either gives the prize or keeps it pending, never both.

@@ -5,6 +5,13 @@ data class PluginConfig(
     @Volatile var debug: Boolean = false, // Mutable: runtime debug toggle via /sl debug.
     val language: String = "en",
     val broadcastPrefix: String = "<gold>[Slate]</gold> ",
+    /** Whether Slate appends to `locales/en.yml`, when it enables, every bundled message key the file lacks. */
+    val addMissingLocaleKeys: Boolean = true,
+    /**
+     * Whether the color, decoration, gradient, rainbow and reset tags in PlaceholderAPI output are read in hologram
+     * lines and menu titles.
+     */
+    val formatPlaceholderOutput: Boolean = false,
     val crateScanRecursive: Boolean = false,
     val maxBulkOpenAmount: Int = 10,
     val gui: GuiConfig = GuiConfig(),

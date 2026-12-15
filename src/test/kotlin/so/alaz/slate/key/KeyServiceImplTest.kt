@@ -37,9 +37,9 @@ import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.key.providers.ItemsAdderPhysicalKeyProvider
 import so.alaz.slate.key.providers.NexoPhysicalKeyProvider
+import so.alaz.slate.message.SlateText
 import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.storage.StorageService
-import so.alaz.slate.util.ComponentUtil
 import so.alaz.taffy.platform.FakeDispatcher
 
 class KeyServiceImplTest {
@@ -72,8 +72,8 @@ class KeyServiceImplTest {
         val item = mockKeyItem(
             crate,
             amount = 2,
-            lore = listOf(ComponentUtil.parse("<gray>Different lore</gray>")),
-            displayName = ComponentUtil.parse("<red>Old name</red>"),
+            lore = listOf(SlateText.owner("<gray>Different lore</gray>")),
+            displayName = SlateText.owner("<red>Old name</red>"),
             material = Material.STICK,
         )
 
@@ -281,13 +281,13 @@ class KeyServiceImplTest {
         val item = mockk<ItemStack>(relaxed = true)
         val meta = mockk<ItemMeta>(relaxed = true)
         val pdc = mockk<PersistentDataContainer>(relaxed = true)
-        val effectiveLore = lore ?: CratePlaceholderResolver.renderLore(crate.keyDefinition.lore, crate).map(ComponentUtil::parse)
+        val effectiveLore = lore ?: CratePlaceholderResolver.renderLore(crate.keyDefinition.lore, crate).map { SlateText.owner(it) }
 
         every { item.type } returns (material ?: crate.keyDefinition.material)
         every { item.amount } returns amount
         every { item.itemMeta } returns meta
         every { meta.persistentDataContainer } returns pdc
-        every { meta.displayName() } returns (displayName ?: ComponentUtil.parse(CratePlaceholderResolver.render(crate.keyDefinition.name, crate)))
+        every { meta.displayName() } returns (displayName ?: SlateText.owner(CratePlaceholderResolver.render(crate.keyDefinition.name, crate)))
         every { meta.lore() } returns effectiveLore
         every { meta.customModelData } returns crate.keyDefinition.customModelData.first().toInt()
 

@@ -1,6 +1,7 @@
 package so.alaz.slate.gui.menu
 
 import kotlinx.coroutines.launch
+import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -13,9 +14,11 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.opening.OpenPreflightResult
 
 /**
@@ -33,9 +36,9 @@ class BulkOpenConfirmGui(
     private val crateId: String,
     private val backFactory: ((Player) -> SlateGui)? = null,
 ) : SlateGui(
-    title = GuiText.raw(
+    title = GuiTitle.message(
         MessageKeys.GUI_BULK_TITLE,
-        mapOf("name" to (SlateAPI.crateManager()?.byId(crateId)?.name ?: crateId)),
+        mapOf("name" to (SlateAPI.crateManager()?.byId(crateId)?.name?.let(::OwnerText) ?: crateId)),
     ),
     rows = 3,
 ) {
@@ -85,7 +88,7 @@ class BulkOpenConfirmGui(
     private fun headerTile(crate: CrateDefinition, maxAffordable: Int): StaticSlot {
         val item = ItemStack(crate.keyDefinition.material)
         val placeholders = mapOf(
-            "name" to crate.name,
+            "name" to OwnerText(crate.name),
             "singleCost" to renderCost(crate, 1),
             "maxAffordable" to maxAffordable,
         )
@@ -106,7 +109,7 @@ class BulkOpenConfirmGui(
             "keys" to crate.requiredKeys * amount,
             "cost" to renderCost(crate, amount),
             "reason" to ((preflight as? OpenPreflightResult.Blocked)
-                ?.let { CommandMessages.openFailureReason(it.reason) }.orEmpty()),
+                ?.let { CommandMessages.openFailureReason(it.reason) } ?: Component.empty()),
         )
         item.editMeta { meta ->
             if (ready) {

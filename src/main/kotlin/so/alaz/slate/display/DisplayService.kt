@@ -22,16 +22,20 @@ import so.alaz.slate.SlateKeys
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.anchor.AnchorService
 import so.alaz.slate.crate.anchor.CrateAnchor
-import so.alaz.slate.util.ComponentUtil
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.Scheduler
 
+/**
+ * Spawns, updates and removes the display entities of crate anchors. [renderLine] renders one hologram line the owner
+ * wrote, for no viewer.
+ */
 class DisplayService(
     private val scheduler: Scheduler,
     private val crateManager: CrateManager,
     private val anchorService: AnchorService,
     private val factory: DisplayFactory,
     private val pluginScope: CoroutineScope,
+    private val renderLine: (String) -> Component,
 ) {
     private val groups = ConcurrentHashMap<UUID, DisplayGroup>()
     private val anchorDisplayGroups = ConcurrentHashMap<AnchorDisplayKey, UUID>()
@@ -240,7 +244,7 @@ class DisplayService(
             group.entityUuids.forEach { entityId ->
                 val entity = Bukkit.getEntity(entityId) ?: return@forEach
                 if (entity is TextDisplay && isOwnedDisplay(entity) && lineIndex < lines.size) {
-                    entity.text(ComponentUtil.parseWithPapi(lines[lineIndex], null))
+                    entity.text(renderLine(lines[lineIndex]))
                     lineIndex++
                 }
             }
@@ -253,7 +257,7 @@ class DisplayService(
         return when (spec.type) {
             DisplayElementType.TEXT -> world.spawn(location, TextDisplay::class.java) { entity ->
                 configureDisplay(entity, group, spec, "text")
-                entity.text(spec.text?.let { ComponentUtil.parseWithPapi(it, null) } ?: Component.empty())
+                entity.text(spec.text?.let(renderLine) ?: Component.empty())
                 entity.alignment = spec.alignment
                 entity.isShadowed = spec.shadowed
                 entity.isSeeThrough = spec.seeThrough

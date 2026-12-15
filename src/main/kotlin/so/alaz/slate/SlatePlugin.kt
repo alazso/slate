@@ -23,8 +23,7 @@ import so.alaz.slate.economy.SlateEconomyService
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.listener.CrateInteractListener
 import so.alaz.slate.listener.DisplayLifecycleListener
-import so.alaz.slate.message.LocaleManager
-import so.alaz.slate.message.MessageService
+import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.PlayerCrateQueryService
 import so.alaz.slate.gui.GuiService
@@ -34,12 +33,14 @@ import so.alaz.slate.prize.PrizeEngineImpl
 import so.alaz.slate.prize.StorageBackedPityTracker
 import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.scheduler.ServerPlatform
+import so.alaz.slate.scheduler.runOnPlayerThread
 import so.alaz.slate.storage.DatabaseFactory
 import so.alaz.slate.storage.ExposedStorage
 import so.alaz.slate.util.LogUtil
 import so.alaz.slate.util.createPluginScope
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Scheduler
+import so.alaz.taffy.platform.Text
 
 class SlatePlugin : JavaPlugin() {
     private val supervisorJob = SupervisorJob()
@@ -69,9 +70,7 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var guiService: GuiService
         private set
-    lateinit var localeManager: LocaleManager
-        private set
-    lateinit var messageService: MessageService
+    lateinit var messages: SlateMessages
         private set
     lateinit var economyService: SlateEconomyService
         private set
@@ -91,7 +90,6 @@ class SlatePlugin : JavaPlugin() {
         scheduler = Scheduler(this, errorReports)
         globalDispatcher = GlobalDispatcher(scheduler)
         configManager = ConfigManager(this, ConfigValidator())
-        localeManager = LocaleManager(this)
 
         LogUtil.init(logger, errorReports) { configManager.current.debug }
         val configResult = configManager.load()
@@ -101,8 +99,19 @@ class SlatePlugin : JavaPlugin() {
             server.pluginManager.disablePlugin(this)
             return
         }
-        localeManager.load(configManager.current.language)
-        messageService = MessageService(localeManager) { configManager.current }
+        messages = SlateMessages.load(
+            dataFolder.toPath(),
+            { getResource("${SlateMessages.FOLDER}/en.yml") },
+            logger,
+            Text(logger),
+            { configManager.current },
+        ) { player, task -> scheduler.runOnPlayerThread(player, task) }
+        if (configManager.current.addMissingLocaleKeys) {
+            val added = messages.addMissingKeys()
+            if (added.isNotEmpty()) {
+                LogUtil.info("Added ${added.size} message(s) to ${SlateMessages.FOLDER}/en.yml")
+            }
+        }
 
         val db = DatabaseFactory.create(dataFolder, configManager.current.database)
         storageService = ExposedStorage(db.dataSource, db.dialect)
@@ -164,7 +173,14 @@ class SlatePlugin : JavaPlugin() {
 
         val reloadSummary = crateManager.load()
         LogUtil.info("Loaded ${reloadSummary.cratesLoaded} crates (${reloadSummary.cratesFailed} failed)")
-        displayService = DisplayService(scheduler, crateManager, anchorService, DisplayFactory(), pluginScope)
+        displayService = DisplayService(
+            scheduler,
+            crateManager,
+            anchorService,
+            DisplayFactory(),
+            pluginScope,
+            messages::renderHologramLine,
+        )
         displayService.cleanupAllStaleDisplays()
         displayService.reloadDisplays()
         guiService = GuiService(this, scheduler, globalDispatcher, pluginScope) { configManager.current }
@@ -190,7 +206,7 @@ class SlatePlugin : JavaPlugin() {
             displayService,
             guiService,
             pluginScope,
-            messageService,
+            messages,
             economyService,
             claimService,
             playerCrateQueryService,

@@ -57,11 +57,11 @@ object LogUtil {
         repeatWindows.clear()
     }
 
-    fun info(message: String) = log(Level.INFO, "[Slate] $message")
-    fun warn(message: String) = log(Level.WARNING, "[Slate] $message")
+    fun info(message: String) = log(Level.INFO, message)
+    fun warn(message: String) = log(Level.WARNING, message)
 
     /** Logs [message] as an error that has no throwable, and reports nothing. */
-    fun error(message: String) = log(Level.SEVERE, "[Slate] $message")
+    fun error(message: String) = log(Level.SEVERE, message)
 
     /**
      * Logs [message] with the stack trace of [cause] and reports [cause] as handled under [source].
@@ -87,7 +87,7 @@ object LogUtil {
 
     fun debug(message: String) {
         if (debugEnabledProvider()) {
-            log(Level.INFO, "[Slate:DEBUG] $message")
+            log(Level.INFO, "[DEBUG] $message")
         }
     }
 
@@ -135,7 +135,7 @@ object LogUtil {
         }
         ended?.let(::logRepeats)
         if (!repeat) {
-            logger.log(Level.SEVERE, "[Slate] $message", cause)
+            logger.log(Level.SEVERE, message, cause)
         }
     }
 
@@ -169,7 +169,7 @@ object LogUtil {
         val repeats = window.repeats.get()
         if (repeats == 0) return
         logger.severe(
-            "[Slate] ${window.firstMessage} :: repeated $repeats more time(s) within a minute " +
+            "${window.firstMessage} :: repeated $repeats more time(s) within a minute " +
                 "(${window.errorClass} under '${window.source}'), not logged again",
         )
     }

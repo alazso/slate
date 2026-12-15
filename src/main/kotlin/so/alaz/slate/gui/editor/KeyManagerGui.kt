@@ -16,6 +16,7 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
@@ -35,7 +36,7 @@ import so.alaz.slate.util.LogUtil
 class KeyManagerGui(
     private val backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() },
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_KEY_MANAGER_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_KEY_MANAGER_TITLE),
     rows = 5,
 ) {
     private var selectedPlayerId: UUID? = null
@@ -103,7 +104,7 @@ class KeyManagerGui(
             }
         }
         return StaticSlot(item) { context ->
-            val raw = EditorPromptSupport.prompt(context, "Enter player name to manage.", SlateAPI.messageService())
+            val raw = EditorPromptSupport.prompt(context, "Enter player name to manage.")
                 ?: return@StaticSlot
             val uuid = CommandTargetResolver.resolveUuid(raw.trim())
             if (uuid == null) {
@@ -162,7 +163,6 @@ class KeyManagerGui(
                 val raw = EditorPromptSupport.prompt(
                     context,
                     "Enter ${kind.label.lowercase()} amount for $crateId.",
-                    SlateAPI.messageService(),
                 ) ?: return
                 raw.trim().toIntOrNull() ?: run {
                     GuiSounds.denied(context.player)

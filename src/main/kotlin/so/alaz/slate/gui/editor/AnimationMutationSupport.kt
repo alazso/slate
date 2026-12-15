@@ -1,7 +1,6 @@
 package so.alaz.slate.gui.editor
 
 import org.bukkit.Sound
-import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
@@ -47,7 +46,7 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptDurationTicks(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter animation duration in ticks.", SlateAPI.messageService()) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter animation duration in ticks.") ?: return false
         val parsed = raw.trim().toIntOrNull()?.coerceAtLeast(1)
         if (parsed == null) {
             GuiSounds.denied(context.player)
@@ -66,7 +65,7 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptTickInterval(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter animation tick interval.", SlateAPI.messageService()) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter animation tick interval.") ?: return false
         val parsed = raw.trim().toIntOrNull()?.coerceAtLeast(1)
         if (parsed == null) {
             GuiSounds.denied(context.player)
@@ -85,7 +84,7 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptDecoyCount(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter decoy count.", SlateAPI.messageService()) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter decoy count.") ?: return false
         val parsed = raw.trim().toIntOrNull()?.coerceAtLeast(0)
         if (parsed == null) {
             GuiSounds.denied(context.player)
@@ -104,7 +103,7 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptSpinSpeed(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter spin speed multiplier (e.g. 1.0, 2.5).", SlateAPI.messageService()) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter spin speed multiplier (e.g. 1.0, 2.5).") ?: return false
         val parsed = raw.trim().toDoubleOrNull()?.coerceAtLeast(0.1)
         if (parsed == null) {
             GuiSounds.denied(context.player)
@@ -126,12 +125,11 @@ internal object AnimationMutationSupport {
         val raw = EditorPromptSupport.prompt(
             context,
             "Enter sound name (e.g. UI_BUTTON_CLICK, blank to clear).",
-            SlateAPI.messageService(),
         ) ?: return false
         val trimmed = raw.trim()
         if (trimmed.isNotEmpty() && runCatching { Sound.valueOf(trimmed) }.isFailure) {
             GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Unknown sound: $trimmed.</red>", withPrefix = true)
+            CommandMessages.raw(context.player, "<red>Unknown sound: {sound}.</red>", mapOf("sound" to trimmed), withPrefix = true)
             return false
         }
         return EditorMutationSupport.applyMutation(

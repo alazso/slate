@@ -31,12 +31,12 @@ import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.editor.CrateManagerGui
 import so.alaz.slate.gui.editor.EditorPromptSupport
-import so.alaz.slate.message.MessageService
+import so.alaz.slate.message.SlateMessages
 
 class DisallowedCrateIdTest {
     private val tempDir = Files.createTempDirectory("slate-crate-id-test")
     private val cratesDir = tempDir.resolve("crates").also { Files.createDirectories(it) }
-    private val messageService = mockk<MessageService>(relaxed = true)
+    private val messages = mockk<SlateMessages>(relaxed = true)
     private val sender = mockk<CommandSender>(relaxed = true)
     private val goldYaml = """
         config-version: 1
@@ -126,7 +126,7 @@ class DisallowedCrateIdTest {
         crateManager()
         val player = mockk<Player>(relaxed = true)
         mockkObject(EditorPromptSupport, GuiSounds)
-        coEvery { EditorPromptSupport.prompt(any(), any(), any()) } returns " .gold "
+        coEvery { EditorPromptSupport.prompt(any(), any()) } returns " .gold "
         every { GuiSounds.denied(any()) } returns Unit
 
         CrateManagerGui(backFactory = null).promptCreate(GuiClickContext(player, mockk(relaxed = true), 36, ClickType.LEFT))
@@ -138,7 +138,7 @@ class DisallowedCrateIdTest {
 
     private fun verifyRefused(target: CommandSender, crateId: String, withPrefix: Boolean) {
         verify(exactly = 1) {
-            messageService.chatRaw(target, ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE, mapOf("crate" to crateId), withPrefix)
+            messages.sendTemplate(target, ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE, mapOf("crate" to crateId), withPrefix)
         }
     }
 
@@ -166,7 +166,7 @@ class DisallowedCrateIdTest {
         every { SlateAPI.plugin() } returns plugin
         every { SlateAPI.configManager() } returns null
         every { SlateAPI.crateManager() } returns manager
-        every { SlateAPI.messageService() } returns messageService
+        every { SlateAPI.messages() } returns messages
         return manager
     }
 }

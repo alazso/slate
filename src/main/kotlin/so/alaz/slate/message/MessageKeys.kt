@@ -431,4 +431,7 @@ object MessageKeys {
     const val GUI_REWARD_EDITOR_GRANT_NAME = "messages.gui.reward_editor.grant.name"
     const val GUI_REWARD_EDITOR_GRANT_LORE = "messages.gui.reward_editor.grant.lore"
     const val GUI_REWARD_EDITOR_SAVE_OK = "messages.gui.reward_editor.save_ok"
+
+    // ---- GUI: opening animation ------------------------------------------------------------
+    const val GUI_ANIMATION_TITLE = "messages.gui.animation.title"
 }

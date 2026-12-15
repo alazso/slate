@@ -50,7 +50,7 @@ object AdminActions {
                 retained = 0,
             )
         ProbabilityVariableService.clearCache()
-        SlateAPI.messageService()?.reload(SlateAPI.configManager()?.current?.language ?: "en")
+        SlateAPI.messages()?.reload()
         SlateAPI.displayService()?.reloadDisplays()
         val failedFiles = summary.fileOutcomes
             .filterValues { it.status == ReloadFileStatus.FAILED }

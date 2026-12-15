@@ -15,11 +15,13 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForCrateKey
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 
 /**
  * Admin Crate Manager.
@@ -34,7 +36,7 @@ import so.alaz.slate.message.MessageKeys
 open class CrateManagerGui(
     private val backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() },
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_CRATE_MANAGER_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_CRATE_MANAGER_TITLE),
     rows = 6,
 ) {
     private var page: Int = 0
@@ -89,7 +91,7 @@ open class CrateManagerGui(
         val stack = ItemFactory.visualStackForCrateKey(crate, crate.keyDefinition.material)
         val tiers = crate.tiers.size
         val placeholders = mapOf(
-            "name" to crate.name,
+            "name" to OwnerText(crate.name),
             "id" to crate.id,
             "state" to crate.lifecycle.state.name,
             "rewards" to crate.prizes.size,
@@ -111,7 +113,6 @@ open class CrateManagerGui(
                 val input = EditorPromptSupport.prompt(
                     context,
                     "Type the crate id '${crate.id}' to confirm deletion, or 'cancel'.",
-                    SlateAPI.messageService(),
                 ) ?: return
                 if (input != crate.id) {
                     GuiSounds.denied(context.player)
@@ -124,7 +125,6 @@ open class CrateManagerGui(
                 val newId = EditorPromptSupport.prompt(
                     context,
                     "Enter a new crate id to clone '${crate.id}' into.",
-                    SlateAPI.messageService(),
                 ) ?: return
                 handleResult(context, CrateAdminOperations.clone(crate.id, newId.trim()), "Clone")
             }
@@ -149,7 +149,6 @@ open class CrateManagerGui(
         val raw = EditorPromptSupport.prompt(
             context,
             "Enter the id for the new crate (letters, numbers, _, -).",
-            SlateAPI.messageService(),
         ) ?: return
         handleResult(context, CrateAdminOperations.createDefault(raw.trim()), "Create")
     }
@@ -238,7 +237,7 @@ open class CrateManagerGui(
         when (result) {
             is CrateAdminOperations.Result.Ok -> {
                 GuiSounds.success(context.player)
-                CommandMessages.raw(context.player, "<green>$action ok:</green> <gray>{id}</gray>", mapOf("id" to result.id), withPrefix = true)
+                CommandMessages.raw(context.player, "<green>{action} ok:</green> <gray>{id}</gray>", mapOf("id" to result.id, "action" to action), withPrefix = true)
             }
             is CrateAdminOperations.Result.AlreadyExists -> {
                 GuiSounds.denied(context.player)
@@ -263,7 +262,7 @@ open class CrateManagerGui(
             }
             is CrateAdminOperations.Result.IoFailed -> {
                 GuiSounds.denied(context.player)
-                CommandMessages.raw(context.player, "<red>$action failed for '{id}': {error}</red>", mapOf("id" to result.id, "error" to (result.cause.message ?: result.cause.javaClass.simpleName)), withPrefix = true)
+                CommandMessages.raw(context.player, "<red>{action} failed for '{id}': {error}</red>", mapOf("id" to result.id, "error" to (result.cause.message ?: result.cause.javaClass.simpleName), "action" to action), withPrefix = true)
             }
         }
     }

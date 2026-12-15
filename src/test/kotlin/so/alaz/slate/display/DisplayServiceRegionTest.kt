@@ -8,6 +8,7 @@ import io.mockk.verify
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
+import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.World
@@ -67,5 +68,6 @@ class DisplayServiceRegionTest {
         anchorService = mockk(),
         factory = mockk(),
         pluginScope = scope,
+        renderLine = Component::text,
     )
 }

@@ -32,6 +32,7 @@ import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiService
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.taffy.platform.ErrorReports
@@ -135,7 +136,7 @@ class ErrorReportingTest {
         assertTrue(lines[2].contains("Placeholder failed for first")) { lines[2] }
         assertTrue(lines[2].contains("repeated 2 more time(s)")) { lines[2] }
         assertTrue(lines[2].contains("'placeholder'")) { lines[2] }
-        assertEquals("[Slate] after the minute", lines[3])
+        assertEquals("after the minute", lines[3])
     }
 
     @Test
@@ -236,7 +237,7 @@ class ErrorReportingTest {
         }
     }
 
-    private class ThrowingClickGui(private val failure: Throwable) : SlateGui(title = "Test", rows = 1) {
+    private class ThrowingClickGui(private val failure: Throwable) : SlateGui(title = GuiTitle.template("Test"), rows = 1) {
         override suspend fun onClick(context: GuiClickContext, session: GuiSession, slot: GuiSlot?) {
             throw failure
         }

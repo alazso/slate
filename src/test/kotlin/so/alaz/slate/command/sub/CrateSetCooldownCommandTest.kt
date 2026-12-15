@@ -23,13 +23,13 @@ import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.message.MessageKeys
-import so.alaz.slate.message.MessageService
+import so.alaz.slate.message.SlateMessages
 import so.alaz.taffy.platform.Durations
 
 class CrateSetCooldownCommandTest {
     private val tempDir = Files.createTempDirectory("slate-set-cooldown-test")
     private val crateFile = tempDir.resolve("crates").resolve("alpha.yml").toFile()
-    private val messageService = mockk<MessageService>(relaxed = true)
+    private val messages = mockk<SlateMessages>(relaxed = true)
     private val sender = mockk<CommandSender>(relaxed = true)
 
     @AfterEach
@@ -46,7 +46,7 @@ class CrateSetCooldownCommandTest {
 
         assertEquals("2m", YamlConfiguration.loadConfiguration(crateFile).getString("cooldown"))
         assertEquals(2.minutes, manager.byId("alpha")?.cooldown)
-        verify { messageService.chat(sender, MessageKeys.CRATE_PATH_SET, mapOf("path" to "cooldown", "crate" to "alpha")) }
+        verify { messages.send(sender, MessageKeys.CRATE_PATH_SET, mapOf("path" to "cooldown", "crate" to "alpha")) }
     }
 
     @Test
@@ -68,7 +68,7 @@ class CrateSetCooldownCommandTest {
 
         assertEquals(before, crateFile.readText())
         assertEquals(Duration.ZERO, manager.byId("alpha")?.cooldown)
-        verify { messageService.chatRaw(sender, "<red>Invalid duration: expected ${Durations.EXPECTED}.</red>", any(), false) }
+        verify { messages.sendTemplate(sender, "<red>Invalid duration: expected ${Durations.EXPECTED}.</red>", any(), false) }
     }
 
     private fun execute(command: String): Int {
@@ -107,7 +107,7 @@ class CrateSetCooldownCommandTest {
         every { SlateAPI.plugin() } returns plugin
         every { SlateAPI.configManager() } returns null
         every { SlateAPI.crateManager() } returns manager
-        every { SlateAPI.messageService() } returns messageService
+        every { SlateAPI.messages() } returns messages
         return manager
     }
 }

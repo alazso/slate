@@ -7,10 +7,9 @@ import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
-import so.alaz.slate.util.ComponentUtil
 
 abstract class SlateGui(
-    val title: String,
+    private val title: GuiTitle,
     val rows: Int,
 ) {
     init {
@@ -23,8 +22,9 @@ abstract class SlateGui(
     suspend fun open(player: Player, globalDispatcher: CoroutineDispatcher): GuiSession {
         onBeforeOpen(player)
         val holder = GuiInventoryHolder()
+        val titleComponent = GuiText.forViewer(player) { viewer -> title.render(viewer) }
         val inventory = withContext(globalDispatcher) {
-            Bukkit.createInventory(holder, size, resolveTitle())
+            Bukkit.createInventory(holder, size, titleComponent)
         }
         holder.inventoryRef = inventory
         val session = GuiSession(playerId = player.uniqueId, gui = this, inventory = inventory)
@@ -132,12 +132,6 @@ abstract class SlateGui(
         if (existing == null && rendered == null) return true
         if (existing == null || rendered == null) return false
         return existing.amount == rendered.amount && existing.isSimilar(rendered)
-    }
-
-    private fun resolveTitle(): net.kyori.adventure.text.Component {
-        val stripped = ComponentUtil.stripTags(title)
-        val safeText = if (stripped.length > 32) stripped.take(31) + "…" else stripped
-        return ComponentUtil.parse(safeText)
     }
 }
 

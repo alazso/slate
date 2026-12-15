@@ -9,11 +9,13 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForCrateKey
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.player.KeyWalletEntry
 
 /**
@@ -30,7 +32,7 @@ class KeyWalletGui(
     private val owner: Player,
     private val backFactory: ((Player) -> SlateGui)? = null,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_WALLET_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_WALLET_TITLE),
     rows = 4,
 ) {
     private var page: Int = 0
@@ -86,12 +88,16 @@ class KeyWalletGui(
         return item
     }
 
-    private fun headerTile(player: Player, totalKeys: Int, withKeys: Int): StaticSlot {
+    private suspend fun headerTile(player: Player, totalKeys: Int, withKeys: Int): StaticSlot {
         val item = ItemStack(Material.PLAYER_HEAD)
         val placeholders = mapOf("player" to player.name, "totalKeys" to totalKeys, "withKeys" to withKeys)
+        val (name, lore) = GuiText.forViewer(player) { viewer ->
+            GuiText.component(viewer, MessageKeys.GUI_WALLET_HEAD_NAME, placeholders) to
+                GuiText.lore(viewer, MessageKeys.GUI_WALLET_HEAD_LORE, placeholders)
+        }
         item.editMeta { meta ->
-            meta.displayName(GuiText.component(player, MessageKeys.GUI_WALLET_HEAD_NAME, placeholders))
-            meta.lore(GuiText.lore(player, MessageKeys.GUI_WALLET_HEAD_LORE, placeholders))
+            meta.displayName(name)
+            meta.lore(lore)
             if (meta is org.bukkit.inventory.meta.SkullMeta) {
                 meta.owningPlayer = player
             }
@@ -103,7 +109,7 @@ class KeyWalletGui(
         val stack = ItemFactory.visualStackForCrateKey(entry.crate, entry.crate.keyDefinition.material)
         stack.amount = entry.virtualKeys.coerceIn(1, 64)
         val placeholders = mapOf(
-            "name" to entry.crate.name,
+            "name" to OwnerText(entry.crate.name),
             "amount" to entry.virtualKeys,
             "opensAvailable" to entry.opensAvailable,
         )
@@ -128,7 +134,7 @@ class KeyWalletGui(
 
     private fun filterTile(): StaticSlot {
         val item = ItemStack(if (ownedOnly) Material.NETHER_STAR else Material.GRAY_DYE)
-        val mode = GuiText.raw(
+        val mode = GuiText.component(
             if (ownedOnly) MessageKeys.GUI_WALLET_FILTER_OWNED else MessageKeys.GUI_WALLET_FILTER_ALL,
         )
         item.editMeta { meta ->

@@ -1,38 +1,30 @@
 package so.alaz.slate.gui.editor
 
 import org.bukkit.Material
-import org.bukkit.OfflinePlayer
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import so.alaz.slate.gui.GuiText
 import so.alaz.slate.item.ItemFactory
-import so.alaz.slate.util.ComponentUtil
+import so.alaz.slate.message.SlateText
 
 internal object KeyEditorPreviewResolver {
-    fun buildPreview(draft: KeyEditorDraft, player: Player): ItemStack {
+    /**
+     * The key item the draft describes, with its name and lore rendered for [player] on the thread that owns
+     * [player], or for no viewer when [player] is gone.
+     */
+    suspend fun buildPreview(draft: KeyEditorDraft, player: Player): ItemStack {
         val base = ItemFactory.buildVisual(
             request = draft.toBuildRequest(includeTextOverlay = false),
             fallbackMaterial = draft.material.takeIf { it != Material.AIR } ?: Material.TRIPWIRE_HOOK,
         )
+        val (name, lore) = GuiText.forViewer(player) { viewer ->
+            val render = { input: String -> if (viewer == null) SlateText.owner(input) else SlateText.owner(input, viewer) }
+            draft.name.takeIf { it.isNotBlank() }?.let(render) to draft.lore.map(render)
+        }
         base.editMeta { meta ->
-            if (draft.name.isNotBlank()) {
-                val resolved = resolvePapi(draft.name, player)
-                meta.displayName(ComponentUtil.parse(resolved))
-            }
-            meta.lore(
-                draft.lore
-                    .map { resolvePapi(it, player) }
-                    .map(ComponentUtil::parse),
-            )
+            name?.let { meta.displayName(it) }
+            meta.lore(lore)
         }
         return base
-    }
-
-    private fun resolvePapi(input: String, player: OfflinePlayer?): String {
-        val method = runCatching {
-            val clazz = Class.forName("me.clip.placeholderapi.PlaceholderAPI")
-            clazz.getMethod("setPlaceholders", OfflinePlayer::class.java, String::class.java)
-        }.getOrNull() ?: return input
-        return runCatching { method.invoke(null, player, input) as? String ?: input }
-            .getOrDefault(input)
     }
 }

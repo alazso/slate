@@ -2,7 +2,6 @@ package so.alaz.slate.gui.editor
 
 import org.bukkit.entity.Player
 import org.bukkit.configuration.ConfigurationSection
-import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.economy.CurrencyAmount
@@ -25,7 +24,6 @@ internal object CostMutationSupport {
         val raw = EditorPromptSupport.prompt(
             context,
             "Enter cost as provider:currency:amount (e.g. vault:money:1000).",
-            SlateAPI.messageService(),
         ) ?: return false
         val parts = raw.split(':')
         if (parts.size != 3) {
@@ -86,7 +84,7 @@ internal object CostMutationSupport {
     }
 
     suspend fun promptEditAmount(context: GuiClickContext, crateId: String, index: Int): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter new amount (minor units).", SlateAPI.messageService()) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter new amount (minor units).") ?: return false
         val amount = runCatching { CurrencyAmount.fromPersistedString(raw.trim()) }.getOrNull()
         if (amount == null) {
             GuiSounds.denied(context.player)

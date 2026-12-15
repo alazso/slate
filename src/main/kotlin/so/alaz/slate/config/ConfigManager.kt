@@ -59,6 +59,8 @@ class ConfigManager(
             debug = yaml.getBoolean("debug", false),
             language = yaml.getString("language", "en").orEmpty(),
             broadcastPrefix = yaml.getString("broadcastPrefix", "<gold>[Slate]</gold> ").orEmpty(),
+            addMissingLocaleKeys = yaml.getBoolean("locales.add-missing-keys", true),
+            formatPlaceholderOutput = yaml.getBoolean("placeholders.formatted-output", false),
             crateScanRecursive = yaml.getBoolean("crateScanRecursive", false),
             maxBulkOpenAmount = yaml.getInt("maxBulkOpenAmount", 10),
             gui = GuiConfig(

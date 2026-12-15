@@ -11,6 +11,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.gui.menu.CrateMenuGui
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 
 object CratesCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
@@ -133,7 +134,7 @@ object CratesCommand {
                 emptyList()
             } else {
                 entries.take(10).map {
-                    mapOf("crate" to it.crateId, "prize" to it.prizeName, "keyType" to it.keyType)
+                    mapOf("crate" to it.crateId, "prize" to OwnerText(it.prizeName), "keyType" to it.keyType)
                 }
             }
             val plugin = SlateAPI.plugin()

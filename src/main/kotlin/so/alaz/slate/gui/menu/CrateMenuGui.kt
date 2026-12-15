@@ -1,5 +1,6 @@
 package so.alaz.slate.gui.menu
 
+import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -12,11 +13,14 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForCrateKey
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
+import so.alaz.slate.message.SlateText
 import so.alaz.slate.opening.FailureReason
 import so.alaz.slate.opening.OpenPreflightResult
 import so.alaz.slate.player.PendingSummary
@@ -34,7 +38,7 @@ import so.alaz.slate.player.PityProgressEntry
 class CrateMenuGui(
     private val player: Player,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_MENU_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_MENU_TITLE),
     rows = 6,
 ) {
     private var page: Int = 0
@@ -102,7 +106,7 @@ class CrateMenuGui(
         }
     }
 
-    private fun infoHead(player: Player, totalKeys: Int, lifetime: Int, pending: PendingSummary): StaticSlot {
+    private suspend fun infoHead(player: Player, totalKeys: Int, lifetime: Int, pending: PendingSummary): StaticSlot {
         val item = ItemStack(Material.PLAYER_HEAD)
         val placeholders = mapOf(
             "player" to player.name,
@@ -110,9 +114,13 @@ class CrateMenuGui(
             "lifetimeOpens" to lifetime,
             "pendingCount" to pending.count,
         )
+        val (name, lore) = GuiText.forViewer(player) { viewer ->
+            GuiText.component(viewer, MessageKeys.GUI_MENU_HEAD_NAME, placeholders) to
+                GuiText.lore(viewer, MessageKeys.GUI_MENU_HEAD_LORE, placeholders)
+        }
         item.editMeta { meta ->
-            meta.displayName(GuiText.component(player, MessageKeys.GUI_MENU_HEAD_NAME, placeholders))
-            meta.lore(GuiText.lore(player, MessageKeys.GUI_MENU_HEAD_LORE, placeholders))
+            meta.displayName(name)
+            meta.lore(lore)
             if (meta is org.bukkit.inventory.meta.SkullMeta) {
                 meta.owningPlayer = player
             }
@@ -130,13 +138,13 @@ class CrateMenuGui(
         val ready = preflight is OpenPreflightResult.Ready
         val blockedReason = (preflight as? OpenPreflightResult.Blocked)?.reason
         val placeholders = mapOf(
-            "name" to crate.name,
+            "name" to OwnerText(crate.name),
             "id" to crate.id,
             "status" to status,
             "availableKeys" to keys,
             "requiredKeys" to crate.requiredKeys,
             "costSummary" to costSummary(crate),
-            "blockedReason" to (blockedReason?.let(::failureLabel) ?: ""),
+            "blockedReason" to (blockedReason?.let(::failureLabel) ?: Component.empty()),
         )
         val loreKey = when {
             ready -> MessageKeys.GUI_MENU_TILE_LORE_READY
@@ -159,21 +167,21 @@ class CrateMenuGui(
         }
     }
 
-    private fun statusFor(crate: CrateDefinition, preflight: OpenPreflightResult?): String {
+    private fun statusFor(crate: CrateDefinition, preflight: OpenPreflightResult?): Component {
         val cooldownRemaining = (preflight as? OpenPreflightResult.Blocked)
             ?.takeIf { it.reason == FailureReason.ON_COOLDOWN }
             ?.cooldownRemainingMillis ?: 0L
         if (cooldownRemaining > 0L) {
-            return GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_COOLDOWN, mapOf("remaining" to formatDuration(cooldownRemaining)))
+            return GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_COOLDOWN, mapOf("remaining" to formatDuration(cooldownRemaining)))
         }
         return when (crate.lifecycle.state) {
-            CrateState.ARCHIVED -> GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_ARCHIVED)
-            CrateState.DISABLED -> GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_DISABLED)
-            CrateState.HIDDEN -> GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_DISABLED)
+            CrateState.ARCHIVED -> GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_ARCHIVED)
+            CrateState.DISABLED -> GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_DISABLED)
+            CrateState.HIDDEN -> GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_DISABLED)
             CrateState.SEASONAL ->
-                if (crate.lifecycle.isOpenInSeason(java.time.Instant.now())) GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_SEASONAL)
-                else GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_OUT_OF_SEASON)
-            else -> GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_ACTIVE)
+                if (crate.lifecycle.isOpenInSeason(java.time.Instant.now())) GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_SEASONAL)
+                else GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_OUT_OF_SEASON)
+            else -> GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_ACTIVE)
         }
     }
 
@@ -281,8 +289,12 @@ class CrateMenuGui(
 
     private fun pityButton(closest: PityProgressEntry?): StaticSlot {
         val item = ItemStack(Material.EXPERIENCE_BOTTLE)
-        val summary = closest?.let { "${it.crate.name} ${it.current}/${it.required}" }
-            ?: GuiText.raw(MessageKeys.GUI_COMMON_NO_DATA)
+        val summary = closest?.let {
+            SlateText.code(
+                "<name> <current>/<required>",
+                mapOf("name" to OwnerText(it.crate.name), "current" to it.current, "required" to it.required),
+            )
+        } ?: GuiText.component(MessageKeys.GUI_COMMON_NO_DATA)
         val placeholders = mapOf("closestSummary" to summary)
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_MENU_PITY_NAME, placeholders))
@@ -294,7 +306,7 @@ class CrateMenuGui(
         }
     }
 
-    private fun failureLabel(reason: FailureReason): String =
+    private fun failureLabel(reason: FailureReason): Component =
         so.alaz.slate.command.sub.CommandMessages.openFailureReason(reason)
 
     private fun ItemStack.withBlankName(): ItemStack = apply {

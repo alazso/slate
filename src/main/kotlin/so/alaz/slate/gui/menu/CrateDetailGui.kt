@@ -3,6 +3,7 @@ package so.alaz.slate.gui.menu
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.launch
+import net.kyori.adventure.text.format.NamedTextColor
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
@@ -16,12 +17,14 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.gui.preview.PreviewGui
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForCrateKey
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.opening.OpenPreflightResult
 import so.alaz.slate.opening.FailureReason
 import so.alaz.slate.player.AnchorLookup
@@ -44,7 +47,10 @@ class CrateDetailGui(
     private val crateId: String,
     private val backFactory: (Player) -> SlateGui,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_CRATE_DETAIL_TITLE, mapOf("name" to (SlateAPI.crateManager()?.byId(crateId)?.name ?: crateId))),
+    title = GuiTitle.message(
+        MessageKeys.GUI_CRATE_DETAIL_TITLE,
+        mapOf("name" to (SlateAPI.crateManager()?.byId(crateId)?.name?.let(::OwnerText) ?: crateId)),
+    ),
     rows = 5,
 ) {
     override suspend fun onBeforeOpen(player: Player) {
@@ -110,7 +116,7 @@ class CrateDetailGui(
         return item
     }
 
-    private fun crateIcon(
+    private suspend fun crateIcon(
         player: Player,
         crate: CrateDefinition,
         keys: Int,
@@ -122,7 +128,7 @@ class CrateDetailGui(
             ?.takeIf { it.reason == FailureReason.ON_COOLDOWN }
             ?.cooldownRemainingMillis ?: 0L
         val placeholders = mapOf(
-            "name" to crate.name,
+            "name" to OwnerText(crate.name),
             "id" to crate.id,
             "requiredKeys" to crate.requiredKeys,
             "availableKeys" to keys,
@@ -134,9 +140,13 @@ class CrateDetailGui(
             "worlds" to crate.allowedWorlds.joinToString(", ").ifBlank { "all" },
             "costSummary" to crateCostSummary(crate),
         )
+        val (name, lore) = GuiText.forViewer(player) { viewer ->
+            GuiText.component(viewer, MessageKeys.GUI_CRATE_DETAIL_TITLE, placeholders) to
+                GuiText.lore(viewer, MessageKeys.GUI_CRATE_DETAIL_STATS_LORE, placeholders)
+        }
         stack.editMeta { meta ->
-            meta.displayName(GuiText.component(player, MessageKeys.GUI_CRATE_DETAIL_TITLE, placeholders))
-            meta.lore(GuiText.lore(player, MessageKeys.GUI_CRATE_DETAIL_STATS_LORE, placeholders))
+            meta.displayName(name)
+            meta.lore(lore)
         }
         return stack
     }
@@ -174,7 +184,7 @@ class CrateDetailGui(
             "costSummary" to crateCostSummary(crate),
             "reason" to ((preflight as? OpenPreflightResult.Blocked)
                 ?.let {
-                    if (cooldownMs > 0L) GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_COOLDOWN, mapOf("remaining" to CrateMenuGui.formatDuration(cooldownMs)))
+                    if (cooldownMs > 0L) GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_COOLDOWN, mapOf("remaining" to CrateMenuGui.formatDuration(cooldownMs)))
                     else CommandMessages.openFailureReason(it.reason)
                 } ?: ""),
         )
@@ -211,7 +221,7 @@ class CrateDetailGui(
             else -> {
                 if (preflight is OpenPreflightResult.Ready) {
                     GuiSounds.success(context.player)
-                    SlateAPI.messageService()?.hotbar(context.player, MessageKeys.GUI_CRATE_DETAIL_OPEN_READY_HOTBAR, mapOf("crate" to crate.name))
+                    SlateAPI.messages()?.sendActionBar(context.player, MessageKeys.GUI_CRATE_DETAIL_OPEN_READY_HOTBAR, mapOf("crate" to OwnerText(crate.name)))
                     context.session.closeRequested = true
                     val openService = SlateAPI.openService() ?: return
                     val scope = SlateAPI.pluginScope() ?: return
@@ -220,7 +230,7 @@ class CrateDetailGui(
                     }
                 } else {
                     GuiSounds.denied(context.player)
-                    SlateAPI.messageService()?.hotbar(context.player, MessageKeys.GUI_COMMON_DENIED_HOTBAR)
+                    SlateAPI.messages()?.sendActionBar(context.player, MessageKeys.GUI_COMMON_DENIED_HOTBAR)
                 }
             }
         }
@@ -231,7 +241,7 @@ class CrateDetailGui(
         val placeholders = mapOf(
             "crate" to crate.id,
             "location" to (anchor?.let { "${it.x}, ${it.y}, ${it.z}" }
-                ?: GuiText.raw(MessageKeys.GUI_CRATE_DETAIL_LOCATE_NONE)),
+                ?: GuiText.component(MessageKeys.GUI_CRATE_DETAIL_LOCATE_NONE)),
         )
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_CRATE_DETAIL_LOCATE_NAME, placeholders))
@@ -261,7 +271,7 @@ class CrateDetailGui(
     ): StaticSlot {
         val item = ItemStack(Material.KNOWLEDGE_BOOK)
         val pityProgress = pity?.let { progressBar(it.current, it.required) } ?: "—"
-        val lastOpened = lastOpenedAt?.let { relativeTime(it) } ?: GuiText.raw(MessageKeys.GUI_COMMON_NO_DATA)
+        val lastOpened = lastOpenedAt?.let { relativeTime(it) } ?: GuiText.component(MessageKeys.GUI_COMMON_NO_DATA)
         val placeholders = mapOf(
             "lifetimeOpens" to lifetime,
             "lastOpened" to lastOpened,
@@ -283,13 +293,15 @@ class CrateDetailGui(
         val material = tierMaterial(tier.id)
         val item = ItemStack(material)
         val placeholders = mapOf(
-            "tierName" to tier.displayName,
-            "tierColor" to color,
+            "tierName" to OwnerText(tier.displayName),
+            "tier_color" to (NamedTextColor.NAMES.value(color) ?: NamedTextColor.GOLD),
             "tierChance" to String.format(java.util.Locale.ROOT, "%.2f%%", chance),
             "rewardCount" to rewardCount,
         )
+        // A tier tile name may name its color as {tierColor} inside a tag, where no value can be inserted.
+        val nameTemplate = GuiText.template(MessageKeys.GUI_CRATE_DETAIL_TIER_NAME).replace("{tierColor}", color)
         item.editMeta { meta ->
-            meta.displayName(GuiText.component(MessageKeys.GUI_CRATE_DETAIL_TIER_NAME, placeholders))
+            meta.displayName(GuiText.render(nameTemplate, placeholders))
             meta.lore(GuiText.lore(MessageKeys.GUI_CRATE_DETAIL_TIER_LORE, placeholders))
         }
         return StaticSlot(item) { context ->

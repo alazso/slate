@@ -32,13 +32,13 @@ import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
-import so.alaz.slate.message.MessageService
+import so.alaz.slate.message.SlateMessages
 import so.alaz.taffy.platform.Durations
 
 class GeneralMutationSupportCooldownTest {
     private val tempDir = Files.createTempDirectory("slate-editor-cooldown-test")
     private val crateFile = tempDir.resolve("crates").resolve("alpha.yml").toFile()
-    private val messageService = mockk<MessageService>(relaxed = true)
+    private val messages = mockk<SlateMessages>(relaxed = true)
     private val player = mockk<Player>(relaxed = true)
 
     @AfterEach
@@ -55,7 +55,7 @@ class GeneralMutationSupportCooldownTest {
 
         assertEquals("90s", YamlConfiguration.loadConfiguration(crateFile).getString("cooldown"))
         assertEquals(90.seconds, manager.byId("alpha")?.cooldown)
-        verify { messageService.hotbar(player, "messages.gui.editor.general.cooldown_updated", mapOf("duration" to "90s")) }
+        verify { messages.sendActionBar(player, "messages.gui.editor.general.cooldown_updated", mapOf("duration" to "90s")) }
     }
 
     @Test
@@ -74,7 +74,7 @@ class GeneralMutationSupportCooldownTest {
 
         GeneralMutationSupport.promptCooldown(clickContext(), "alpha")
 
-        coVerify { EditorPromptSupport.prompt(any(), "Enter cooldown as ${Durations.EXPECTED}.", messageService) }
+        coVerify { EditorPromptSupport.prompt(any(), "Enter cooldown as ${Durations.EXPECTED}.") }
     }
 
     @Test
@@ -90,7 +90,7 @@ class GeneralMutationSupportCooldownTest {
             assertEquals(Duration.ZERO, manager.byId("alpha")?.cooldown, input)
         }
         verify(exactly = rejected.size) {
-            messageService.chatRaw(player, "<red>Invalid duration: expected ${Durations.EXPECTED}.</red>", any(), true)
+            messages.sendTemplate(player, "<red>Invalid duration: expected ${Durations.EXPECTED}.</red>", any(), true)
         }
     }
 
@@ -120,8 +120,8 @@ class GeneralMutationSupportCooldownTest {
         every { SlateAPI.plugin() } returns plugin
         every { SlateAPI.configManager() } returns null
         every { SlateAPI.crateManager() } returns manager
-        every { SlateAPI.messageService() } returns messageService
-        coEvery { EditorPromptSupport.prompt(any(), any(), any()) } returns input
+        every { SlateAPI.messages() } returns messages
+        coEvery { EditorPromptSupport.prompt(any(), any()) } returns input
         every { GuiSounds.success(any()) } returns Unit
         every { GuiSounds.denied(any()) } returns Unit
         return manager

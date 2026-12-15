@@ -74,3 +74,15 @@ suspend fun <T> Dispatcher.runForPlayer(
         return withContext(NonCancellable) { outcome.await() }
     }
 }
+
+/**
+ * Runs [task] at once when the calling thread owns [player], and otherwise on the region thread owning [player]
+ * through [Scheduler.entity], which drops it when the player is gone or Slate is not enabled.
+ */
+fun Scheduler.runOnPlayerThread(player: Player, task: () -> Unit) {
+    if (Bukkit.isOwnedByCurrentRegion(player)) {
+        task()
+    } else {
+        entity(player, task)
+    }
+}

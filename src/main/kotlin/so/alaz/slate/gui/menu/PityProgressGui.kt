@@ -9,11 +9,13 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForCrateKey
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.player.PityProgressEntry
 
 /**
@@ -28,7 +30,7 @@ class PityProgressGui(
     private val owner: Player,
     private val backFactory: ((Player) -> SlateGui)? = null,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_PITY_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_PITY_TITLE),
     rows = 4,
 ) {
     private var page: Int = 0
@@ -98,7 +100,7 @@ class PityProgressGui(
         stack.amount = entry.current.coerceIn(1, 64)
         val progress = progressBar(entry.current, entry.required)
         val placeholders = mapOf(
-            "name" to entry.crate.name,
+            "name" to OwnerText(entry.crate.name),
             "current" to entry.current,
             "required" to entry.required,
             "remaining" to entry.remaining,

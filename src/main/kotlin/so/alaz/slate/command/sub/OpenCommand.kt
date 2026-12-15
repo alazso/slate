@@ -9,6 +9,7 @@ import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.kyori.adventure.text.Component
 import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
@@ -76,7 +77,7 @@ object OpenCommand {
                     }
 
                     is OpenBatchResult.Executed -> {
-                        val suffix = result.failure?.let(CommandMessages::openStoppedSuffix).orEmpty()
+                        val suffix = result.failure?.let(CommandMessages::openStoppedSuffix) ?: Component.empty()
                         CommandMessages.chat(
                             sender,
                             MessageKeys.OPEN_RESULT,

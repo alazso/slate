@@ -7,6 +7,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import kotlinx.coroutines.test.runTest
+import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
 import org.bukkit.NamespacedKey
 import org.bukkit.World
@@ -49,6 +50,7 @@ class DisplayServiceReconcileTest {
             crateManager = crateManager,
             anchorService = anchorService,
             factory = factory,
+            renderLine = Component::text,
         )
 
         service.reconcileChunk(world, 0, 0)
@@ -86,6 +88,7 @@ class DisplayServiceReconcileTest {
             crateManager = crateManager,
             anchorService = anchorService,
             factory = factory,
+            renderLine = Component::text,
         )
 
         service.reconcileChunk(world, 0, 0)

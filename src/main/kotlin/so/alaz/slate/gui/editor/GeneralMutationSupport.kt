@@ -7,6 +7,7 @@ import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.crate.CrateState
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
+import so.alaz.slate.message.OwnerText
 import so.alaz.taffy.platform.Durations
 
 /**
@@ -17,12 +18,12 @@ import so.alaz.taffy.platform.Durations
 internal object GeneralMutationSupport {
 
     suspend fun promptName(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter new crate name.", io.messageService()) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter new crate name.") ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
             successHotbarKey = "messages.gui.editor.general.name_updated",
-            successPlaceholders = mapOf("name" to raw),
+            successPlaceholders = mapOf("name" to OwnerText(raw)),
         ) { _, yaml ->
             yaml.set("name", raw)
             EditorMutationSupport.MutationDecision.Apply
@@ -49,7 +50,7 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptRequiredKeys(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter required key count.", io.messageService()) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter required key count.") ?: return false
         val parsed = raw.trim().toIntOrNull()?.coerceAtLeast(1)
         if (parsed == null) {
             GuiSounds.denied(context.player)
@@ -68,7 +69,7 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptCooldown(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter cooldown as ${Durations.EXPECTED}.", io.messageService()) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter cooldown as ${Durations.EXPECTED}.") ?: return false
         val cooldown = parseCooldown(raw)
         if (cooldown == null) {
             GuiSounds.denied(context.player)
@@ -88,7 +89,7 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptMaxPulls(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter max pulls (-1 for unlimited).", io.messageService()) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter max pulls (-1 for unlimited).") ?: return false
         val parsed = raw.trim().toIntOrNull()
         if (parsed == null) {
             GuiSounds.denied(context.player)
@@ -107,7 +108,7 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptAllowedWorlds(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter comma-separated world names (blank = all).", io.messageService()) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter comma-separated world names (blank = all).") ?: return false
         val worlds = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         return EditorMutationSupport.applyMutation(
             context.player,
@@ -124,6 +125,4 @@ internal object GeneralMutationSupport {
     fun parseCooldown(raw: String): Duration? = Durations.parseOrNull(raw)?.toKotlinDuration()
 
     fun formatCooldown(cooldown: Duration): String = Durations.format(cooldown.toJavaDuration())
-
-    private val io = so.alaz.slate.api.SlateAPI
 }

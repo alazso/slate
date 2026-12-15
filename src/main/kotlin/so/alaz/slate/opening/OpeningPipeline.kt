@@ -506,10 +506,7 @@ class OpeningPipeline(
                     ProbabilityVariableService.rewardVariables(session.crate.id, prize.id) +
                     (prize.tier?.let { ProbabilityVariableService.tierVariables(session.crate.id, it) } ?: emptyMap())
                 val rendered = ProbabilityVariableService.render(message, variables)
-                val messageService = so.alaz.slate.api.SlateAPI.messageService()
-                if (messageService != null) {
-                    messageService.chatRaw(session.player, rendered)
-                }
+                so.alaz.slate.api.SlateAPI.messages()?.sendTemplate(session.player, rendered)
             }
         }
     }

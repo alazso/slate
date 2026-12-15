@@ -4,6 +4,7 @@ import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.launch
 import org.bukkit.Material
+import org.bukkit.OfflinePlayer
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.api.SlateAPI
@@ -12,11 +13,13 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.storage.PendingPrize
 
 /**
@@ -29,7 +32,7 @@ class PendingClaimsGui(
     private val owner: Player,
     private val backFactory: ((Player) -> SlateGui)? = null,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_PENDING_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_PENDING_TITLE),
     rows = 6,
 ) {
     private var page: Int = 0
@@ -48,8 +51,9 @@ class PendingClaimsGui(
             slot(22, emptyTile())
         } else {
             val pageItems = pending.drop(page * GRID_SLOTS.size).take(GRID_SLOTS.size)
-            for ((index, pendingPrize) in pageItems.withIndex()) {
-                slot(GRID_SLOTS[index], entryTile(pendingPrize))
+            val tiles = GuiText.forViewer(player) { claimant -> pageItems.map { entryTile(claimant, it) } }
+            for ((index, tile) in tiles.withIndex()) {
+                slot(GRID_SLOTS[index], tile)
             }
             for (index in pageItems.size until GRID_SLOTS.size) {
                 slot(GRID_SLOTS[index], StaticSlot(blank()))
@@ -85,7 +89,11 @@ class PendingClaimsGui(
         return item
     }
 
-    private fun entryTile(pendingPrize: PendingPrize): StaticSlot {
+    /**
+     * The tile of [pendingPrize], its text rendered for [claimant], the player the prize is pending for, or for no
+     * viewer when [claimant] is null. Belongs on the thread that owns [claimant] when it is a [Player].
+     */
+    private fun entryTile(claimant: OfflinePlayer?, pendingPrize: PendingPrize): StaticSlot {
         val crateManager = SlateAPI.crateManager()
         val crate = crateManager?.byId(pendingPrize.crateId)
         val prize = crate?.prizes?.firstOrNull { it.id == pendingPrize.prizeId }
@@ -93,13 +101,13 @@ class PendingClaimsGui(
             ?.let { ItemFactory.visualStackForPrizeItem(it, Material.CHEST) }
             ?: ItemStack(Material.CHEST)
         val placeholders = mapOf(
-            "prize" to (prize?.name ?: pendingPrize.prizeId),
-            "crate" to (crate?.name ?: pendingPrize.crateId),
+            "prize" to (prize?.name?.let(::OwnerText) ?: pendingPrize.prizeId),
+            "crate" to (crate?.name?.let(::OwnerText) ?: pendingPrize.crateId),
             "when" to relativeTime(pendingPrize.createdAt),
         )
         stack.editMeta { meta ->
-            meta.displayName(GuiText.component(MessageKeys.GUI_PENDING_ENTRY_NAME, placeholders))
-            meta.lore(GuiText.lore(MessageKeys.GUI_PENDING_ENTRY_LORE, placeholders))
+            meta.displayName(GuiText.component(claimant, MessageKeys.GUI_PENDING_ENTRY_NAME, placeholders))
+            meta.lore(GuiText.lore(claimant, MessageKeys.GUI_PENDING_ENTRY_LORE, placeholders))
         }
         return StaticSlot(stack)
     }

@@ -28,7 +28,7 @@ import so.alaz.slate.config.ConfigManager
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.economy.CurrencyAmount
-import so.alaz.slate.message.MessageService
+import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.util.LogUtil
 
 class CrateFileUpgradeTest {
@@ -248,7 +248,7 @@ class CrateFileUpgradeTest {
             every { SlateAPI.plugin() } returns plugin
             every { SlateAPI.configManager() } returns null
             every { SlateAPI.crateManager() } returns manager
-            every { SlateAPI.messageService() } returns mockk<MessageService>(relaxed = true)
+            every { SlateAPI.messages() } returns mockk<SlateMessages>(relaxed = true)
 
             assertEquals(CrateAdminOperations.Result.Ok("beta"), CrateAdminOperations.createDefault("beta"))
             val dispatcher = CommandDispatcher<CommandSourceStack>()

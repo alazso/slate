@@ -11,6 +11,7 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
@@ -25,7 +26,7 @@ import so.alaz.slate.message.MessageKeys
  *   - Slot 53: close
  */
 class AdminPanelGui : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_ADMIN_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_ADMIN_TITLE),
     rows = 6,
 ) {
     override suspend fun onBeforeOpen(player: Player) {

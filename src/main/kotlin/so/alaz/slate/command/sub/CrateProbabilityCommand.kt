@@ -30,6 +30,7 @@ import so.alaz.slate.item.ItemStackCodec
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.probability.ChanceFormatter
 import so.alaz.slate.probability.ProbabilityEngine
 import so.alaz.taffy.platform.Durations
@@ -121,7 +122,8 @@ object CrateProbabilityCommand {
                         }
                         CommandMessages.raw(
                             context.source.sender,
-                            "<green>${crate.id}</green> <gray>name=${crate.name} mode=${crate.selection.mode}/${crate.selection.structure} rewards=${crate.prizes.size} tiers=${crate.tiers.size}</gray>",
+                            "<green>{crate}</green> <gray>name={name} mode={mode}/{structure} rewards={rewards} tiers={tiers}</gray>",
+                            mapOf("crate" to crate.id, "name" to OwnerText(crate.name), "mode" to crate.selection.mode, "structure" to crate.selection.structure, "rewards" to crate.prizes.size, "tiers" to crate.tiers.size),
                         )
                         Command.SINGLE_SUCCESS
                     },
@@ -138,7 +140,7 @@ object CrateProbabilityCommand {
                         if (refuseDisallowedId(context.source.sender, crateId)) return@executes 0
                         val existing = ProbabilityCommandSupport.findCrateFile(crateId)
                         if (existing != null) {
-                            CommandMessages.raw(context.source.sender, "<red>Crate '${crateId}' already exists.</red>")
+                            CommandMessages.raw(context.source.sender, "<red>Crate '{crate}' already exists.</red>", mapOf("crate" to crateId))
                             return@executes 0
                         }
                         val cratesDir = cratesDir() ?: return@executes 0
@@ -156,7 +158,7 @@ object CrateProbabilityCommand {
                         }
                         val result = ProbabilityCommandSupport.saveAndReload(file, yaml)
                         if (!result.success) {
-                            CommandMessages.raw(context.source.sender, "<red>${result.message ?: "Failed to create crate."}</red>")
+                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (result.message ?: "Failed to create crate.")))
                             return@executes 0
                         }
                         CommandMessages.chat(context.source.sender, MessageKeys.CRATE_CREATED, mapOf("crate" to crateId))
@@ -183,14 +185,14 @@ object CrateProbabilityCommand {
                                     return@executes 0
                                 }
                                 if (ProbabilityCommandSupport.findCrateFile(targetId) != null) {
-                                    CommandMessages.raw(context.source.sender, "<red>Crate '${targetId}' already exists.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Crate '{target}' already exists.</red>", mapOf("target" to targetId))
                                     return@executes 0
                                 }
                                 val targetFile = File(sourceFile.parentFile, "${targetId}.yml")
                                 Files.copy(sourceFile.toPath(), targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
                                 val summary = SlateAPI.crateManager()?.reload()
                                 if (summary?.fileOutcomes?.get(targetFile.path)?.status != so.alaz.slate.crate.ReloadFileStatus.UPDATED) {
-                                    CommandMessages.raw(context.source.sender, "<red>Cloned file but reload failed for '${targetId}'.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Cloned file but reload failed for '{target}'.</red>", mapOf("target" to targetId))
                                     return@executes 0
                                 }
                                 CommandMessages.chat(
@@ -222,7 +224,7 @@ object CrateProbabilityCommand {
                                     return@executes 0
                                 }
                                 if (ProbabilityCommandSupport.findCrateFile(newId) != null) {
-                                    CommandMessages.raw(context.source.sender, "<red>Crate '${newId}' already exists.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Crate '{target}' already exists.</red>", mapOf("target" to newId))
                                     return@executes 0
                                 }
                                 val target = File(file.parentFile, "${newId}.yml")
@@ -230,7 +232,7 @@ object CrateProbabilityCommand {
                                 val summary = SlateAPI.crateManager()?.reload()
                                 val updated = summary?.fileOutcomes?.get(target.path)?.status == so.alaz.slate.crate.ReloadFileStatus.UPDATED
                                 if (!updated) {
-                                    CommandMessages.raw(context.source.sender, "<red>Renamed file but reload failed for '${newId}'.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Renamed file but reload failed for '{target}'.</red>", mapOf("target" to newId))
                                     return@executes 0
                                 }
                                 CommandMessages.chat(
@@ -270,7 +272,7 @@ object CrateProbabilityCommand {
                                     return@executes 0
                                 }
                                 if (!file.delete()) {
-                                    CommandMessages.raw(context.source.sender, "<red>Failed to delete crate file for '${crateId}'.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Failed to delete crate file for '{crate}'.</red>", mapOf("crate" to crateId))
                                     return@executes 0
                                 }
                                 SlateAPI.crateManager()?.reload()
@@ -332,7 +334,7 @@ object CrateProbabilityCommand {
                                         }
                                         val mutability = ProbabilityCommandSupport.mutability(crate)
                                         if (!mutability.allowed) {
-                                            CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                             return@executes 0
                                         }
                                         val value = if (path == "cooldown") {
@@ -347,14 +349,14 @@ object CrateProbabilityCommand {
                                         }
                                         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                         if (loaded == null) {
-                                            CommandMessages.raw(context.source.sender, "<red>Crate file for '${crateId}' is missing.</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
                                             return@executes 0
                                         }
                                         val (file, yaml) = loaded
                                         yaml.set(path, value)
                                         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                         if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                             return@executes 0
                                         }
                                         CommandMessages.chat(
@@ -388,19 +390,19 @@ object CrateProbabilityCommand {
                                 }
                                 val mutability = ProbabilityCommandSupport.mutability(crate)
                                 if (!mutability.allowed) {
-                                    CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                     return@executes 0
                                 }
                                 val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                 if (loaded == null) {
-                                    CommandMessages.raw(context.source.sender, "<red>Crate file for '${crateId}' is missing.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
                                     return@executes 0
                                 }
                                 val (file, yaml) = loaded
                                 yaml.set(path, null)
                                 val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                 if (!reloadResult.success) {
-                                    CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                     return@executes 0
                                 }
                                 CommandMessages.chat(
@@ -619,13 +621,13 @@ object CrateProbabilityCommand {
         }
         val mutability = ProbabilityCommandSupport.mutability(crate)
         if (!mutability.allowed) {
-            CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+            CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
             return 0
         }
         validateRewardInputs(context.source, crate, tier, value)?.let { return it }
         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
         if (loaded == null) {
-            CommandMessages.raw(context.source.sender, "<red>Crate file for '${crateId}' is missing.</red>")
+            CommandMessages.raw(context.source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
             return 0
         }
         val (file, yaml) = loaded
@@ -656,7 +658,7 @@ object CrateProbabilityCommand {
         }
         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
         if (!reloadResult.success) {
-            CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
             return 0
         }
         CommandMessages.chat(
@@ -703,19 +705,19 @@ object CrateProbabilityCommand {
         }
         val mutability = ProbabilityCommandSupport.mutability(crate)
         if (!mutability.allowed) {
-            CommandMessages.raw(source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+            CommandMessages.raw(source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
             return 0
         }
         validateRewardInputs(source, crate, tier, value)?.let { return it }
         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
         if (loaded == null) {
-            CommandMessages.raw(source.sender, "<red>Crate file for '${crateId}' is missing.</red>")
+            CommandMessages.raw(source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
             return 0
         }
         val (file, yaml) = loaded
         val existing = yaml.getConfigurationSection("prizes")?.getKeys(false).orEmpty()
         if (existing.contains(rewardId)) {
-            CommandMessages.raw(source.sender, "<red>Reward '${rewardId}' already exists in '${crateId}'.</red>")
+            CommandMessages.raw(source.sender, "<red>Reward '{reward}' already exists in '{crate}'.</red>", mapOf("reward" to rewardId, "crate" to crateId))
             return 0
         }
         val applied = applyRewardToYaml(
@@ -731,7 +733,7 @@ object CrateProbabilityCommand {
         }
         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
         if (!reloadResult.success) {
-            CommandMessages.raw(source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+            CommandMessages.raw(source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
             return 0
         }
         CommandMessages.chat(
