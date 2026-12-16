@@ -58,7 +58,8 @@ dependencies:
       required: false
       join-classpath: true
 
-# slate.open.<crate> and slate.preview.<crate> are checked per crate id and are not declared here.
+# slate.open.<crate> and slate.preview.<crate> are checked per crate id and are not declared here: Slate grants each
+# one unless a permission plugin sets it, and refuses it when it is set to false.
 # slate.animation.skip stays out of every wildcard: a player who holds it through a parent skips every animation.
 permissions:
   slate.*:
@@ -73,7 +74,7 @@ permissions:
 
   slate.player.*:
     description: Every /crates and /keys command
-    default: op
+    default: true
     children:
       slate.player.menu: true
       slate.player.list: true
@@ -86,31 +87,31 @@ permissions:
       slate.player.keys: true
   slate.player.menu:
     description: Use /crates and open the crate menu
-    default: op
+    default: true
   slate.player.list:
     description: List crates with /crates list
-    default: op
+    default: true
   slate.player.preview:
     description: Preview crates with /crates preview, together with slate.preview.<crate>
-    default: op
+    default: true
   slate.player.open:
     description: Open crates with /crates open, together with slate.open.<crate>
-    default: op
+    default: true
   slate.player.claim:
     description: Claim pending rewards with /crates claim
-    default: op
+    default: true
   slate.player.locate:
     description: Find the nearest crate with /crates locate
-    default: op
+    default: true
   slate.player.history:
     description: View crate opening history with /crates history
-    default: op
+    default: true
   slate.player.pity:
     description: View pity counters with /crates pity
-    default: op
+    default: true
   slate.player.keys:
     description: View virtual key balances with /keys
-    default: op
+    default: true
   slate.animation.skip:
     description: Skip opening animations on crates that use the default skip permission
     default: false

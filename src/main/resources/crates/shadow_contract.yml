@@ -13,8 +13,7 @@ allowedWorlds:
 
 requirements:
   permissions:
-    open:
-      - slate.crate.shadow_contract.open
+    open: []
     preview: []
     list: []
   regions:

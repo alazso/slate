@@ -2,6 +2,7 @@ package so.alaz.slate.command
 
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import java.util.function.Predicate
+import org.bukkit.permissions.Permissible
 import so.alaz.taffy.platform.CommandHelpers
 
 object SlatePermissions {
@@ -87,4 +88,21 @@ object SlatePermissions {
         require(nodes.isNotEmpty()) { "anyOf needs at least one permission node" }
         return nodes.map(CommandHelpers::permission).reduce { either, other -> either.or(other) }
     }
+
+    /** Whether [permissible] may open the crate [crateId]: see [holdsCrateNode] for `slate.open.<crate>`. */
+    fun mayOpenCrate(permissible: Permissible, crateId: String): Boolean =
+        holdsCrateNode(permissible, OPEN_CRATE_PREFIX + crateId)
+
+    /** Whether [permissible] may preview the crate [crateId]: see [holdsCrateNode] for `slate.preview.<crate>`. */
+    fun mayPreviewCrate(permissible: Permissible, crateId: String): Boolean =
+        holdsCrateNode(permissible, PREVIEW_CRATE_PREFIX + crateId)
+
+    /**
+     * Whether [permissible] holds the per-crate [node]. Per-crate nodes are not registered with the server, where an
+     * unregistered node defaults to operators only, so a node that no permission plugin or attachment sets for
+     * [permissible] is granted, and a node set to false is refused. Reads the permissions of [permissible], so call on
+     * the thread that owns it.
+     */
+    private fun holdsCrateNode(permissible: Permissible, node: String): Boolean =
+        !permissible.isPermissionSet(node) || permissible.hasPermission(node)
 }

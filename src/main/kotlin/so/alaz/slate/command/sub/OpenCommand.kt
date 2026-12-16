@@ -54,7 +54,7 @@ object OpenCommand {
             CommandMessages.notInitialized(sender)
             return 0
         }
-        if (!player.hasPermission("${SlatePermissions.OPEN_CRATE_PREFIX}$crateId")) {
+        if (!SlatePermissions.mayOpenCrate(player, crateId)) {
             CommandMessages.chat(sender, MessageKeys.OPEN_FORBIDDEN, mapOf("crate" to crateId))
             return 0
         }

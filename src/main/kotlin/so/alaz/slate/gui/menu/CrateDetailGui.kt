@@ -163,13 +163,29 @@ class CrateDetailGui(
             meta.displayName(GuiText.component(MessageKeys.GUI_CRATE_DETAIL_PREVIEW_NAME))
             meta.lore(GuiText.lore(MessageKeys.GUI_CRATE_DETAIL_PREVIEW_LORE))
         }
-        return StaticSlot(item) { context ->
-            GuiSounds.navigate(context.player)
-            SlateAPI.guiService()?.openGui(
-                context.player,
-                PreviewGui(crate = crate, backFactory = { player -> backFactory(player) }),
-            )
+        return StaticSlot(item) { context -> openPreview(context.player, crate, tierFilter = null) }
+    }
+
+    /**
+     * Opens the preview of [crate], filtered to the tier [tierFilter] when it is not null, when
+     * [CommandMessages.checkPreview] allows it, and otherwise tells [player] why not. The permissions and the
+     * eligibility are read in one task on the player's thread, which also sends the refusal.
+     */
+    private suspend fun openPreview(player: Player, crate: CrateDefinition, tierFilter: String?) {
+        val dispatcher = SlateAPI.scheduler() ?: return
+        val eligibilityService = SlateAPI.crateEligibilityService()
+        val allowed = dispatcher.runForPlayer(player) {
+            CommandMessages.checkPreview(player, crate, eligibilityService)
         }
+        if (!allowed) {
+            GuiSounds.denied(player)
+            return
+        }
+        GuiSounds.navigate(player)
+        SlateAPI.guiService()?.openGui(
+            player,
+            PreviewGui(crate, backFactory = { backFactory(it) }, initialTierFilter = tierFilter),
+        )
     }
 
     private fun openTile(crate: CrateDefinition, keys: Int, preflight: OpenPreflightResult?): StaticSlot {
@@ -310,13 +326,7 @@ class CrateDetailGui(
             meta.displayName(GuiText.render(nameTemplate, placeholders))
             meta.lore(GuiText.lore(MessageKeys.GUI_CRATE_DETAIL_TIER_LORE, placeholders))
         }
-        return StaticSlot(item) { context ->
-            GuiSounds.navigate(context.player)
-            SlateAPI.guiService()?.openGui(
-                context.player,
-                PreviewGui(crate, backFactory = { backFactory(it) }, initialTierFilter = tier.id),
-            )
-        }
+        return StaticSlot(item) { context -> openPreview(context.player, crate, tier.id) }
     }
 
     private fun backTile(): StaticSlot {

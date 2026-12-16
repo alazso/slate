@@ -13,8 +13,7 @@ allowedWorlds:
 
 requirements:
   permissions:
-    open:
-      - slate.crate.deepsea_slots.open
+    open: []
     preview: []
     list: []
   regions:

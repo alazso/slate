@@ -13,8 +13,7 @@ allowedWorlds:
 
 requirements:
   permissions:
-    open:
-      - slate.crate.verdant_choice.open
+    open: []
     preview: []
     list: []
   regions:

@@ -17,6 +17,7 @@ import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateEligibilityService
+import so.alaz.slate.crate.CratePreviewAccess
 import so.alaz.slate.crate.anchor.AnchorService
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.probability.ProbabilityVariableService
@@ -130,7 +131,7 @@ class PlaceholderResolverService(
         }
 
         "eligibility_preview" -> forPlayerCrate(player, request) { id, crate ->
-            onPlayer(id) { eligibility.canPreview(it, crate).allowed.toString() }
+            onPlayer(id) { (CratePreviewAccess.refusal(it, crate, eligibility) == null).toString() }
         }
 
         "crate_name" -> fromCrate(request) { it.name }

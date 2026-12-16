@@ -168,37 +168,14 @@ class CrateInteractListener(
     }
 
     /**
-     * Opens the preview of [crate] for [player] when the permissions and [so.alaz.slate.crate.CrateEligibilityService.canPreview]
-     * allow it, and otherwise tells [player] why not. The permissions and the eligibility are read in one task on the
-     * player's thread, which also sends the refusal.
+     * Opens the preview of [crate] for [player] when [CommandMessages.checkPreview] allows it, and otherwise tells
+     * [player] why not. The permissions and the eligibility are read in one task on the player's thread, which also
+     * sends the refusal.
      */
     private suspend fun openPreviewForLeftClick(player: Player, crate: CrateDefinition) {
         val eligibilityService = SlateAPI.crateEligibilityService()
         val allowed = dispatcher.runForPlayer(player) {
-            if (
-                !player.hasPermission(SlatePermissions.PLAYER_PREVIEW) ||
-                !player.hasPermission("${SlatePermissions.PREVIEW_CRATE_PREFIX}${crate.id}")
-            ) {
-                CommandMessages.chat(player, MessageKeys.PREVIEW_FORBIDDEN, mapOf("crate" to crate.id))
-                return@runForPlayer false
-            }
-            if (eligibilityService == null) {
-                CommandMessages.notInitialized(player)
-                return@runForPlayer false
-            }
-            val previewEligibility = eligibilityService.canPreview(player, crate)
-            if (!previewEligibility.allowed) {
-                CommandMessages.chat(
-                    player,
-                    MessageKeys.OPEN_FAILED_REASON,
-                    mapOf(
-                        "reason" to CommandMessages.openFailureReason(
-                            previewEligibility.failureReason ?: so.alaz.slate.opening.FailureReason.CANCELLED_BY_EVENT,
-                        ),
-                    ),
-                )
-            }
-            previewEligibility.allowed
+            CommandMessages.checkPreview(player, crate, eligibilityService)
         }
         if (!allowed) return
         val guiService = SlateAPI.guiService()

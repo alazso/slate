@@ -27,27 +27,12 @@ object PreviewCommand {
                     .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         val crateId = StringArgumentType.getString(context, "crate")
-                        if (!context.source.sender.hasPermission("${SlatePermissions.PREVIEW_CRATE_PREFIX}$crateId")) {
-                            CommandMessages.chat(context.source.sender, MessageKeys.PREVIEW_FORBIDDEN, mapOf("crate" to crateId))
-                            return@executes 0
-                        }
                         val crate = SlateAPI.crateManager()?.byId(crateId)
                         if (crate == null) {
                             CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to crateId))
                             return@executes 0
                         }
-                        val eligibilityService = SlateAPI.crateEligibilityService()
-                        if (eligibilityService == null) {
-                            CommandMessages.notInitialized(context.source.sender)
-                            return@executes 0
-                        }
-                        val previewEligibility = eligibilityService.canPreview(context.source.sender, crate)
-                        if (!previewEligibility.allowed) {
-                            CommandMessages.chat(
-                                context.source.sender,
-                                MessageKeys.OPEN_FAILED_REASON,
-                                mapOf("reason" to CommandMessages.openFailureReason(previewEligibility.failureReason ?: so.alaz.slate.opening.FailureReason.CANCELLED_BY_EVENT)),
-                            )
+                        if (!CommandMessages.checkPreview(context.source.sender, crate, SlateAPI.crateEligibilityService())) {
                             return@executes 0
                         }
                         val player = context.source.sender as? Player

@@ -57,7 +57,7 @@ class CrateEligibilityService(
         if (crate.lifecycle.state == CrateState.SEASONAL && !crate.lifecycle.isOpenInSeason(clock())) {
             return CrateOpenEligibility(false, FailureReason.CRATE_OUT_OF_SEASON)
         }
-        if (!player.hasPermission("${SlatePermissions.OPEN_CRATE_PREFIX}${crate.id}")) {
+        if (!SlatePermissions.mayOpenCrate(player, crate.id)) {
             return CrateOpenEligibility(false, FailureReason.MISSING_PERMISSION)
         }
         if (!hasRequiredPermissions(player, crate.requirements.permissions.open)) {

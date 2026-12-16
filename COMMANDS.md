@@ -130,13 +130,15 @@ Aggregate access accepted by this namespace:
 
 Base access for `/crates` is guarded by `slate.player.menu`.
 
+Every `slate.player.*` node defaults to every player, so a server without a permission plugin gives each player the commands below. `slate.preview.<crate>` and `slate.open.<crate>` are not registered with the server: Slate grants each one unless a permission plugin sets it, and refuses it when it is set to false. A `default` written for one of these nodes in Bukkit's `permissions.yml` is not read: to refuse a node without a permission plugin, list it as a `false` child of a `permissions.yml` node that the player holds. Every admin node defaults to operators only.
+
 | Command | Permission | Additional Permission Rule | Notes |
 |---|---|---|---|
 | `/crates` | `slate.player.menu` | _(none)_ | Prints usage hint. |
 | `/crates menu` | `slate.player.menu` | _(none)_ | Opens the crate menu GUI. |
 | `/crates list` | `slate.player.list` | _(none)_ | Lists loaded crate ids. |
-| `/crates preview <crate>` | `slate.player.preview` | Must also have `slate.preview.<crate>` | Opens configured preview GUI (falls back to text preview when GUI preview is disabled). |
-| `/crates open <crate> [amount]` | `slate.player.open` | Must also have `slate.open.<crate>` | Opens crate (bulk amount capped by config). |
+| `/crates preview <crate>` | `slate.player.preview` | `slate.preview.<crate>` not set to false (see above) | Opens configured preview GUI (falls back to text preview when GUI preview is disabled). |
+| `/crates open <crate> [amount]` | `slate.player.open` | `slate.open.<crate>` not set to false (see above) | Opens crate (bulk amount capped by config). |
 | `/crates claim` | `slate.player.claim` | _(none)_ | Attempts to deliver pending rewards. |
 | `/crates locate` | `slate.player.locate` | _(none)_ | Shows nearest anchor in current world. |
 | `/crates history [crate]` | `slate.player.history` | _(none)_ | Shows recent crate open history (optionally filtered by crate). |

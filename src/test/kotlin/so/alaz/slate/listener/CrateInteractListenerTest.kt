@@ -467,6 +467,7 @@ class CrateInteractListenerTest {
 
         val player = onlinePlayer()
         every { player.hasPermission(any<String>()) } returns true
+        every { player.isPermissionSet(any<String>()) } returns true
         val event = mockk<PlayerInteractEvent>(relaxed = true)
         every { event.hand } returns EquipmentSlot.HAND
         every { event.action } returns Action.LEFT_CLICK_BLOCK
@@ -498,11 +499,13 @@ class CrateInteractListenerTest {
 
             assertEquals(1, dispatcher.held())
             io.mockk.verify(exactly = 0) { player.hasPermission(any<String>()) }
+            io.mockk.verify(exactly = 0) { player.isPermissionSet(any<String>()) }
             io.mockk.verify(exactly = 0) { crateEligibility.canPreview(any(), any()) }
 
             dispatcher.runHeld()
 
             io.mockk.verify(exactly = 1) { player.hasPermission("slate.player.preview") }
+            io.mockk.verify(exactly = 1) { player.isPermissionSet("slate.preview.demo") }
             io.mockk.verify(exactly = 1) { player.hasPermission("slate.preview.demo") }
             io.mockk.verify(exactly = 1) { crateEligibility.canPreview(player, crate) }
             assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags())

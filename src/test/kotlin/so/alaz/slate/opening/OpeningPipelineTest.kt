@@ -654,10 +654,11 @@ class OpeningPipelineTest {
 
         assertEquals(1, dispatcher.held())
         io.mockk.verify(exactly = 0) { player.world }
+        io.mockk.verify(exactly = 0) { player.isPermissionSet(any<String>()) }
         io.mockk.verify(exactly = 0) { player.hasPermission(any<String>()) }
         dispatcher.runHeld()
         io.mockk.verify(atLeast = 1) { player.world }
-        io.mockk.verify(atLeast = 1) { player.hasPermission(any<String>()) }
+        io.mockk.verify(atLeast = 1) { player.isPermissionSet(any<String>()) }
         opening.cancel()
         opening.join()
         assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags().distinct())

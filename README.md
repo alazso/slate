@@ -59,8 +59,8 @@ Player commands:
 
 - `/crates list` - list loaded crate ids (`slate.player.list`).
 - `/crates menu` - open player crate menu GUI (`slate.player.menu`).
-- `/crates preview <crate>` - open crate preview GUI when enabled; otherwise text preview (`slate.player.preview` and `slate.preview.<crate>`).
-- `/crates open <crate> [amount]` - open a crate with virtual keys (`slate.player.open` and `slate.open.<crate>`).
+- `/crates preview <crate>` - open crate preview GUI when enabled; otherwise text preview (`slate.player.preview`; refused when `slate.preview.<crate>` is set to false).
+- `/crates open <crate> [amount]` - open a crate with virtual keys (`slate.player.open`; refused when `slate.open.<crate>` is set to false).
 - `/crates claim` - claim pending rewards (`slate.player.claim`).
 - `/crates locate` - show the nearest anchor in the current world (`slate.player.locate`).
 - `/crates history [crate]` - show recent open history (`slate.player.history`).

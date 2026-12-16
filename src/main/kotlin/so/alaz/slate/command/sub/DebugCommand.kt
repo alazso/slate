@@ -457,7 +457,7 @@ object DebugCommand {
 
         CommandMessages.chat(player, MessageKeys.DEBUG_ELIGIBILITY_CHECKING, mapOf("crate" to crate.id))
         val worldAllowed = WorldRestrictionUtil.isAllowed(player.world, crate.allowedWorlds)
-        val permitted = player.hasPermission("${SlatePermissions.OPEN_CRATE_PREFIX}${crate.id}")
+        val permitted = SlatePermissions.mayOpenCrate(player, crate.id)
         scope.launch {
             val cooldown = storage.getCooldown(player.uniqueId, crate.id)
             val opens = storage.countOpens(player.uniqueId, crate.id)

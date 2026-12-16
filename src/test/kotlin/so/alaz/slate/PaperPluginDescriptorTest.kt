@@ -1,5 +1,9 @@
 package so.alaz.slate
 
+import com.mojang.brigadier.tree.CommandNode
+import io.mockk.every
+import io.mockk.mockk
+import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.plugin.loader.PluginLoader
 import java.lang.reflect.Modifier
 import java.nio.file.Files
@@ -8,13 +12,17 @@ import java.util.Properties
 import kotlin.io.path.extension
 import kotlin.io.path.readText
 import kotlin.streams.asSequence
+import org.bukkit.command.CommandSender
 import org.bukkit.permissions.PermissionDefault
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.yaml.snakeyaml.Yaml
 import so.alaz.slate.command.SlatePermissions
+import so.alaz.slate.command.sub.CratesCommand
+import so.alaz.slate.command.sub.PlayerKeysCommand
 
 class PaperPluginDescriptorTest {
     private val source: String = DESCRIPTOR.readText()
@@ -109,7 +117,46 @@ class PaperPluginDescriptorTest {
         assertEquals(PermissionDefault.FALSE, PermissionDefault.getByName(skip["default"].toString()))
     }
 
+    @Test
+    fun `player nodes default to everyone, the animation skip to no one and every other node to operators`() {
+        val expected = permissions().keys.associateWith { name ->
+            when (name) {
+                SlatePermissions.ANIMATION_SKIP -> PermissionDefault.FALSE
+                PLAYER_WILDCARD, in PLAYER_NODES -> PermissionDefault.TRUE
+                else -> PermissionDefault.OP
+            }
+        }
+        assertEquals(expected, defaults())
+    }
+
+    @Test
+    fun `a player who holds only the default nodes reaches every crates and keys command`() {
+        val granted = defaults().filterValues { it.getValue(false) }.keys
+        val source = sourceWith(granted)
+        listOf(CratesCommand.node(), PlayerKeysCommand.node()).forEach { root ->
+            val refused = descendants(root).filterNot { it.requirement.test(source) }.map { it.name }
+            assertTrue(refused.isEmpty(), "/${root.name} nodes refused to a player with the default nodes: $refused")
+            assertFalse(root.requirement.test(sourceWith(emptySet())), "/${root.name} without permissions")
+        }
+    }
+
     private fun permissions(): Map<String, Any?> = section(descriptor, "permissions")
+
+    private fun defaults(): Map<String, PermissionDefault> =
+        permissions().mapValues { (name, body) ->
+            checkNotNull(PermissionDefault.getByName((body as Map<*, *>)["default"].toString())) { "$name default" }
+        }
+
+    private fun descendants(root: CommandNode<CommandSourceStack>): List<CommandNode<CommandSourceStack>> =
+        listOf(root) + root.children.flatMap(::descendants)
+
+    private fun sourceWith(permissions: Set<String>): CommandSourceStack {
+        val sender = mockk<CommandSender>()
+        every { sender.hasPermission(any<String>()) } answers { firstArg<String>() in permissions }
+        val source = mockk<CommandSourceStack>()
+        every { source.sender } returns sender
+        return source
+    }
 
     private fun children(body: Any?): Map<String, Any?> =
         ((body as Map<*, *>)["children"] as? Map<*, *>).orEmpty().entries.associate { (key, value) -> key as String to value }
@@ -147,6 +194,20 @@ class PaperPluginDescriptorTest {
         val DESCRIPTOR: Path = Path.of("src", "main", "resources", "paper-plugin.yml")
         val GRADLE_PROPERTIES: Path = Path.of("gradle.properties")
         val MAIN_SOURCES: Path = Path.of("src", "main")
+
+        const val PLAYER_WILDCARD = "slate.player.*"
+
+        val PLAYER_NODES = setOf(
+            SlatePermissions.PLAYER_MENU,
+            SlatePermissions.PLAYER_LIST,
+            SlatePermissions.PLAYER_PREVIEW,
+            SlatePermissions.PLAYER_OPEN,
+            SlatePermissions.PLAYER_CLAIM,
+            SlatePermissions.PLAYER_LOCATE,
+            SlatePermissions.PLAYER_HISTORY,
+            SlatePermissions.PLAYER_PITY,
+            SlatePermissions.PLAYER_KEYS,
+        )
 
         /** Plugin names passed to getPlugin or isPluginEnabled, or given to an item provider as its pluginName. */
         val PLUGIN_PROBE = Regex("""(?:getPlugin\(|isPluginEnabled\(|pluginName\s*=\s*)"(\w+)"""")

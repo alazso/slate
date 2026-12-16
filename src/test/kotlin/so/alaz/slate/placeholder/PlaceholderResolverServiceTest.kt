@@ -104,6 +104,25 @@ class PlaceholderResolverServiceTest {
     }
 
     @Test
+    fun `eligibility_preview is false for a player whose slate preview node for the crate is false`() {
+        every { alice.hasPermission("slate.player.preview") } returns true
+        every { alice.isPermissionSet("slate.preview.astral") } returns true
+        every { alice.hasPermission("slate.preview.astral") } returns false
+        every { bob.hasPermission("slate.player.preview") } returns true
+        every { bob.isPermissionSet("slate.preview.astral") } returns false
+        dispatcher.hold()
+        val resolver = resolver()
+
+        assertEquals("", resolver.resolve(alice, "eligibility_preview:astral"))
+        assertEquals("", resolver.resolve(bob, "eligibility_preview:astral"))
+        assertEquals(listOf(ThreadTag.entity(aliceId), ThreadTag.entity(bobId)), dispatcher.tags())
+        dispatcher.runHeld()
+
+        assertEquals("false", resolver.resolve(alice, "eligibility_preview:astral"))
+        assertEquals("true", resolver.resolve(bob, "eligibility_preview:astral"))
+    }
+
+    @Test
     fun `keeps answering the last value while a restore holds the next read`() {
         val held = CompletableDeferred<Int>()
         var reads = 0

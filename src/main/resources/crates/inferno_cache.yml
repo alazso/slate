@@ -14,8 +14,7 @@ allowedWorlds:
 
 requirements:
   permissions:
-    open:
-      - slate.crate.inferno_cache.open
+    open: []
     preview: []
     list: []
   regions:
