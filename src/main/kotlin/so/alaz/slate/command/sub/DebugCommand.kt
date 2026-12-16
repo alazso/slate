@@ -253,6 +253,11 @@ object DebugCommand {
                     },
             )
             .then(
+                Commands.literal("metrics")
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_INTEGRATIONS))
+                    .executes { context -> debugMetrics(context.source.sender) },
+            )
+            .then(
                 Commands.literal("dump")
                     .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_DUMP))
                     .executes { context ->
@@ -305,6 +310,24 @@ object DebugCommand {
             CommandMessages.chat(
                 sender,
                 MessageKeys.DEBUG_STORAGE_LINE,
+                mapOf("label" to line.label(), "value" to line.value()),
+            )
+        }
+        return Command.SINGLE_SUCCESS
+    }
+
+    /** Sends the lines of [so.alaz.slate.metrics.StartedMetrics.diagnostics], which read cached state only. */
+    private fun debugMetrics(sender: CommandSender): Int {
+        val metrics = SlateAPI.plugin()?.metrics
+        if (metrics == null) {
+            CommandMessages.notInitialized(sender)
+            return 0
+        }
+        CommandMessages.chat(sender, MessageKeys.DEBUG_METRICS_HEADER)
+        metrics.diagnostics().forEach { line ->
+            CommandMessages.chat(
+                sender,
+                MessageKeys.DEBUG_METRICS_LINE,
                 mapOf("label" to line.label(), "value" to line.value()),
             )
         }

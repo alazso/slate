@@ -43,6 +43,7 @@ messages:
           storage: "Show the database state, its connection pools and the JDBC driver in use."
           scheduler: "Show the server platform and the scheduler Slate uses."
           integrations: "Show which optional plugins and providers are available."
+          metrics: "Show whether metrics are on and whether FastStats submits metrics, Slate's charts and errors."
           dump: "Show a summary of the loaded crates."
           toggle: "Turn debug mode on or off until the next reload or restart."
         crate:
@@ -263,6 +264,8 @@ messages:
       scheduler_summary: "<green>Scheduler:</green> <gray>platform={platform} globalDispatcher={dispatcher}</gray>"
       integrations_summary: "<green>Integrations:</green> <gray>{states}</gray>"
       integrations_line: "<gray>{line}</gray>"
+      metrics_header: "<green>Metrics:</green>"
+      metrics_line: "<gray>{label}:</gray> <white>{value}</white>"
       dump_header: "<green>Loaded crates:</green> <gray>{count}</gray>"
       dump_line: "<gray>{crate} rewards={rewards} mode={mode}</gray>"
       crates_header: "<green>Crates:</green> <gray>loaded={count}</gray>"

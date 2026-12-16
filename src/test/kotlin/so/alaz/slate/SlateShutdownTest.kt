@@ -18,6 +18,7 @@ import so.alaz.slate.gui.GuiService
 import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.storage.StorageService
+import so.alaz.taffy.metrics.Metrics
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Scheduler
 
@@ -62,13 +63,14 @@ class SlateShutdownTest {
     }
     private val storageService = mockk<StorageService> { coEvery { shutdown() } answers { steps += "storage" } }
     private val scope = Job().apply { invokeOnCompletion { steps += "scope" } }
+    private val metrics = mockk<Metrics> { every { shutdown() } answers { steps += "metrics" } }
 
     @Test
     fun `runs the steps in the order Taffy documents`() {
         shutDown()
 
         assertEquals(
-            listOf("placeholders", "placeholder cache", "menus", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope"),
+            listOf("placeholders", "placeholder cache", "menus", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope", "metrics"),
             steps.toList(),
         )
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -83,13 +85,24 @@ class SlateShutdownTest {
         shutDown()
 
         assertEquals(
-            listOf("placeholders", "placeholder cache", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope"),
+            listOf("placeholders", "placeholder cache", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope", "metrics"),
             steps.toList(),
         )
         assertEquals(listOf("shutdown" to failure), reported.toList())
         val warning = warnings.single()
         assertEquals("Failed to close the open menus during shutdown", warning.message)
         assertSame(failure, warning.thrown)
+    }
+
+    @Test
+    fun `metrics shut down last, after storage closes, also when closing storage throws`() {
+        val failure = IllegalStateException("storage failed")
+        coEvery { storageService.shutdown() } throws failure
+
+        shutDown()
+
+        assertEquals(listOf("custom items", "scope", "metrics"), steps.takeLast(3))
+        assertEquals(listOf("shutdown" to failure), reported.toList())
     }
 
     @Test
@@ -108,6 +121,7 @@ class SlateShutdownTest {
             closeCustomItems = { steps += "custom items" },
             storageService = null,
             scope = scope,
+            metrics = null,
             settleWait = Duration.ZERO,
         )
 
@@ -128,6 +142,7 @@ class SlateShutdownTest {
         closeCustomItems = { steps += "custom items" },
         storageService = storageService,
         scope = scope,
+        metrics = metrics,
         settleWait = Duration.ZERO,
     )
 }

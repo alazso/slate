@@ -136,6 +136,7 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.NO_KEY, requiredKeys = 1, availableKeys = 0), result)
+        assertEquals(0, pipeline.completedOpenings())
     }
 
     @Test
@@ -200,6 +201,49 @@ class OpeningPipelineTest {
         coVerify(exactly = 1) { storage.logOpen(playerId, crate.id, prize.id, prize.name, KeyType.Virtual) }
         coVerify(exactly = 1) { storage.setCooldown(playerId, crate.id, any()) }
         coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any()) }
+        assertEquals(1, pipeline.completedOpenings())
+    }
+
+    @Test
+    fun `an empty roll counts as one completed opening and a replayed delivered request counts none`() = runTest {
+        val keyService = mockk<KeyService>()
+        val prizeEngine = mockk<PrizeEngine>()
+        val pityTracker = mockk<PityTracker>()
+        val storage = mockk<StorageService>(relaxed = true)
+        val dispatcher = FakeDispatcher()
+        val crate = testCrate()
+
+        coEvery { storage.getCooldown(any(), any()) } returns null
+        coEvery { storage.countOpens(any(), any()) } returns 0
+        coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
+        coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
+        coEvery { pityTracker.increment(any(), any()) } returns 1
+        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns null
+        stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
+
+        val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
+
+        assertEquals(OpeningResult.Success("__empty__"), pipeline.execute(player, crate, KeyType.Virtual))
+        assertEquals(1, pipeline.completedOpenings())
+
+        coEvery { storage.createOrGetOpenOperation(any()) } answers {
+            val create = firstArg<OpenOperationCreate>()
+            OpenOperation(
+                operationId = create.operationId,
+                requestId = create.requestId,
+                uuid = create.uuid,
+                crateId = create.crateId,
+                keyType = create.keyType,
+                state = OpenOperationState.DELIVERED,
+                prizeId = "__empty__",
+                errorMessage = null,
+                createdAt = Instant.EPOCH,
+                updatedAt = Instant.EPOCH,
+            )
+        }
+
+        assertEquals(OpeningResult.Success("__empty__"), pipeline.execute(player, crate, KeyType.Virtual, requestId = "replayed"))
+        assertEquals(1, pipeline.completedOpenings())
     }
 
     @Test
@@ -343,6 +387,7 @@ class OpeningPipelineTest {
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id) }
         coVerify(exactly = 0) { storage.logOpen(any(), any(), any(), any(), any()) }
+        assertEquals(1, pipeline.completedOpenings())
         assertEquals(listOf("opening"), reported.map { it.first })
         assertEquals("Command delivery failed for 'invalid %player%'", reported.single().second.message)
     }

@@ -65,6 +65,8 @@ class ConfigFileUpgradeTest {
         assertEquals(2, upgraded.get("database.async-threads"))
         assertEquals(DatabaseSslMode.PREFER, manager.current.database.sslMode)
         assertEquals(2, manager.current.database.asyncThreads)
+        assertEquals(true, upgraded.get("metrics.enabled"))
+        assertTrue(manager.current.metricsEnabled)
 
         val saved = Files.readAllBytes(configFile)
         assertTrue(manager.load().isValid)
@@ -157,6 +159,21 @@ class ConfigFileUpgradeTest {
         assertEquals(false, upgraded.get("currency.vault.enabled"))
         assertEquals(setOf("vault", "vault.enabled"), upgraded.getConfigurationSection("currency")!!.getKeys(true))
         assertFalse(manager.current.currency.vaultEnabled)
+    }
+
+    @Test
+    fun `metrics enabled set to false in config yml switches metrics off`() {
+        val shipped = String(resource("config.yml"), Charsets.UTF_8)
+        val metrics = shipped.indexOf("\nmetrics:")
+        val switchedOff = shipped.substring(0, metrics) + shipped.substring(metrics).replace("  enabled: true", "  enabled: false")
+        assertTrue(switchedOff != shipped)
+        Files.writeString(configFile, switchedOff)
+
+        val manager = ConfigManager(plugin())
+        assertTrue(manager.load().isValid)
+
+        assertFalse(manager.current.metricsEnabled)
+        assertTrue(manager.current.currency.vaultEnabled)
     }
 
     @Test

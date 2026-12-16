@@ -18,4 +18,6 @@ data class PluginConfig(
     val anchors: AnchorProtectionConfig = AnchorProtectionConfig(),
     val database: DatabaseConfig = DatabaseConfig(),
     val currency: CurrencyConfig = CurrencyConfig(),
+    /** Whether Slate starts its FastStats metrics when it enables: `metrics.enabled`. */
+    val metricsEnabled: Boolean = true,
 )

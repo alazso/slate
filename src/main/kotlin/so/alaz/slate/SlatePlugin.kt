@@ -25,6 +25,8 @@ import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.listener.CrateInteractListener
 import so.alaz.slate.listener.DisplayLifecycleListener
 import so.alaz.slate.message.SlateMessages
+import so.alaz.slate.metrics.SlateMetrics
+import so.alaz.slate.metrics.StartedMetrics
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.PlayerCrateQueryService
 import so.alaz.slate.gui.GuiService
@@ -103,6 +105,10 @@ class SlatePlugin : JavaPlugin() {
     lateinit var integrations: IntegrationStatuses
         private set
 
+    /** Slate's FastStats metrics, started once per enable, for `/slate debug metrics`; null until they start. */
+    var metrics: StartedMetrics? = null
+        private set
+
     override fun onLoad() {
         SlateKeys.init(this)
     }
@@ -145,10 +151,27 @@ class SlatePlugin : JavaPlugin() {
             }
         }
 
+        val metricsSwitchedOn = configManager.current.metricsEnabled
+        val metricsBuilder = SlateMetrics.builder(this, errorReports, metricsSwitchedOn)
         if (!startStorage()) {
+            metrics = StartedMetrics(metricsSwitchedOn, metricsBuilder.start())
             server.pluginManager.disablePlugin(this)
             return
         }
+        val storageType = configManager.current.database.type.id
+        try {
+            startServices(amountUnits)
+        } catch (failure: Throwable) {
+            metrics = StartedMetrics(metricsSwitchedOn, metricsBuilder.start())
+            throw failure
+        }
+        SlateMetrics.charts(crateManager::all, storageType, openingPipeline::completedOpenings)
+            .forEach(metricsBuilder::addChart)
+        metrics = StartedMetrics(metricsSwitchedOn, metricsBuilder.start())
+    }
+
+    /** Starts the services, listeners and integrations that need storage, once [startStorage] has succeeded. */
+    private fun startServices(amountUnits: CrateAmountUnits) {
         vaultWatch = EconomyProvider.watchVault(
             VaultOptions.of(this, errorReports, scheduler.mode() == Scheduler.Mode.FOLIA)
                 .switchedOn(configManager.current.currency.vaultEnabled),
@@ -303,6 +326,7 @@ class SlatePlugin : JavaPlugin() {
             closeCustomItems = SlateCustomItems::close,
             storageService = if (this::storageService.isInitialized) storageService else null,
             scope = supervisorJob,
+            metrics = metrics?.metrics,
         )
         LogUtil.flushRepeats()
     }

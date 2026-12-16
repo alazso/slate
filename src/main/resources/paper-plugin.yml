@@ -253,7 +253,7 @@ permissions:
     description: Show the scheduler platform with /slate debug scheduler
     default: op
   slate.admin.debug.integrations:
-    description: Show integration states with /slate debug integrations
+    description: Show integration and metrics states with /slate debug integrations and /slate debug metrics
     default: op
   slate.admin.debug.dump:
     description: Dump a loaded crate summary with /slate debug dump

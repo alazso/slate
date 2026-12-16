@@ -10,6 +10,7 @@ import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.metrics.Metrics
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Scheduler
 import so.alaz.taffy.platform.Shutdown
@@ -21,14 +22,15 @@ internal val SETTLE_WAIT: Duration = Duration.ofSeconds(5)
  * Disables Slate's parts in the order Taffy documents: the PlaceholderAPI expansion, the placeholder cache through
  * [clearPlaceholders], the open menus, the crate displays, the scheduler, the running crate openings, the running
  * prize claims, the physical key gives still held through [closeHeldKeyGives], the custom item integrations through
- * [closeCustomItems], storage, then [scope]. A part that is null was never built, and its step is skipped. Each step
- * runs through [Shutdown.closeQuietly], so a step that throws is logged as a warning with its stack trace and
+ * [closeCustomItems], storage, [scope], then [metrics]. A part that is null was never built, and its step is skipped.
+ * Each step runs through [Shutdown.closeQuietly], so a step that throws is logged as a warning with its stack trace and
  * reported under `shutdown`, and the next step still runs.
  *
  * Closing the menus ends every animation, and closing the scheduler fails every dispatch that has not started, so an
  * opening or claim waiting on either resumes. The openings and claims steps refuse new ones and wait up to
  * [settleWait], in all, for the running ones to record their prizes before storage closes. The storage step runs
- * [StorageService.shutdown] on the calling thread.
+ * [StorageService.shutdown] on the calling thread. The metrics step runs [Metrics.shutdown] last, so its final send
+ * holds the errors the earlier steps reported; it waits up to 5 seconds for that send.
  */
 internal fun shutDownSlate(
     logger: Logger,
@@ -44,6 +46,7 @@ internal fun shutDownSlate(
     closeCustomItems: () -> Unit,
     storageService: StorageService?,
     scope: Job,
+    metrics: Metrics?,
     settleWait: Duration = SETTLE_WAIT,
 ) {
     fun step(what: String, run: () -> Unit) = Shutdown.closeQuietly(what, { run() }, logger, errors)
@@ -76,6 +79,7 @@ internal fun shutDownSlate(
         step("close storage") { runBlocking { storage.shutdown() } }
     }
     step("cancel the coroutine scope") { scope.cancel() }
+    metrics?.let { step("shut down metrics") { it.shutdown() } }
 }
 
 private fun timeLeft(deadline: Long): Duration = Duration.ofNanos((deadline - System.nanoTime()).coerceAtLeast(0))

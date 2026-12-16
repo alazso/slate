@@ -110,6 +110,7 @@ Aggregate access accepted by this namespace:
 | `/sla debug storage` | `slate.admin.debug.database` | Shows the database, whether storage is open, the connections of each pool in use and idle, the threads waiting for one and the pool's maximum, and the JDBC driver name and version. Shows no host, user, password or file path. |
 | `/sla debug scheduler` | `slate.admin.debug.scheduler` | Shows detected scheduler platform and dispatcher. |
 | `/sla debug integrations` | `slate.admin.debug.integrations` | Shows the item resolution probes and whether a Vault economy is found (`economy[vault=ready]` or `economy[vault=none]`), then one line per integration: the Vault economy, WorldGuard, PlaceholderAPI and each custom item plugin. A line reads `<plugin> on`, or names the state with the reason and how to fix it, such as Vault with no economy plugin registered. |
+| `/sla debug metrics` | `slate.admin.debug.integrations` | Shows `metrics.enabled` as Slate read it at startup, then whether bStats runs, the FastStats SDK name and version with whether FastStats submits metrics and Slate's charts, and whether FastStats error tracking is on. Shows no token or server id. |
 | `/sla debug dump` | `slate.admin.debug.dump` | Dumps a truncated loaded-crate summary. |
 | `/sla debug toggle` | `slate.admin.debug.toggle` | Toggles debug mode in memory. |
 

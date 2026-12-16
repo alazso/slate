@@ -78,6 +78,7 @@ class ConfigManager(
             ),
             database = parseDatabaseConfig(yaml),
             currency = parseCurrencyConfig(yaml),
+            metricsEnabled = yaml.getBoolean("metrics.enabled", true),
         )
     }
 

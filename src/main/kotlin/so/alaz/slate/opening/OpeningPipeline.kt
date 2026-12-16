@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.LongAdder
 import java.util.function.Supplier
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -57,6 +58,14 @@ class OpeningPipeline(
     private val crateFile: (String) -> String? = { null },
 ) {
     private val openings = TaskGate()
+    private val completed = LongAdder()
+
+    /**
+     * How many openings this pipeline completed: each whose key was consumed and whose prize was delivered, kept
+     * pending, or was an empty roll. A bulk open counts each crate it opened. The total only grows. May be read from
+     * any thread.
+     */
+    fun completedOpenings(): Long = completed.sum()
 
     /**
      * Whether [player] could open [crate] [amount] times now. [eligibility] is the result of
@@ -280,6 +289,7 @@ class OpeningPipeline(
                 storageService.updateOpenOperation(operation.operationId, OpenOperationState.DELIVERED, prizeId = "__empty__")
                 storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.DELIVERED, "empty roll delivered")
             }
+            completed.increment()
             fireForPlayer(player, CrateOpenPostEvent(player, crate))
             return OpeningResult.Success("__empty__")
         }
@@ -322,6 +332,7 @@ class OpeningPipeline(
                 )
                 storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.RECOVERABLE, "delivery failed, queued pending")
             }
+            completed.increment()
             return OpeningResult.Failure(FailureReason.DELIVERY_FAILED)
         }
 
@@ -334,6 +345,7 @@ class OpeningPipeline(
             storageService.updateOpenOperation(operation.operationId, OpenOperationState.DELIVERED, prizeId = prize.id)
             storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.DELIVERED, "prize delivered")
         }
+        completed.increment()
         fireForPlayer(player, CrateOpenPostEvent(player, crate))
         fireForPlayer(player, CratePrizeWinEvent(player, crate, prize))
         return OpeningResult.Success(prize.id)

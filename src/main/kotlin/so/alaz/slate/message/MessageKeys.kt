@@ -172,6 +172,8 @@ object MessageKeys {
     const val DEBUG_SCHEDULER_SUMMARY = "messages.chat.debug.scheduler_summary"
     const val DEBUG_INTEGRATIONS_SUMMARY = "messages.chat.debug.integrations_summary"
     const val DEBUG_INTEGRATIONS_LINE = "messages.chat.debug.integrations_line"
+    const val DEBUG_METRICS_HEADER = "messages.chat.debug.metrics_header"
+    const val DEBUG_METRICS_LINE = "messages.chat.debug.metrics_line"
     const val DEBUG_DUMP_HEADER = "messages.chat.debug.dump_header"
     const val DEBUG_DUMP_LINE = "messages.chat.debug.dump_line"
     const val DEBUG_CRATES_HEADER = "messages.chat.debug.crates_header"

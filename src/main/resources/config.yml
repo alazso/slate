@@ -63,3 +63,26 @@ currency:
     # with Vault, such as EssentialsX. Amounts in crate files are written in that economy's money,
     # such as 12.50, and shown as the economy formats them. Slate reads this when the server starts.
     enabled: true
+
+metrics:
+  # Whether Slate sends anonymous usage statistics and the errors it catches to FastStats
+  # (faststats.dev/project/slate). Each report holds what FastStats sends for every plugin that
+  # uses it (the server software and its version, the Minecraft and Java versions, the Java
+  # vendor, the operating system name, version and architecture, the processor core count, that
+  # it runs on a server, online mode, the number of players online, Slate's name and version, and
+  # a random server id that FastStats keeps in plugins/faststats/config.properties) and these
+  # charts:
+  #   crate_count: the number of crates loaded.
+  #   templates_in_use: the animation templates of the crates whose animation is on.
+  #   storage_type: the database Slate runs on: sqlite, mysql, mariadb or postgresql.
+  #   opens: the number of crate openings completed since the last report.
+  # Taffy, the library Slate is built on, sends one chart in a report of its own to Taffy's
+  # FastStats project, beside the same server details, from one plugin per server:
+  #   taffy_version: the version of Taffy the plugin was built with.
+  # An error report holds the server details and chart values above, the place in Slate where
+  # the error was caught, the error's type, message and stack trace, and how often it happened,
+  # with IP addresses, UUIDs, email addresses, passwords and tokens hidden. No player names,
+  # player UUIDs, IP addresses, world names or server names are sent. Set to false to send
+  # nothing, or turn FastStats off for every plugin on the server in
+  # plugins/faststats/config.properties. Slate reads this when the server starts.
+  enabled: true
