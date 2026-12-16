@@ -332,14 +332,10 @@ class CrateDetailGui(
     }
 
     private fun crateCostSummary(crate: CrateDefinition): String {
-        val economy = SlateAPI.economyService()
+        val economy = SlateAPI.economy()
         val costs = crate.costs.filterIsInstance<so.alaz.slate.crate.CrateCost.CurrencyCost>()
         if (costs.isEmpty()) return "—"
-        return costs.joinToString(", ") { cost ->
-            val rendered = economy?.formatAmount(cost.amount, cost.provider, cost.currency)
-                ?: cost.amount.asPersistedString()
-            "$rendered ${cost.currency}"
-        }
+        return costs.joinToString(", ") { cost -> so.alaz.slate.economy.MoneyAmounts.format(economy, cost.amount) }
     }
 
     private fun progressBar(current: Int, required: Int): String {

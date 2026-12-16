@@ -45,15 +45,18 @@ class ConfigFileUpgradeTest {
         assertFalse(upgraded.contains("cluster"), "cluster")
         assertFalse(upgraded.contains("currency.ledger"), "currency.ledger")
         assertFalse(String(Files.readAllBytes(configFile), Charsets.UTF_8).contains("ledger", ignoreCase = true))
+        for (path in retiredCurrencyKeys) {
+            assertFalse(upgraded.contains(path, true), path)
+        }
         for (path in shipped.getKeys(true)) {
             assertTrue(upgraded.contains(path, true), path)
-            val source = if (before.contains(path, true) && path !in replacedComments) before else shipped
+            val source = if (before.contains(path, true) && path != "currency.vault.enabled") before else shipped
             assertEquals(source.getComments(path), upgraded.getComments(path), path)
             assertEquals(source.getInlineComments(path), upgraded.getInlineComments(path), path)
         }
         val kept = before.getKeys(true).filterNot {
             before.isConfigurationSection(it) || it == "config-version" || it.startsWith("cluster") ||
-                it.startsWith("currency.ledger")
+                it.startsWith("currency.ledger") || retiredCurrencyKeys.any { key -> it == key || it.startsWith("$key.") }
         }
         for (path in kept) {
             assertEquals(before.get(path), upgraded.get(path), path)
@@ -141,20 +144,19 @@ class ConfigFileUpgradeTest {
     }
 
     @Test
-    fun `the upgrade keeps a currency comment the owner wrote`() {
+    fun `the upgrade removes the vault currency keys and keeps the vault switch the owner set`() {
         val previous = String(resource("upgrade/0.6.0/config.yml"), Charsets.UTF_8)
-        val edited = previous.replace("# auto = Ledger first, then Vault, then NoOp.", "# Our server runs on Vault.")
-        assertTrue(edited != previous)
-        Files.writeString(configFile, edited)
+        val switchedOff = previous.replace("  vault:\n    enabled: true", "  vault:\n    enabled: false")
+        assertTrue(switchedOff != previous)
+        Files.writeString(configFile, switchedOff)
 
-        assertTrue(ConfigManager(plugin()).load().isValid)
+        val manager = ConfigManager(plugin())
+        assertTrue(manager.load().isValid)
 
         val upgraded = yaml(Files.readAllBytes(configFile))
-        assertEquals(listOf("Our server runs on Vault."), upgraded.getComments("currency.default-provider"))
-        assertEquals(
-            yaml(resource("config.yml")).getComments("currency.default-currency"),
-            upgraded.getComments("currency.default-currency"),
-        )
+        assertEquals(false, upgraded.get("currency.vault.enabled"))
+        assertEquals(setOf("vault", "vault.enabled"), upgraded.getConfigurationSection("currency")!!.getKeys(true))
+        assertFalse(manager.current.currency.vaultEnabled)
     }
 
     @Test
@@ -184,7 +186,15 @@ class ConfigFileUpgradeTest {
         Files.list(dataFolder).use { files -> assertEquals(listOf("config.yml"), files.map { it.fileName.toString() }.toList()) }
     }
 
-    private val replacedComments = setOf("currency.default-provider", "currency.default-currency")
+    private val retiredCurrencyKeys = listOf(
+        "currency.default-provider",
+        "currency.default-currency",
+        "currency.vault.currency-id",
+        "currency.vault.currency-name",
+        "currency.vault.currency-symbol",
+        "currency.vault.decimals",
+        "currency.format",
+    )
 
     private fun plugin(): JavaPlugin {
         val plugin = mockk<JavaPlugin>()

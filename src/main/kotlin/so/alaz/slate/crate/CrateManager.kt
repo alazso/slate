@@ -12,7 +12,7 @@ import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.plugin.java.JavaPlugin
 import org.jetbrains.annotations.VisibleForTesting
-import so.alaz.slate.economy.CurrencyAmount
+import so.alaz.slate.economy.MoneyAmounts
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.config.SlotRangeParser
@@ -35,9 +35,15 @@ import so.alaz.taffy.platform.Durations
 
 private const val CRATE_FILE_SUFFIX = ".yml"
 
+/**
+ * The crates of the crates folder. Each load converts the currency amounts of a crate file older than
+ * [CrateFileUpgrades.CURRENT_VERSION] as [amountUnits] says, and then lets [amountUnits] end the conversion through
+ * [CrateAmountUnits.finishWhenDone].
+ */
 class CrateManager(
     private val plugin: JavaPlugin,
     private val validator: ConfigValidator,
+    private val amountUnits: CrateAmountUnits = CrateAmountUnits.none(),
     private val pluginConfigProvider: () -> PluginConfig,
 ) {
     private val crates = ConcurrentHashMap<String, CrateDefinition>()
@@ -46,6 +52,10 @@ class CrateManager(
     private val itemProblems = ConcurrentHashMap<String, List<CrateItemProblem>>()
 
     fun byId(id: String): CrateDefinition? = crates[id]
+
+    /** The path of the file the crate [id] in effect was loaded from, as `File(cratesFolder, name).path` writes it. */
+    fun filePath(id: String): String? = filePaths[id]
+
     fun all(): Collection<CrateDefinition> = crates.values
 
     /** The custom items of the crate [crateId] that were not built when its items were last checked. */
@@ -74,10 +84,21 @@ class CrateManager(
         val cratesDir = File(plugin.dataFolder, "crates").apply { mkdirs() }
         val results = mutableMapOf<String, ValidationResult>()
         val parsed = sortedMapOf<String, CrateDefinition>()
+        val recursive = pluginConfigProvider().crateScanRecursive
+        val notes = mutableListOf<String>()
         val report = try {
-            CrateFileUpgrades.folder(cratesDir.toPath(), plugin.logger, pluginConfigProvider().crateScanRecursive, LogUtil::warn)
+            CrateFileUpgrades.folder(
+                cratesDir.toPath(),
+                plugin.logger,
+                recursive,
+                amountUnits.conversion(),
+                notes::add,
+                LogUtil::warn,
+            )
                 .loadReport { _, fileName, yaml ->
                     val file = File(cratesDir, fileName)
+                    notes.forEach { LogUtil.warn("${file.path}: $it") }
+                    notes.clear()
                     val crate = parseFile(file, crateIdOf(fileName), yaml, results)
                     parsed[fileName] = crate
                     YamlFolder.Parsed(crate, emptyList())
@@ -85,13 +106,15 @@ class CrateManager(
         } catch (failure: ConfigLoadException) {
             return folderUnreadable(cratesDir, failure.message.orEmpty())
         }
+        amountUnits.finishWhenDone(recursive)
 
         val failures = sortedMapOf<String, String>()
         report.problems()
             .filter { it.severity() == ConfigProblem.Severity.ERROR }
             .forEach { problem ->
                 val name = problem.file() ?: return@forEach
-                failures.merge(name, problem.message().removePrefix("$name: ")) { first, next -> "$first; $next" }
+                val message = problem.message().removePrefix("$name: ").removePrefix(CrateFileUpgrades.UNKNOWN_UNIT_PREFIX)
+                failures.merge(name, message) { first, next -> "$first; $next" }
             }
         val fileNames = (parsed.keys + failures.keys).toSortedSet()
         fileNames.filter { it.endsWith(CRATE_FILE_SUFFIX, ignoreCase = true) }
@@ -314,7 +337,7 @@ class CrateManager(
                 items = PrizeItems.parse(yaml.getList("$path.items")),
                 commands = yaml.getStringList("$path.commands"),
                 messages = yaml.getStringList("$path.messages"),
-                grants = parsePrizeGrants(yaml.getMapList("$path.grants")),
+                grants = parsePrizeGrants(path, yaml.getMapList("$path.grants")),
             )
         }
 
@@ -498,40 +521,30 @@ class CrateManager(
     }
 
     private fun parseCrateCosts(raw: List<Map<*, *>>): List<CrateCost> =
-        raw.mapNotNull { entry ->
-            val type = entry["type"]?.toString()?.lowercase() ?: return@mapNotNull null
-            when (type) {
-                "currency" -> {
-                    val currency = entry["currency"]?.toString()?.trim().orEmpty()
-                    val provider = entry["provider"]?.toString()?.trim().orEmpty()
-                    val amount = (entry["amount"] as? Number)?.toLong() ?: 0L
-                    CrateCost.CurrencyCost(
-                        provider = provider,
-                        currency = currency,
-                        amount = CurrencyAmount.ofMinorUnits(amount),
-                    )
-                }
-
-                else -> null
+        raw.mapIndexedNotNull { index, entry ->
+            currencyEntry(entry, "costs[$index]") { amount, setting ->
+                CrateCost.CurrencyCost(amount = amount, setting = setting)
             }
         }
 
-    private fun parsePrizeGrants(raw: List<Map<*, *>>): List<PrizeGrant> =
-        raw.mapNotNull { entry ->
-            val type = entry["type"]?.toString()?.lowercase() ?: return@mapNotNull null
-            when (type) {
-                "currency" -> {
-                    val currency = entry["currency"]?.toString()?.trim().orEmpty()
-                    val provider = entry["provider"]?.toString()?.trim().orEmpty()
-                    val amount = (entry["amount"] as? Number)?.toLong() ?: 0L
-                    PrizeGrant.CurrencyGrant(
-                        provider = provider,
-                        currency = currency,
-                        amount = CurrencyAmount.ofMinorUnits(amount),
-                    )
-                }
-
-                else -> null
+    private fun parsePrizeGrants(prizePath: String, raw: List<Map<*, *>>): List<PrizeGrant> =
+        raw.mapIndexedNotNull { index, entry ->
+            currencyEntry(entry, "$prizePath.grants[$index]") { amount, setting ->
+                PrizeGrant.CurrencyGrant(amount = amount, setting = setting)
             }
         }
+
+    /**
+     * Builds the cost or grant of a `type: currency` entry at [path], or gives null for an entry of another type or
+     * one whose amount is not a number. [ConfigValidator] refuses a file with such an entry before it is parsed.
+     */
+    private fun <T> currencyEntry(
+        entry: Map<*, *>,
+        path: String,
+        build: (amount: java.math.BigDecimal, setting: String) -> T,
+    ): T? {
+        if (entry["type"]?.toString()?.lowercase() != "currency") return null
+        val amount = MoneyAmounts.parse(entry["amount"]) ?: return null
+        return build(amount, "$path.amount")
+    }
 }

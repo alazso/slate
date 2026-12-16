@@ -7,6 +7,7 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
 import io.papermc.paper.command.brigadier.CommandSourceStack
+import java.math.BigDecimal
 import java.nio.file.Files
 import java.util.logging.Logger
 import org.bukkit.command.CommandSender
@@ -27,7 +28,6 @@ import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.config.ConfigManager
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
-import so.alaz.slate.economy.CurrencyAmount
 import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.util.LogUtil
 
@@ -114,26 +114,108 @@ class CrateFileUpgradeTest {
     }
 
     @Test
-    fun `the upgrade from version 0 leaves currency amounts as written`() {
+    fun `the upgrade from version 0 converts currency amounts from minor units with the decimals it is given`() {
         val file = cratesDir.resolve("alpha.yml")
-        Files.writeString(
-            file,
-            crateYaml().replace("    items:\n      - DIAMOND", "    grants:\n      - type: currency\n        provider: vault\n        currency: money\n        amount: 250") +
-                "\ncosts:\n  - type: currency\n    provider: vault\n    currency: money\n    amount: 1500\n",
-        )
+        Files.writeString(file, currencyCrate(cost = "1050", grant = "250", secondCost = "1500"))
+
+        val manager = manager(minorUnitDecimals = 2)
+        val summary = manager.reload()
+
+        assertEquals(0, summary.filesFailed, summary.fileOutcomes.toString())
+        val upgraded = YamlConfiguration.loadConfiguration(file.toFile())
+        assertEquals(1, upgraded.get("config-version"), Files.readString(file))
+        assertEquals(10.5, upgraded.getMapList("costs")[0]["amount"])
+        assertEquals(15, upgraded.getMapList("costs")[1]["amount"])
+        assertEquals(2.5, upgraded.getMapList("prizes.p1.grants").single()["amount"])
+        val crate = checkNotNull(manager.byId("alpha"))
+        val costs = crate.costs.filterIsInstance<CrateCost.CurrencyCost>()
+        assertEquals(0, BigDecimal("10.5").compareTo(costs[0].amount))
+        assertEquals(0, BigDecimal("15").compareTo(costs[1].amount))
+        assertEquals("costs[1].amount", costs[1].setting)
+        val grant = crate.prizes.single().grants.single() as PrizeGrant.CurrencyGrant
+        assertEquals(0, BigDecimal("2.5").compareTo(grant.amount))
+        assertEquals("prizes.p1.grants[0].amount", grant.setting)
+        assertTrue(Files.exists(cratesDir.resolve("alpha.yml.v0.bak")))
+    }
+
+    @Test
+    fun `a converted crate file is not converted again on the next load`() {
+        val file = cratesDir.resolve("alpha.yml")
+        Files.writeString(file, currencyCrate(cost = "1050", grant = "250"))
+        val manager = manager(minorUnitDecimals = 2)
+        manager.reload()
+        val converted = Files.readAllBytes(file)
+
+        manager.reload()
+
+        assertArrayEquals(converted, Files.readAllBytes(file))
+        assertFalse(CrateFileUpgrades.anyOlder(cratesDir, recursive = false))
+    }
+
+    @Test
+    fun `without decimals the upgrade from version 0 leaves currency amounts as written`() {
+        val file = cratesDir.resolve("alpha.yml")
+        Files.writeString(file, currencyCrate(cost = "12.5", grant = "3"))
 
         val manager = manager()
         manager.reload()
 
         val upgraded = YamlConfiguration.loadConfiguration(file.toFile())
-        assertEquals(1500, upgraded.getMapList("costs").single()["amount"])
-        assertEquals(250, upgraded.getMapList("prizes.p1.grants").single()["amount"])
+        assertEquals(12.5, upgraded.getMapList("costs").single()["amount"])
+        assertEquals(3, upgraded.getMapList("prizes.p1.grants").single()["amount"])
         val crate = checkNotNull(manager.byId("alpha"))
-        assertEquals(CurrencyAmount.ofMinorUnits(1500), (crate.costs.single() as CrateCost.CurrencyCost).amount)
-        assertEquals(
-            CurrencyAmount.ofMinorUnits(250),
-            (crate.prizes.single().grants.single() as PrizeGrant.CurrencyGrant).amount,
-        )
+        assertEquals(0, BigDecimal("12.5").compareTo((crate.costs.single() as CrateCost.CurrencyCost).amount))
+    }
+
+    @Test
+    fun `a decimal amount in a version 0 file is truncated to whole minor units and named in a warning`() {
+        val file = cratesDir.resolve("alpha.yml")
+        Files.writeString(file, currencyCrate(cost = "1050.7", grant = "250"))
+        mockkObject(LogUtil)
+        try {
+            manager(minorUnitDecimals = 2).reload()
+
+            verify(exactly = 1) {
+                LogUtil.warn(match { it.startsWith("${path("alpha.yml")}: costs[0].amount is 1050.7") && "10.5" in it })
+            }
+        } finally {
+            unmockkObject(LogUtil)
+        }
+        val upgraded = YamlConfiguration.loadConfiguration(file.toFile())
+        assertEquals(10.5, upgraded.getMapList("costs").single()["amount"])
+        assertEquals(2.5, upgraded.getMapList("prizes.p1.grants").single()["amount"])
+    }
+
+    @Test
+    fun `a current crate file is not converted`() {
+        val file = cratesDir.resolve("alpha.yml")
+        Files.writeString(file, "config-version: 1\n" + currencyCrate(cost = "1050", grant = "250"))
+
+        val manager = manager(minorUnitDecimals = 2)
+        manager.reload()
+
+        val crate = checkNotNull(manager.byId("alpha"))
+        assertEquals(0, BigDecimal("1050").compareTo((crate.costs.single() as CrateCost.CurrencyCost).amount))
+    }
+
+    @Test
+    fun `any older finds a crate file of version 0 and skips dot names and subfolders unless recursive`() {
+        assertFalse(CrateFileUpgrades.anyOlder(tempDir.resolve("missing"), recursive = true))
+        writeCurrent("alpha.yml")
+        assertFalse(CrateFileUpgrades.anyOlder(cratesDir, recursive = true))
+
+        Files.writeString(cratesDir.resolve(".old.yml"), crateYaml())
+        assertFalse(CrateFileUpgrades.anyOlder(cratesDir, recursive = true))
+
+        Files.createDirectories(cratesDir.resolve("rare"))
+        Files.writeString(cratesDir.resolve("rare/old.yml"), crateYaml())
+        assertFalse(CrateFileUpgrades.anyOlder(cratesDir, recursive = false))
+        assertTrue(CrateFileUpgrades.anyOlder(cratesDir, recursive = true))
+
+        Files.writeString(cratesDir.resolve("broken.YML"), "config-version: 1\nname: [unclosed\n")
+        assertTrue(CrateFileUpgrades.anyOlder(cratesDir, recursive = false))
+        assertEquals(listOf("broken.YML"), CrateFileUpgrades.olderFiles(cratesDir, recursive = false))
+        assertEquals(listOf("broken.YML", "rare/old.yml"), CrateFileUpgrades.olderFiles(cratesDir, recursive = true))
     }
 
     @Test
@@ -267,8 +349,20 @@ class CrateFileUpgradeTest {
         }
     }
 
-    private fun manager(recursive: Boolean = false) =
-        CrateManager(plugin, ConfigValidator()) { PluginConfig(crateScanRecursive = recursive) }
+    private fun manager(recursive: Boolean = false, minorUnitDecimals: Int? = null) =
+        CrateManager(
+            plugin,
+            ConfigValidator(),
+            CrateAmountUnits(null, AmountConversion(minorUnitDecimals, CrateAmountUnits.DEFAULT_DECIMALS, false)),
+        ) { PluginConfig(crateScanRecursive = recursive) }
+
+    /** A crate file of version 0 with the currency cost [cost] and one currency grant of [grant]. */
+    private fun currencyCrate(cost: String, grant: String, secondCost: String? = null): String =
+        crateYaml().replace(
+            "    items:\n      - DIAMOND",
+            "    grants:\n      - type: currency\n        provider: vault\n        currency: money\n        amount: $grant",
+        ) + "\ncosts:\n  - type: currency\n    amount: $cost\n" +
+            secondCost?.let { "  - type: currency\n    provider: default\n    amount: $it\n" }.orEmpty()
 
     private fun writeCurrent(fileName: String, displayName: String = "Alpha") {
         val file = cratesDir.resolve(fileName)

@@ -10,7 +10,6 @@ import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.display.DisplayService
-import so.alaz.slate.economy.SlateEconomyService
 import so.alaz.slate.gui.GuiService
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.message.SlateMessages
@@ -18,6 +17,7 @@ import so.alaz.slate.opening.OpenService
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.PlayerCrateQueryService
 import so.alaz.slate.storage.StorageService
+import so.alaz.taffy.hooks.EconomyProvider
 import so.alaz.taffy.platform.Scheduler
 
 object SlateAPI {
@@ -33,7 +33,7 @@ object SlateAPI {
     private var guiService: GuiService? = null
     private var pluginScope: CoroutineScope? = null
     private var messages: SlateMessages? = null
-    private var economyService: SlateEconomyService? = null
+    private var currentEconomy: () -> EconomyProvider? = { null }
     private var claimService: ClaimService? = null
     private var playerCrateQueryService: PlayerCrateQueryService? = null
 
@@ -50,7 +50,7 @@ object SlateAPI {
         guiService: GuiService,
         pluginScope: CoroutineScope,
         messages: SlateMessages,
-        economyService: SlateEconomyService,
+        economy: () -> EconomyProvider?,
         claimService: ClaimService,
         playerCrateQueryService: PlayerCrateQueryService,
     ) {
@@ -66,7 +66,7 @@ object SlateAPI {
         this.guiService = guiService
         this.pluginScope = pluginScope
         this.messages = messages
-        this.economyService = economyService
+        this.currentEconomy = economy
         this.claimService = claimService
         this.playerCrateQueryService = playerCrateQueryService
     }
@@ -87,7 +87,14 @@ object SlateAPI {
     fun pluginScope(): CoroutineScope? = pluginScope
     fun plugin(): SlatePlugin? = plugin
     fun messages(): SlateMessages? = messages
-    fun economyService(): SlateEconomyService? = economyService
+
+    /**
+     * The Vault economy crate costs and currency prizes move money through, as Slate found it last, or null when none
+     * is registered with Vault or `currency.vault.enabled` is false. Its calls run on the thread
+     * [EconomyProvider.thread] names. The provider is the copy of Taffy bundled in Slate, relocated under
+     * `so.alaz.slate.libs.taffy`.
+     */
+    fun economy(): EconomyProvider? = currentEconomy()
     fun claimService(): ClaimService? = claimService
     fun playerCrateQueryService(): PlayerCrateQueryService? = playerCrateQueryService
     fun scheduler(): Scheduler? = plugin?.scheduler

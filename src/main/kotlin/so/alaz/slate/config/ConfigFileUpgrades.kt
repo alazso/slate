@@ -8,6 +8,32 @@ import so.alaz.taffy.config.ConfigUpgrade
  * version it upgrades from.
  */
 object ConfigFileUpgrades {
+    /** The `config-version` from which `config.yml` holds no Vault currency key but `currency.vault.enabled`. */
+    const val WITHOUT_VAULT_CURRENCY_KEYS = 2
+
+    /**
+     * The currency keys no setting reads from [WITHOUT_VAULT_CURRENCY_KEYS] on: Vault names its own currency and
+     * formats its own amounts.
+     */
+    private val RETIRED_CURRENCY_KEYS = listOf(
+        "currency.default-provider",
+        "currency.default-currency",
+        "currency.vault.currency-id",
+        "currency.vault.currency-name",
+        "currency.vault.currency-symbol",
+        "currency.vault.decimals",
+        "currency.format",
+    )
+
+    private const val VAULT_ENABLED = "currency.vault.enabled"
+
+    /** The comment the shipped file has above [VAULT_ENABLED]. */
+    private val VAULT_ENABLED_COMMENT = listOf(
+        "Whether crate costs and currency prizes move money through the economy plugin registered",
+        "with Vault, such as EssentialsX. Amounts in crate files are written in that economy's money,",
+        "such as 12.50, and shown as the economy formats them. Slate reads this when the server starts.",
+    )
+
     private const val ASYNC_THREADS = "database.async-threads"
 
     /** The `database.async-threads` of the shipped file. */
@@ -21,26 +47,12 @@ object ConfigFileUpgrades {
         .from(1) { keys ->
             removeRetiredKeys(keys)
             keepThreadsWithinPool(keys)
-            replaceShippedComment(
-                keys,
-                "currency.default-provider",
-                previous = listOf("auto = Ledger first, then Vault, then NoOp."),
-                current = listOf(
-                    "auto or vault, both with the same result: Slate uses Vault when vault.enabled is true and an",
-                    "economy plugin is registered with Vault, and no economy otherwise.",
-                ),
-            )
-            replaceShippedComment(
-                keys,
-                "currency.default-currency",
-                previous = listOf("Used when callers do not specify a currency."),
-                current = listOf("Used when callers do not specify a currency. Vault serves only vault.currency-id."),
-            )
+            explainVaultSwitch(keys)
         }
 
     /**
-     * Removes the Redis cluster section and the Ledger economy switch, which no setting reads, and the `cluster`
-     * section when it holds nothing else.
+     * Removes the Redis cluster section, the Ledger economy switch and the [RETIRED_CURRENCY_KEYS], which no setting
+     * reads, and the `cluster` section when it holds nothing else.
      */
     private fun removeRetiredKeys(keys: ConfigUpgrade.Keys) {
         keys.remove("cluster.redis")
@@ -48,6 +60,7 @@ object ConfigFileUpgrades {
             keys.remove("cluster")
         }
         keys.remove("currency.ledger")
+        RETIRED_CURRENCY_KEYS.forEach(keys::remove)
     }
 
     /**
@@ -64,19 +77,11 @@ object ConfigFileUpgrades {
         }
     }
 
-    /**
-     * Sets the comment lines above [path] to [current] when they are exactly [previous], the lines the earlier version
-     * shipped, so a comment the owner wrote stays.
-     */
-    private fun replaceShippedComment(
-        keys: ConfigUpgrade.Keys,
-        path: String,
-        previous: List<String>,
-        current: List<String>,
-    ) {
+    /** Sets the comment the shipped file has above [VAULT_ENABLED] when the file has the key with no comment above it. */
+    private fun explainVaultSwitch(keys: ConfigUpgrade.Keys) {
         val yaml = keys.yaml()
-        if (yaml.getComments(path) == previous) {
-            yaml.setComments(path, current)
+        if (yaml.contains(VAULT_ENABLED, true) && yaml.getComments(VAULT_ENABLED).isEmpty()) {
+            yaml.setComments(VAULT_ENABLED, VAULT_ENABLED_COMMENT)
         }
     }
 }

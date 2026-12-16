@@ -67,7 +67,7 @@ class DebugIntegrationsCommandTest {
         every { SlateAPI.plugin() } returns plugin
         every { SlateAPI.messages() } returns messages
         every { SlateAPI.crateManager() } returns null
-        every { SlateAPI.economyService() } returns null
+        every { SlateAPI.economy() } returns null
         every { SlateAPI.configManager() } returns null
         val source = sourceWith(SlatePermissions.ADMIN_DEBUG_INTEGRATIONS)
         val dispatcher = CommandDispatcher<CommandSourceStack>()
@@ -80,7 +80,7 @@ class DebugIntegrationsCommandTest {
             messages.send(
                 sender,
                 MessageKeys.DEBUG_INTEGRATIONS_SUMMARY,
-                mapOf("states" to "probes[crate-manager=unavailable] currency[none default=n/a/n/a]"),
+                mapOf("states" to "probes[crate-manager=unavailable] economy[vault=none]"),
             )
             messages.send(
                 sender,

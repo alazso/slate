@@ -210,7 +210,7 @@ class CrateEditorGui(
                 slot(targetSlots[i], costTile(cost, index))
             }
         }
-        slot(43, fieldTile(Material.LIME_DYE, "Add Cost", "provider:currency:amount") { ctx ->
+        slot(43, fieldTile(Material.LIME_DYE, "Add Cost", "amount of money, such as 12.50") { ctx ->
             CostMutationSupport.promptAddCurrency(ctx, crateId)
         })
     }
@@ -386,9 +386,7 @@ class CrateEditorGui(
     private fun costTile(cost: CrateCost.CurrencyCost, index: Int): StaticSlot {
         val item = ItemStack(Material.GOLD_INGOT)
         val placeholders = mapOf(
-            "provider" to cost.provider,
-            "currency" to cost.currency,
-            "amount" to cost.amount.asPersistedString(),
+            "amount" to so.alaz.slate.economy.MoneyAmounts.format(so.alaz.slate.api.SlateAPI.economy(), cost.amount),
             "index" to index,
         )
         item.editMeta { meta ->

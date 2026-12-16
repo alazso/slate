@@ -11,6 +11,7 @@ import org.bukkit.plugin.RegisteredServiceProvider
 import org.bukkit.plugin.ServicesManager
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import so.alaz.taffy.hooks.EconomyProvider
 import so.alaz.taffy.hooks.HookState
 import so.alaz.taffy.hooks.VaultOptions
 import so.alaz.taffy.platform.ErrorReports
@@ -33,16 +34,14 @@ class VaultStatusTest {
     private fun vaultStatus(
         switchedOn: Boolean = true,
         folia: Boolean = false,
-        paysThroughVault: Boolean = true,
         switchedOnInConfig: () -> Boolean = { switchedOn },
     ) = VaultStatus(
-        options = { VaultOptions.of(owner, ErrorReports(), folia).switchedOn(it) },
+        latest = { EconomyProvider.vault(VaultOptions.of(owner, ErrorReports(), folia).switchedOn(switchedOn)) },
         switchedOnAtEnable = switchedOn,
         switchedOnInConfig = switchedOnInConfig,
-        paysThroughVault = { paysThroughVault },
     )
 
-    private fun status(switchedOn: Boolean = true, folia: Boolean = false) = vaultStatus(switchedOn, folia).lookUp()
+    private fun status(switchedOn: Boolean = true, folia: Boolean = false) = vaultStatus(switchedOn, folia).status()
 
     private fun registerEconomy() {
         val registration = mockk<RegisteredServiceProvider<Economy>>()
@@ -101,38 +100,23 @@ class VaultStatusTest {
     }
 
     @Test
-    fun `each lookup reads the registration again`() {
+    fun `each status reads the latest lookup`() {
         installVault()
         val vault = vaultStatus()
-        assertEquals(HookState.NOT_REGISTERED, vault.lookUp().state())
+        assertEquals(HookState.NOT_REGISTERED, vault.status().state())
         registerEconomy()
-        assertEquals(HookState.ON, vault.lookUp().state())
+        assertEquals(HookState.ON, vault.status().state())
     }
 
     @Test
-    fun `an economy Slate does not pay through reads failed and says how to fix it`() {
-        installVault()
-        registerEconomy()
-        val status = vaultStatus(paysThroughVault = false).lookUp()
-        assertEquals(HookState.FAILED, status.state())
-        assertEquals("Vault 1.7.3 could not be hooked. ${VaultStatus.NOT_IN_USE}", status.line())
-    }
-
-    @Test
-    fun `a Vault with no economy is reported as it is when Slate does not pay through it`() {
-        installVault()
-        assertEquals(HookState.NOT_REGISTERED, vaultStatus(paysThroughVault = false).lookUp().state())
-    }
-
-    @Test
-    fun `a Vault economy switched off by a reload keeps the status Slate pays through and says to restart`() {
+    fun `a Vault economy switched off by a reload keeps the status Slate enabled with and says to restart`() {
         installVault()
         registerEconomy()
         var inConfig = true
         val vault = vaultStatus(switchedOnInConfig = { inConfig })
-        assertEquals("Vault on", vault.lookUp().line())
+        assertEquals("Vault on", vault.status().line())
         inConfig = false
-        val status = vault.lookUp()
+        val status = vault.status()
         assertEquals(HookState.ON, status.state())
         assertEquals("Vault on. ${VaultStatus.restartToSwitch(false)}", status.line())
     }
@@ -141,7 +125,7 @@ class VaultStatusTest {
     fun `a Vault economy switched on by a reload stays switched off and says to restart`() {
         installVault()
         registerEconomy()
-        val status = vaultStatus(switchedOn = false, paysThroughVault = false, switchedOnInConfig = { true }).lookUp()
+        val status = vaultStatus(switchedOn = false, switchedOnInConfig = { true }).status()
         assertEquals(HookState.SWITCHED_OFF, status.state())
         assertEquals(
             "Vault switched off. The currency.vault.enabled setting in config.yml was changed to true after Slate " +
@@ -153,9 +137,12 @@ class VaultStatusTest {
     @Test
     fun `a switch change after enable is added to the reason the status already gives`() {
         installVault()
-        registerEconomy()
-        val status = vaultStatus(paysThroughVault = false, switchedOnInConfig = { false }).lookUp()
-        assertEquals(HookState.FAILED, status.state())
-        assertEquals("${VaultStatus.NOT_IN_USE} ${VaultStatus.restartToSwitch(false)}", status.reason())
+        val status = vaultStatus(switchedOnInConfig = { false }).status()
+        assertEquals(HookState.NOT_REGISTERED, status.state())
+        assertEquals(
+            "Vault is installed, but no economy plugin has registered with it. Install one, such as EssentialsX. " +
+                VaultStatus.restartToSwitch(false),
+            status.reason(),
+        )
     }
 }

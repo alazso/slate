@@ -50,11 +50,6 @@ import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeGrant
 import so.alaz.slate.crate.PrizeItem
-import so.alaz.slate.economy.CurrencyAmount
-import so.alaz.slate.economy.EconomyBalanceResult
-import so.alaz.slate.economy.EconomyContext
-import so.alaz.slate.economy.EconomyMutationResult
-import so.alaz.slate.economy.SlateEconomyService
 import so.alaz.slate.event.CrateOpenPreEvent
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
@@ -69,6 +64,7 @@ import so.alaz.slate.storage.PendingPrize
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.hooks.EconomyResult
 import so.alaz.taffy.platform.EntityUnavailableException
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.FakeDispatcher
@@ -571,31 +567,25 @@ class OpeningPipelineTest {
     }
 
     @Test
-    fun `an opening whose key the player's thread refuses throws and refunds its charges`() = runTest {
+    fun `an opening whose key the player's thread refuses throws without charging`() = runTest {
         val keyService = mockk<KeyService>()
         val storage = mockk<StorageService>(relaxed = true)
-        val economy = mockk<SlateEconomyService>()
-        val dispatcher = FakeDispatcher()
-        val crate = testCrate().copy(
-            costs = listOf(CrateCost.CurrencyCost(provider = "vault", currency = "money", amount = CurrencyAmount.ofMinorUnits(100))),
-        )
+        val dispatcher = SplitDispatcher()
+        val economy = FakeVaultEconomy(dispatcher)
+        val crate = testCrate().copy(costs = listOf(CrateCost.CurrencyCost(amount = java.math.BigDecimal("1.00"))))
         coEvery { storage.getCooldown(any(), any()) } returns null
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Physical) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Physical) } throws EntityUnavailableException(player.uniqueId)
-        coEvery { economy.getBalance(any(), "vault", "money") } returns EconomyBalanceResult.Success(CurrencyAmount.ofMinorUnits(500))
-        coEvery { economy.withdraw(any(), any(), any(), any(), any()) } returns EconomyMutationResult.Success(null, null, null)
-        coEvery { economy.deposit(any(), any(), any(), any(), any()) } returns EconomyMutationResult.Success(null, null, null)
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Physical)
-        val pipeline = OpeningPipeline(keyService, mockk(), mockk(), storage, dispatcher, CrateEligibilityService(), economy)
+        val pipeline = OpeningPipeline(keyService, mockk(), mockk(), storage, dispatcher, CrateEligibilityService(), { economy })
 
         val failure = runCatching { pipeline.execute(player, crate, KeyType.Physical) }.exceptionOrNull()
 
         assertTrue(failure is EntityUnavailableException, "the opening failed with $failure")
-        coVerify(exactly = 1) { economy.withdraw(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 1) {
-            economy.deposit(any(), "vault", "money", CurrencyAmount.ofMinorUnits(100), match { it.transactionKey == "cost-refund:0" })
-        }
+        assertEquals(1, economy.reads)
+        assertEquals(emptyList<java.math.BigDecimal>(), economy.withdraws)
+        assertEquals(emptyList<java.math.BigDecimal>(), economy.deposits)
         coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "player unavailable") }
         coVerify(exactly = 0) { storage.updateOpenOperation(any(), OpenOperationState.KEY_CONSUMED, any(), any()) }
     }
@@ -719,35 +709,35 @@ class OpeningPipelineTest {
 
     @Test
     fun `a prize with only currency grants is paid when the player's thread is unavailable`() = runTest {
-        val dispatcher = FakeDispatcher()
+        val dispatcher = SplitDispatcher()
         val crate = testCrate(prize = grantPrize())
         val storage = mockk<StorageService>(relaxed = true)
-        val economy = depositingEconomy()
-        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) { dispatcher.refuse() }
+        val economy = FakeVaultEconomy(dispatcher)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) { dispatcher.players.refuse() }
 
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Success(crate.prizes.single().id), result)
-        coVerify(exactly = 1) { economy.deposit(any(), "vault", "money", CurrencyAmount.ofMinorUnits(500), any()) }
+        assertEquals(listOf(java.math.BigDecimal("500")), economy.deposits)
         coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
 
     @Test
     fun `a prize kept pending pays its grants in the opening and not again when claimed`() = runTest {
-        val dispatcher = FakeDispatcher()
+        val dispatcher = SplitDispatcher()
         val crate = testCrate(prize = itemPrize().copy(grants = grantPrize().grants))
         val prize = crate.prizes.single()
         val playerId = player.uniqueId
         val storage = mockk<StorageService>(relaxed = true)
-        val economy = depositingEconomy()
-        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) { dispatcher.refuse() }
+        val economy = FakeVaultEconomy(dispatcher)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) { dispatcher.players.refuse() }
 
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id) }
-        coVerify(exactly = 1) { economy.deposit(any(), any(), any(), any(), any()) }
+        assertEquals(1, economy.deposits.size)
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
 
         val crateManager = mockk<CrateManager>()
@@ -757,26 +747,26 @@ class OpeningPipelineTest {
 
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
         io.mockk.verify(exactly = 1) { inventory.addItem(*anyVararg()) }
-        coVerify(exactly = 1) { economy.deposit(any(), any(), any(), any(), any()) }
+        assertEquals(1, economy.deposits.size)
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
 
     @Test
     fun `a cancelled opening waiting for delivery pays its grants and keeps the items pending`() = runTest {
-        val dispatcher = FakeDispatcher()
+        val dispatcher = SplitDispatcher()
         val crate = testCrate(prize = itemPrize().copy(grants = grantPrize().grants))
         val prize = crate.prizes.single()
         val playerId = player.uniqueId
         val storage = mockk<StorageService>(relaxed = true)
-        val economy = depositingEconomy()
-        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) { dispatcher.hold() }
+        val economy = FakeVaultEconomy(dispatcher)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) { dispatcher.players.hold() }
 
         val opening = async { pipeline.execute(player, crate, KeyType.Virtual) }
         testScheduler.runCurrent()
         opening.cancel()
         opening.join()
 
-        coVerify(exactly = 1) { economy.deposit(any(), "vault", "money", CurrencyAmount.ofMinorUnits(500), any()) }
+        assertEquals(listOf(java.math.BigDecimal("500")), economy.deposits)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
     }
@@ -825,10 +815,12 @@ class OpeningPipelineTest {
         val prize = crate.prizes.single()
         val playerId = player.uniqueId
         val storage = mockk<StorageService>(relaxed = true)
-        val economy = depositingEconomy()
-        coEvery { economy.deposit(any(), any(), any(), CurrencyAmount.ofMinorUnits(250), any()) } returns
-            EconomyMutationResult.Failed("vault", "deposit refused")
-        val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher(), economy) {}
+        val dispatcher = SplitDispatcher()
+        val economy = FakeVaultEconomy(dispatcher)
+        economy.depositAnswer = { _, amount ->
+            if (amount.compareTo(java.math.BigDecimal("250")) == 0) EconomyResult.failed("deposit refused") else EconomyResult.ok()
+        }
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) {}
         fillInventory()
 
         val result = pipeline.execute(player, crate, KeyType.Virtual)
@@ -839,8 +831,50 @@ class OpeningPipelineTest {
         coVerify(exactly = 0) { storage.logOpen(any(), any(), any(), any(), any()) }
         val (source, failure) = reported.single()
         assertEquals("opening", source)
-        assertEquals("Currency reward grant failed for provider='vault', currency='money'", failure.message)
+        assertEquals("Currency reward grants not paid for prize p-item of crate ${crate.id}: prizes.p-item.grants[1].amount", failure.message)
         assertEquals(listOf(InventoryFullException::class), failure.suppressed.map { it::class })
+    }
+
+    @Test
+    fun `a deposit that throws a linkage error still tries every grant and logs each one not paid`() = runTest {
+        val errors = CopyOnWriteArrayList<String>()
+        val logger = Logger.getAnonymousLogger().apply {
+            useParentHandlers = false
+            addHandler(object : java.util.logging.Handler() {
+                override fun publish(record: java.util.logging.LogRecord) {
+                    if (record.level == java.util.logging.Level.SEVERE) errors += record.message
+                }
+
+                override fun flush() = Unit
+
+                override fun close() = Unit
+            })
+        }
+        LogUtil.init(logger, ErrorReports().apply { install({ source, error -> reported += source to error }, { source, error -> reported += source to error }) })
+        val crate = testCrate(prize = grantPrize().copy(grants = twoGrants()))
+        val storage = mockk<StorageService>(relaxed = true)
+        val dispatcher = SplitDispatcher()
+        val economy = FakeVaultEconomy(dispatcher)
+        economy.depositAnswer = { _, amount ->
+            if (amount.compareTo(java.math.BigDecimal("500")) == 0) throw NoSuchMethodError("depositPlayer") else EconomyResult.failed("deposit refused")
+        }
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) {}
+
+        val result = pipeline.execute(player, crate, KeyType.Virtual)
+
+        assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
+        assertEquals(listOf(java.math.BigDecimal("500"), java.math.BigDecimal("250")), economy.deposits)
+        val unpaid = errors.filter { it.startsWith("Could not pay") }
+        assertEquals(2, unpaid.size, "each unpaid grant is logged: $errors")
+        assertTrue(unpaid[0].contains("500 at prizes.p-item.grants[0].amount") && unpaid[0].contains("NoSuchMethodError: depositPlayer"))
+        assertTrue(unpaid[1].contains("250 at prizes.p-item.grants[1].amount") && unpaid[1].contains("deposit refused"))
+        assertTrue(unpaid.all { it.contains("TestPlayer") && it.endsWith("Pay it by hand") })
+        val failure = reported.single().second
+        assertEquals(
+            "Currency reward grants not paid for prize p-grant of crate ${crate.id}: " +
+                "prizes.p-item.grants[0].amount, prizes.p-item.grants[1].amount",
+            failure.message,
+        )
     }
 
     @Test
@@ -926,7 +960,7 @@ class OpeningPipelineTest {
         storage: StorageService,
         crate: CrateDefinition,
         dispatcher: so.alaz.taffy.platform.Dispatcher,
-        economyService: SlateEconomyService? = null,
+        economy: FakeVaultEconomy? = null,
         beforeDelivery: () -> Unit,
     ): OpeningPipeline {
         val keyService = mockk<KeyService>()
@@ -943,7 +977,7 @@ class OpeningPipelineTest {
             crate.prizes.single()
         }
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
-        return OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService(), economyService)
+        return OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService(), { economy })
     }
 
     /** Fills every storage slot of [inventory] except the last [emptySlots] with a full stack similar to no other. */
@@ -967,16 +1001,10 @@ class OpeningPipelineTest {
         return stack
     }
 
-    private fun depositingEconomy(): SlateEconomyService {
-        val economy = mockk<SlateEconomyService>()
-        coEvery { economy.deposit(any(), any(), any(), any(), any()) } returns EconomyMutationResult.Success(null, null, null)
-        return economy
-    }
-
     /**
      * Opens a crate whose only prize is [prize], with the player's step failing through [failPlayerStep], and checks
-     * that the prize is kept pending and that each grant of [twoGrants] is deposited once under the opening's
-     * operation. Then makes the player's step succeed through [fixPlayerStep], claims the prize and checks that the
+     * that the prize is kept pending and that each grant of [twoGrants] is deposited once in the opening.
+     * Then makes the player's step succeed through [fixPlayerStep], claims the prize and checks that the
      * claim gives it and deposits nothing.
      */
     private suspend fun assertKeptPendingPaysGrantsOnce(
@@ -987,9 +1015,10 @@ class OpeningPipelineTest {
         val crate = testCrate(prize = prize)
         val playerId = player.uniqueId
         val storage = mockk<StorageService>(relaxed = true)
-        val economy = depositingEconomy()
+        val dispatcher = SplitDispatcher()
+        val economy = FakeVaultEconomy(dispatcher)
         val operationId = "grants-op"
-        val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher(), economy) {}
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) {}
         failPlayerStep()
 
         val result = pipeline.execute(player, crate, KeyType.Virtual, requestId = operationId)
@@ -997,25 +1026,7 @@ class OpeningPipelineTest {
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id) }
         coVerify(exactly = 1) { storage.updateOpenOperation(operationId, OpenOperationState.RECOVERABLE, prize.id, any()) }
-        coVerify(exactly = 1) {
-            economy.deposit(
-                any(),
-                "vault",
-                "money",
-                CurrencyAmount.ofMinorUnits(500),
-                match<EconomyContext> { it.operationId == operationId && it.transactionKey == "reward:0" },
-            )
-        }
-        coVerify(exactly = 1) {
-            economy.deposit(
-                any(),
-                "vault",
-                "money",
-                CurrencyAmount.ofMinorUnits(250),
-                match<EconomyContext> { it.operationId == operationId && it.transactionKey == "reward:1" },
-            )
-        }
-        coVerify(exactly = 2) { economy.deposit(any(), any(), any(), any(), any()) }
+        assertEquals(listOf(java.math.BigDecimal("500"), java.math.BigDecimal("250")), economy.deposits)
 
         fixPlayerStep()
         val crateManager = mockk<CrateManager>()
@@ -1024,12 +1035,12 @@ class OpeningPipelineTest {
         val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
-        coVerify(exactly = 2) { economy.deposit(any(), any(), any(), any(), any()) }
+        assertEquals(2, economy.deposits.size)
     }
 
     private fun twoGrants() = listOf(
-        PrizeGrant.CurrencyGrant("vault", "money", CurrencyAmount.ofMinorUnits(500)),
-        PrizeGrant.CurrencyGrant("vault", "money", CurrencyAmount.ofMinorUnits(250)),
+        PrizeGrant.CurrencyGrant(java.math.BigDecimal("500"), setting = "prizes.p-item.grants[0].amount"),
+        PrizeGrant.CurrencyGrant(java.math.BigDecimal("250"), setting = "prizes.p-item.grants[1].amount"),
     )
 
     private fun grantPrize() = Prize(
@@ -1042,7 +1053,7 @@ class OpeningPipelineTest {
         items = emptyList(),
         commands = emptyList(),
         messages = emptyList(),
-        grants = listOf(PrizeGrant.CurrencyGrant("vault", "money", CurrencyAmount.ofMinorUnits(500))),
+        grants = listOf(PrizeGrant.CurrencyGrant(java.math.BigDecimal("500"), setting = "prizes.p-grant.grants[0].amount")),
     )
 
     private fun itemPrize() = Prize(

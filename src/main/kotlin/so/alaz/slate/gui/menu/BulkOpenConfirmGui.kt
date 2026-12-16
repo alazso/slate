@@ -8,6 +8,7 @@ import org.bukkit.inventory.ItemStack
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.crate.CrateCost
+import so.alaz.slate.economy.MoneyAmounts
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSession
@@ -190,15 +191,11 @@ class BulkOpenConfirmGui(
     }
 
     private fun renderCost(crate: CrateDefinition, amount: Int): String {
-        val economy = SlateAPI.economyService()
+        val economy = SlateAPI.economy()
         val costs = crate.costs.filterIsInstance<CrateCost.CurrencyCost>()
         if (costs.isEmpty()) return "—"
-        return costs.joinToString(", ") { cost ->
-            val perCost = cost.amount.multipliedBy(amount.coerceAtLeast(1))
-            val rendered = economy?.formatAmount(perCost, cost.provider, cost.currency)
-                ?: perCost.asPersistedString()
-            "$rendered ${cost.currency}"
-        }
+        val times = java.math.BigDecimal.valueOf(amount.coerceAtLeast(1).toLong())
+        return costs.joinToString(", ") { cost -> MoneyAmounts.format(economy, cost.amount.multiply(times)) }
     }
 
     companion object {

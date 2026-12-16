@@ -58,29 +58,8 @@ database:
   async-threads: 2
 
 currency:
-  # auto or vault, both with the same result: Slate uses Vault when vault.enabled is true and an
-  # economy plugin is registered with Vault, and no economy otherwise.
-  default-provider: auto
-  # Used when callers do not specify a currency. Vault serves only vault.currency-id.
-  default-currency: money
   vault:
+    # Whether crate costs and currency prizes move money through the economy plugin registered
+    # with Vault, such as EssentialsX. Amounts in crate files are written in that economy's money,
+    # such as 12.50, and shown as the economy formats them. Slate reads this when the server starts.
     enabled: true
-    # Vault is single-currency only; Slate maps this alias to Vault balances.
-    currency-id: money
-    currency-name: "Money"
-    currency-symbol: "$"
-    decimals: 2
-  format:
-    # us, uk, eu, jp, in, ch, custom
-    standard: us
-    # prefix or suffix
-    symbol-placement: prefix
-    use-grouping: true
-    min-fraction-digits: 2
-    max-fraction-digits: 2
-    default-symbol: "$"
-    custom:
-      # Used only when standard=custom
-      pattern: "#,##0.00"
-      decimal-separator: "."
-      grouping-separator: ","

@@ -125,6 +125,7 @@ messages:
         cancelled_by_event: "<yellow>The crate opening was cancelled.</yellow>"
         delivery_failed: "<yellow>The reward could not be delivered. It has been queued for recovery.</yellow>"
         player_unavailable: "<yellow>The player is no longer available. No key was used.</yellow>"
+        payment_failed: "<yellow>The payment for this crate did not go through, so it was not opened. Staff have been told if anything was taken.</yellow>"
 
     claim:
       processing: "<gray>Checking your pending rewards...</gray>"
@@ -604,7 +605,7 @@ messages:
       empty:
         name: "<gray>{text}</gray>"
       cost:
-        name: "<gold>{provider}:{currency}</gold>"
+        name: "<gold>Cost {index}</gold>"
         lore: "<gray>Amount:</gray> <yellow>{amount}</yellow>\n<dark_gray>Left-click: edit | Shift-Right-click: remove</dark_gray>"
       reward:
         name: "<gold>{name}</gold>"

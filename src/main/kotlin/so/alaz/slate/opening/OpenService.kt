@@ -87,7 +87,9 @@ class OpenService(
     /**
      * Opens the crate [crateId] [amount] times for [player] with virtual keys, stopping at the first failure. An
      * attempt whose player's thread takes no task before its key is consumed stops the batch with
-     * [FailureReason.PLAYER_UNAVAILABLE], having consumed no key for it and refunded the currency it charged.
+     * [FailureReason.PLAYER_UNAVAILABLE], having consumed no key and charged no currency for it. An attempt whose
+     * currency cost is not charged after its key is consumed stops the batch with [FailureReason.PAYMENT_FAILED] or
+     * [FailureReason.INSUFFICIENT_CURRENCY], with its key refunded.
      */
     suspend fun openById(player: Player, crateId: String, amount: Int): OpenBatchResult {
         val crate = crateManager.byId(crateId) ?: return OpenBatchResult.MissingCrate(crateId)
@@ -134,8 +136,8 @@ class OpenService(
 
     /**
      * Opens [crate] once for [player], with the physical key [heldItem] when it is a key of [crate] and with a virtual
-     * key otherwise. Returns a failure with [FailureReason.PLAYER_UNAVAILABLE], having consumed no key and refunded
-     * the currency it charged, when the player's thread takes no task before the key is consumed.
+     * key otherwise. Returns a failure with [FailureReason.PLAYER_UNAVAILABLE], having consumed no key and charged no
+     * currency, when the player's thread takes no task before the key is consumed.
      */
     suspend fun openFromInteraction(player: Player, crate: CrateDefinition, heldItem: ItemStack?): OpeningResult {
         val keyType = if (heldItem != null && keyService.isKey(heldItem) && keyService.getCrateForKey(heldItem)?.id == crate.id) {

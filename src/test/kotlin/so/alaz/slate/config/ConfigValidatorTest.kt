@@ -105,37 +105,25 @@ class ConfigValidatorTest {
     }
 
     @Test
-    fun `root config accepts auto and vault as the default provider`() {
-        listOf("auto", "vault").forEach { value ->
-            val yaml = YamlConfiguration()
-            yaml.set("config-version", 1)
-            yaml.set("database.type", "sqlite")
-            yaml.set("maxBulkOpenAmount", 10)
-            yaml.set("currency.default-provider", value)
-            val result = validator.validate(File("config.yml"), yaml)
-            assertTrue(result.isValid, "default-provider $value: ${result.errors}")
-        }
-    }
-
-    @Test
-    fun `root config rejects ledger as the default provider`() {
+    fun `root config ignores the currency keys of an older config`() {
         val yaml = YamlConfiguration()
         yaml.set("config-version", 1)
         yaml.set("database.type", "sqlite")
         yaml.set("maxBulkOpenAmount", 10)
         yaml.set("currency.default-provider", "ledger")
+        yaml.set("currency.default-currency", "BadCurrency")
+        yaml.set("currency.format.standard", "mars")
         val result = validator.validate(File("config.yml"), yaml)
-        assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "currency.default-provider" })
+        assertTrue(result.isValid, result.errors.toString())
     }
 
     @Test
-    fun `shipped config passes validation and defaults to the vault currency`() {
+    fun `shipped config passes validation and keeps only the vault switch under currency`() {
         val stream = requireNotNull(javaClass.getResourceAsStream("/config.yml"))
         val yaml = InputStreamReader(stream, Charsets.UTF_8).use(YamlConfiguration::loadConfiguration)
         val result = validator.validate(File("config.yml"), yaml)
         assertTrue(result.isValid, result.errors.toString())
-        assertEquals(yaml.getString("currency.vault.currency-id"), yaml.getString("currency.default-currency"))
+        assertEquals(setOf("currency.vault", "currency.vault.enabled"), yaml.getConfigurationSection("currency")!!.getKeys(true).map { "currency.$it" }.toSet())
     }
 
     @Test
@@ -405,33 +393,6 @@ class ConfigValidatorTest {
     }
 
     @Test
-    fun `root config rejects unsupported currency format standard`() {
-        val file = File("config.yml")
-        val yaml = YamlConfiguration()
-        yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
-        yaml.set("currency.format.standard", "mars")
-
-        val result = validator.validate(file, yaml)
-        assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "currency.format.standard" })
-    }
-
-    @Test
-    fun `root config requires custom pattern when format standard is custom`() {
-        val file = File("config.yml")
-        val yaml = YamlConfiguration()
-        yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
-        yaml.set("currency.format.standard", "custom")
-        yaml.set("currency.format.custom.pattern", "")
-
-        val result = validator.validate(file, yaml)
-        assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "currency.format.custom.pattern" })
-    }
-
-    @Test
     fun `percent mode requires chance total to equal 100 when empty disabled`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
@@ -618,21 +579,6 @@ class ConfigValidatorTest {
     }
 
     @Test
-    fun `root config rejects invalid currency ids`() {
-        val file = File("config.yml")
-        val yaml = YamlConfiguration()
-        yaml.set("config-version", 1)
-        yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
-        yaml.set("currency.default-provider", "slate")
-        yaml.set("currency.default-currency", "BadCurrency")
-
-        val result = validator.validate(file, yaml)
-        assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "currency.default-currency" })
-    }
-
-    @Test
     fun `crate config validates currency costs and grants`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
@@ -647,36 +593,62 @@ class ConfigValidatorTest {
     }
 
     @Test
-    fun `crate config rejects the slate internal currency provider by name`() {
-        val file = createTempFile(suffix = ".yml").toFile()
-        val yaml = YamlConfiguration()
-        yaml.set("name", "Demo")
-        yaml.set("key.material", "TRIPWIRE_HOOK")
-        yaml.set("costs", listOf(mapOf("type" to "currency", "provider" to "slate", "currency" to "astral_shards", "amount" to 25)))
-        yaml.set("prizes.p1.weight", 1)
-        yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "provider" to "slate", "currency" to "astral_shards", "amount" to 100)))
+    fun `crate config accepts a currency cost and grant with no provider, no currency and a decimal amount`() {
+        val yaml = currencyCrate(costAmount = "12.50", grantAmount = 0.0001)
 
-        val result = validator.validate(file, yaml)
-        assertFalse(result.isValid)
-        val costError = result.errors.single { it.keyPath == "costs[0].provider" }
-        assertTrue(costError.message.contains("Slate internal currency"))
-        val grantError = result.errors.single { it.keyPath == "prizes.p1.grants[0].provider" }
-        assertTrue(grantError.message.contains("Slate internal currency"))
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.isValid, result.errors.toString())
     }
 
     @Test
-    fun `crate config rejects a currency cost without a provider`() {
+    fun `crate config rejects a provider other than vault and names the key`() {
+        val yaml = currencyCrate()
+        yaml.set("costs", listOf(mapOf("type" to "currency", "provider" to "slate", "amount" to 25)))
+        yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "provider" to "playerpoints", "amount" to 100)))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertFalse(result.isValid)
+        val costError = result.errors.single { it.keyPath == "costs[0].provider" }
+        assertTrue(costError.message.contains("leave provider out, or set it to 'vault'"), costError.message)
+        assertTrue(result.errors.any { it.keyPath == "prizes.p1.grants[0].provider" })
+    }
+
+    @Test
+    fun `crate config rejects an amount that is not positive or rounds to zero and names the file and the key`() {
         val file = createTempFile(suffix = ".yml").toFile()
+        listOf<Any>(0, -5, "0.00004", "abc", "NaN", 0.00004).forEach { amount ->
+            val yaml = currencyCrate()
+            yaml.set("costs", listOf(mapOf("type" to "currency", "amount" to amount)))
+            yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "amount" to amount)))
+
+            val result = validator.validate(file, yaml)
+
+            assertFalse(result.isValid, "amount $amount")
+            val costError = result.errors.single { it.keyPath == "costs[0].amount" }
+            assertEquals(file.path, costError.filePath, "amount $amount")
+            assertTrue(result.errors.any { it.keyPath == "prizes.p1.grants[0].amount" }, "amount $amount")
+        }
+    }
+
+    @Test
+    fun `crate config accepts an amount that rounds to above zero at four decimal places`() {
+        val yaml = currencyCrate(costAmount = "0.00006")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.errors.none { it.keyPath == "costs[0].amount" }, result.errors.toString())
+    }
+
+    private fun currencyCrate(costAmount: Any = 25, grantAmount: Any = 100): YamlConfiguration {
         val yaml = YamlConfiguration()
         yaml.set("name", "Demo")
         yaml.set("key.material", "TRIPWIRE_HOOK")
-        yaml.set("costs", listOf(mapOf("type" to "currency", "currency" to "money", "amount" to 25)))
+        yaml.set("costs", listOf(mapOf("type" to "currency", "amount" to costAmount)))
         yaml.set("prizes.p1.weight", 1)
-        yaml.set("prizes.p1.items", listOf(mapOf("material" to "DIAMOND", "amount" to 1)))
-
-        val result = validator.validate(file, yaml)
-        assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "costs[0].provider" && it.message.contains("provider is required") })
+        yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "amount" to grantAmount)))
+        return yaml
     }
 
     @Test

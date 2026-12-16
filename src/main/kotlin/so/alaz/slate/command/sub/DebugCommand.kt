@@ -243,14 +243,8 @@ object DebugCommand {
                             return@executes 0
                         }
                         val probeStates = resolverProbeStates()
-                        val economyService = SlateAPI.economyService()
-                        val currencyProviders = economyService?.providers()
-                            ?.joinToString(", ") { "${it.id}=${if (it.isAvailable()) "ready" else "down"}" }
-                            .orEmpty()
-                            .ifBlank { "none" }
-                        val defaultProvider = SlateAPI.configManager()?.current?.currency?.defaultProvider ?: "n/a"
-                        val defaultCurrency = SlateAPI.configManager()?.current?.currency?.defaultCurrency ?: "n/a"
-                        val states = "probes[$probeStates] currency[$currencyProviders default=$defaultProvider/$defaultCurrency]"
+                        val economy = if (SlateAPI.economy() != null) "ready" else "none"
+                        val states = "probes[$probeStates] economy[vault=$economy]"
                         CommandMessages.chat(sender, MessageKeys.DEBUG_INTEGRATIONS_SUMMARY, mapOf("states" to states))
                         plugin.integrations.lines().forEach { line ->
                             CommandMessages.chat(sender, MessageKeys.DEBUG_INTEGRATIONS_LINE, mapOf("line" to line))

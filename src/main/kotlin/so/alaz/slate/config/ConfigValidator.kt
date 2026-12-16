@@ -8,7 +8,7 @@ import org.bukkit.Material
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.Sound
-import so.alaz.slate.economy.CurrencyValidation
+import so.alaz.slate.economy.MoneyAmounts
 import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.item.InvalidItemReferenceException
 import so.alaz.slate.crate.CrateAnimationConfig
@@ -292,94 +292,6 @@ class ConfigValidator {
                 "anchors.break-confirmation.window-seconds",
                 "anchors.break-confirmation.window-seconds must be > 0",
             )
-        }
-
-        val defaultProvider = config.getString("currency.default-provider", "auto").orEmpty()
-        if (defaultProvider !in setOf("auto", "vault")) {
-            errors += ValidationError(
-                file.path,
-                "currency.default-provider",
-                "currency.default-provider must be one of: auto, vault",
-            )
-        } else if (defaultProvider != "auto" && !CurrencyValidation.isValidProviderId(defaultProvider)) {
-            errors += ValidationError(file.path, "currency.default-provider", "currency.default-provider must be a valid identifier")
-        }
-        val defaultCurrency = config.getString("currency.default-currency", "money").orEmpty()
-        if (!CurrencyValidation.isValidCurrencyId(defaultCurrency)) {
-            errors += ValidationError(file.path, "currency.default-currency", "currency.default-currency must be lowercase snake_case")
-        }
-        val vaultCurrencyId = config.getString("currency.vault.currency-id", "money").orEmpty()
-        if (!CurrencyValidation.isValidCurrencyId(vaultCurrencyId)) {
-            errors += ValidationError(file.path, "currency.vault.currency-id", "currency.vault.currency-id must be lowercase snake_case")
-        }
-        val vaultDecimals = config.getInt("currency.vault.decimals", 2)
-        if (vaultDecimals !in 0..9) {
-            errors += ValidationError(file.path, "currency.vault.decimals", "currency.vault.decimals must be between 0 and 9")
-        }
-        val formatStandard = config.getString("currency.format.standard", "us").orEmpty().lowercase()
-        if (formatStandard !in setOf("us", "uk", "eu", "jp", "in", "ch", "custom")) {
-            errors += ValidationError(
-                file.path,
-                "currency.format.standard",
-                "currency.format.standard must be one of: us, uk, eu, jp, in, ch, custom",
-            )
-        }
-        val symbolPlacement = config.getString("currency.format.symbol-placement", "prefix").orEmpty().lowercase()
-        if (symbolPlacement !in setOf("prefix", "suffix")) {
-            errors += ValidationError(
-                file.path,
-                "currency.format.symbol-placement",
-                "currency.format.symbol-placement must be prefix or suffix",
-            )
-        }
-        val minFractionDigits = config.getInt("currency.format.min-fraction-digits", 2)
-        val maxFractionDigits = config.getInt("currency.format.max-fraction-digits", 2)
-        if (minFractionDigits !in 0..9) {
-            errors += ValidationError(
-                file.path,
-                "currency.format.min-fraction-digits",
-                "currency.format.min-fraction-digits must be between 0 and 9",
-            )
-        }
-        if (maxFractionDigits !in 0..9) {
-            errors += ValidationError(
-                file.path,
-                "currency.format.max-fraction-digits",
-                "currency.format.max-fraction-digits must be between 0 and 9",
-            )
-        }
-        if (minFractionDigits > maxFractionDigits) {
-            errors += ValidationError(
-                file.path,
-                "currency.format.min-fraction-digits",
-                "currency.format.min-fraction-digits must be <= currency.format.max-fraction-digits",
-            )
-        }
-        if (formatStandard == "custom") {
-            val pattern = config.getString("currency.format.custom.pattern").orEmpty()
-            if (pattern.isBlank()) {
-                errors += ValidationError(
-                    file.path,
-                    "currency.format.custom.pattern",
-                    "currency.format.custom.pattern is required when currency.format.standard is custom",
-                )
-            }
-            val decimalSeparator = config.getString("currency.format.custom.decimal-separator", ".").orEmpty()
-            val groupingSeparator = config.getString("currency.format.custom.grouping-separator", ",").orEmpty()
-            if (decimalSeparator.length != 1) {
-                errors += ValidationError(
-                    file.path,
-                    "currency.format.custom.decimal-separator",
-                    "currency.format.custom.decimal-separator must be a single character",
-                )
-            }
-            if (groupingSeparator.length != 1) {
-                errors += ValidationError(
-                    file.path,
-                    "currency.format.custom.grouping-separator",
-                    "currency.format.custom.grouping-separator must be a single character",
-                )
-            }
         }
     }
 
@@ -828,6 +740,12 @@ class ConfigValidator {
         }
     }
 
+    /**
+     * Checks each entry of a `costs` or `grants` list: its `type` is `currency`, its `provider`, when set, names the
+     * Vault economy as [MoneyAmounts.isVault] reads it, its `currency`, when set, is lowercase snake_case, and its
+     * `amount` is a number above zero once rounded to [MoneyAmounts.CHECK_SCALE] decimal places, in major units such
+     * as `12.50`.
+     */
     private fun validateCurrencyEntries(
         filePath: String,
         list: List<Map<*, *>>,
@@ -842,32 +760,39 @@ class ConfigValidator {
                 errors += ValidationError(filePath, "$path.type", "only 'currency' is supported currently")
                 return@forEachIndexed
             }
-            val provider = entry["provider"]?.toString()?.trim().orEmpty()
-            when {
-                provider.isEmpty() ->
-                    errors += ValidationError(
-                        filePath,
-                        "$path.provider",
-                        "provider is required; set it to 'vault' or 'default' (the Slate internal currency 'slate' is not supported)",
-                    )
-                provider.equals(CurrencyValidation.UNSUPPORTED_INTERNAL_PROVIDER_ID, ignoreCase = true) ->
-                    errors += ValidationError(
-                        filePath,
-                        "$path.provider",
-                        "provider 'slate' (Slate internal currency) is not supported; use 'vault' or 'default'",
-                    )
-                !CurrencyValidation.isValidProviderId(provider) ->
-                    errors += ValidationError(filePath, "$path.provider", "provider must be a valid identifier")
+            val provider = entry["provider"]?.toString()
+            if (!MoneyAmounts.isVault(provider)) {
+                errors += ValidationError(
+                    filePath,
+                    "$path.provider",
+                    "provider '${provider?.trim()}' is not supported; leave provider out, or set it to 'vault', to " +
+                        "use the economy registered with Vault",
+                )
             }
             val currency = entry["currency"]?.toString()?.trim().orEmpty()
-            if (!CurrencyValidation.isValidCurrencyId(currency)) {
+            if (currency.isNotEmpty() && !CURRENCY_ID.matches(currency)) {
                 errors += ValidationError(filePath, "$path.currency", "currency must be lowercase snake_case")
             }
-            val amount = (entry["amount"] as? Number)?.toLong()
-            if (amount == null || amount <= 0L) {
-                errors += ValidationError(filePath, "$path.amount", "$amountLabel amount must be > 0")
+            val raw = entry["amount"]
+            val amount = MoneyAmounts.parse(raw)
+            when {
+                amount == null -> errors += ValidationError(
+                    filePath,
+                    "$path.amount",
+                    "$amountLabel amount ${raw?.let { "'$it' " }.orEmpty()}must be a number of money, such as 12.50",
+                )
+                !MoneyAmounts.isPositive(amount) -> errors += ValidationError(
+                    filePath,
+                    "$path.amount",
+                    "$amountLabel amount ${amount.toPlainString()} must be above 0 at ${MoneyAmounts.CHECK_SCALE} " +
+                        "decimal places",
+                )
             }
         }
         return errors
+    }
+
+    private companion object {
+        val CURRENCY_ID = Regex("^[a-z][a-z0-9_]*$")
     }
 }

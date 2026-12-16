@@ -6,8 +6,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
-import org.bukkit.plugin.ServicePriority
 import org.bukkit.plugin.java.JavaPlugin
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.config.ConfigManager
@@ -18,11 +18,8 @@ import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.WorldGuardRegionAccessService
 import so.alaz.slate.display.DisplayFactory
 import so.alaz.slate.display.DisplayService
-import so.alaz.slate.economy.EconomyProviderResolver
-import so.alaz.slate.economy.EconomyCurrencyFormatter
-import so.alaz.slate.economy.SlateEconomyService
+import so.alaz.slate.crate.CrateAmountUnits
 import so.alaz.slate.economy.VaultStatus
-import so.alaz.slate.economy.provider.VaultEconomyProvider
 import so.alaz.slate.integration.IntegrationStatuses
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.listener.CrateInteractListener
@@ -49,7 +46,9 @@ import so.alaz.slate.storage.TaffyStorage
 import so.alaz.slate.storage.toStorageSettings
 import so.alaz.slate.util.LogUtil
 import so.alaz.slate.util.createPluginScope
+import so.alaz.taffy.hooks.EconomyProvider
 import so.alaz.taffy.hooks.VaultOptions
+import so.alaz.taffy.hooks.VaultWatch
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Scheduler
 import so.alaz.taffy.platform.Text
@@ -85,8 +84,7 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var messages: SlateMessages
         private set
-    lateinit var economyService: SlateEconomyService
-        private set
+    private lateinit var vaultWatch: VaultWatch
     lateinit var claimService: ClaimService
         private set
     lateinit var playerCrateQueryService: PlayerCrateQueryService
@@ -116,6 +114,16 @@ class SlatePlugin : JavaPlugin() {
         configManager = ConfigManager(this, ConfigValidator())
 
         LogUtil.init(logger, errorReports) { configManager.current.debug }
+        val amountUnits = try {
+            CrateAmountUnits.start(dataFolder.toPath())
+        } catch (failure: IOException) {
+            LogUtil.error(
+                "Cannot write crates/${CrateAmountUnits.FILE_NAME}, which records the conversion of crate currency " +
+                    "amounts from the minor units of Slate 0.6.0, so nothing is upgraded: ${failure.message}",
+            )
+            server.pluginManager.disablePlugin(this)
+            return
+        }
         val configResult = configManager.load()
         LogUtil.info("Running on ${ServerPlatform.of(scheduler.mode())}")
         if (!configResult.isValid) {
@@ -141,24 +149,10 @@ class SlatePlugin : JavaPlugin() {
             server.pluginManager.disablePlugin(this)
             return
         }
-        val activeEconomyProvider = EconomyProviderResolver(server, configManager.current.currency).resolve()
-        val currencyFormatter = EconomyCurrencyFormatter(configManager.current.currency.format)
-        economyService = SlateEconomyService(
-            activeProvider = activeEconomyProvider,
-            defaultProviderId = activeEconomyProvider.id,
-            defaultCurrencyId = configManager.current.currency.defaultCurrency,
-            formatter = currencyFormatter,
-        )
-        LogUtil.info(
-            "Economy provider selected: ${activeEconomyProvider.id} " +
-                "(available=${activeEconomyProvider.isAvailable()}, " +
-                "multiCurrency=${activeEconomyProvider.capabilities().supportsMultipleCurrencies})",
-        )
-        server.servicesManager.register(
-            SlateEconomyService::class.java,
-            economyService,
-            this,
-            ServicePriority.Normal,
+        vaultWatch = EconomyProvider.watchVault(
+            VaultOptions.of(this, errorReports, scheduler.mode() == Scheduler.Mode.FOLIA)
+                .switchedOn(configManager.current.currency.vaultEnabled),
+            scheduler,
         )
 
         itemPluginLoads = ItemPluginLoads(
@@ -174,20 +168,17 @@ class SlatePlugin : JavaPlugin() {
         detectCustomItems()
         detectRegions()
         val vaultStatus = VaultStatus(
-            options = { switchedOn ->
-                VaultOptions.of(this, errorReports, scheduler.mode() == Scheduler.Mode.FOLIA).switchedOn(switchedOn)
-            },
+            latest = vaultWatch::current,
             switchedOnAtEnable = configManager.current.currency.vaultEnabled,
             switchedOnInConfig = { configManager.current.currency.vaultEnabled },
-            paysThroughVault = { economyService.provider() is VaultEconomyProvider },
         )
         integrations = IntegrationStatuses(
-            economy = vaultStatus::lookUp,
+            economy = vaultStatus::status,
             regions = regionAccess::status,
             placeholders = placeholderHook::status,
             customItems = SlateCustomItems::statuses,
         )
-        crateManager = CrateManager(this, ConfigValidator()) { configManager.current }
+        crateManager = CrateManager(this, ConfigValidator(), amountUnits) { configManager.current }
         crateEligibilityService = CrateEligibilityService(regionAccess)
         keyService = KeyServiceImpl(crateManager, storageService, scheduler)
         val prizeEngine = PrizeEngineImpl()
@@ -199,7 +190,8 @@ class SlatePlugin : JavaPlugin() {
             storageService,
             scheduler,
             crateEligibilityService,
-            economyService,
+            economy = ::economy,
+            crateFile = crateManager::filePath,
         )
         openService = OpenService(crateManager, keyService, openingPipeline)
         anchorService = AnchorService(storageService)
@@ -262,7 +254,7 @@ class SlatePlugin : JavaPlugin() {
             guiService,
             pluginScope,
             messages,
-            economyService,
+            ::economy,
             claimService,
             playerCrateQueryService,
         )
@@ -286,9 +278,17 @@ class SlatePlugin : JavaPlugin() {
         }
     }
 
+    /**
+     * The Vault economy crate costs and currency prizes move money through, as the [VaultWatch] found it last, or null
+     * when none is registered with Vault, `currency.vault.enabled` is false or Slate has not enabled. May be called
+     * from any thread.
+     */
+    fun economy(): EconomyProvider? = if (this::vaultWatch.isInitialized) vaultWatch.current().provider() else null
+
     /** Disables every part [onEnable] built, through [shutDownSlate]. */
     override fun onDisable() {
         if (!this::errorReports.isInitialized) return
+        if (this::vaultWatch.isInitialized) vaultWatch.close()
         shutDownSlate(
             logger = logger,
             errors = errorReports,

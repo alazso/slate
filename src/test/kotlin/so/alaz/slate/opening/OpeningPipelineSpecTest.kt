@@ -26,9 +26,6 @@ import so.alaz.slate.crate.CrateOpenEligibility
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.Prize
-import so.alaz.slate.economy.CurrencyAmount
-import so.alaz.slate.economy.EconomyBalanceResult
-import so.alaz.slate.economy.SlateEconomyService
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.prize.PityTracker
@@ -121,18 +118,14 @@ class OpeningPipelineSpecTest {
     fun `max affordable caps to currency balance when keys are abundant`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val keyService = mockk<KeyService>(relaxed = true)
-        val economy = mockk<SlateEconomyService>()
+        val dispatcher = SplitDispatcher()
+        val economy = FakeVaultEconomy(dispatcher, java.math.BigDecimal("4.50"))
         coEvery { keyService.countKeys(player, any(), KeyType.Virtual) } returns 100
         coEvery { storage.getCooldown(any(), any()) } returns null
-        coEvery { economy.getBalance(any(), "vault", "coins") } returns EconomyBalanceResult.Success(
-            CurrencyAmount.ofMinorUnits(450),
-        )
 
-        val pipeline = pipeline(storage, keyService, economy = economy)
+        val pipeline = pipeline(storage, keyService, economy = economy, dispatcher = dispatcher)
         val crate = baseCrate(requiredKeys = 1).copy(
-            costs = listOf(
-                CrateCost.CurrencyCost(provider = "vault", currency = "coins", amount = CurrencyAmount.ofMinorUnits(100)),
-            ),
+            costs = listOf(CrateCost.CurrencyCost(amount = java.math.BigDecimal("1.00"))),
         )
         val max = pipeline.maxAffordable(player, crate, cap = 100)
         assertEquals(4, max)
@@ -179,8 +172,8 @@ class OpeningPipelineSpecTest {
     private fun pipeline(
         storage: StorageService,
         keyService: KeyService,
-        economy: SlateEconomyService? = null,
-        dispatcher: FakeDispatcher = FakeDispatcher(),
+        economy: FakeVaultEconomy? = null,
+        dispatcher: so.alaz.taffy.platform.Dispatcher = FakeDispatcher(),
     ): OpeningPipeline {
         return OpeningPipeline(
             keyService = keyService,
@@ -189,7 +182,7 @@ class OpeningPipelineSpecTest {
             storageService = storage,
             dispatcher = dispatcher,
             crateEligibilityService = CrateEligibilityService(),
-            economyService = economy,
+            economy = { economy },
         )
     }
 

@@ -101,26 +101,6 @@ class ConfigManager(
         )
     }
 
-    private fun parseCurrencyConfig(yaml: YamlConfiguration): CurrencyConfig {
-        return CurrencyConfig(
-            defaultProvider = yaml.getString("currency.default-provider", "auto").orEmpty(),
-            defaultCurrency = yaml.getString("currency.default-currency", "money").orEmpty(),
-            vaultEnabled = yaml.getBoolean("currency.vault.enabled", true),
-            vaultCurrencyId = yaml.getString("currency.vault.currency-id", "money").orEmpty(),
-            vaultCurrencyName = yaml.getString("currency.vault.currency-name", "Money").orEmpty(),
-            vaultCurrencySymbol = yaml.getString("currency.vault.currency-symbol"),
-            vaultDecimals = yaml.getInt("currency.vault.decimals", 2),
-            format = CurrencyFormatConfig(
-                standard = yaml.getString("currency.format.standard", "us").orEmpty(),
-                symbolPlacement = yaml.getString("currency.format.symbol-placement", "prefix").orEmpty(),
-                useGrouping = yaml.getBoolean("currency.format.use-grouping", true),
-                minFractionDigits = yaml.getInt("currency.format.min-fraction-digits", 2),
-                maxFractionDigits = yaml.getInt("currency.format.max-fraction-digits", 2),
-                defaultSymbol = yaml.getString("currency.format.default-symbol", "$").orEmpty(),
-                customPattern = yaml.getString("currency.format.custom.pattern"),
-                customDecimalSeparator = yaml.getString("currency.format.custom.decimal-separator", ".").orEmpty(),
-                customGroupingSeparator = yaml.getString("currency.format.custom.grouping-separator", ",").orEmpty(),
-            ),
-        )
-    }
+    private fun parseCurrencyConfig(yaml: YamlConfiguration): CurrencyConfig =
+        CurrencyConfig(vaultEnabled = yaml.getBoolean("currency.vault.enabled", true))
 }
