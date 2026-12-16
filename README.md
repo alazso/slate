@@ -36,6 +36,14 @@ Build outputs:
 
 The jar does not bundle HikariCP or the SQLite, PostgreSQL, MySQL and MariaDB JDBC drivers. Paper downloads them from its Maven Central mirror into the server's `libraries` folder the first time it loads Slate, so that first start needs internet access.
 
+## Releases
+
+Pushing a tag `v<version>` runs the Release workflow (`.github/workflows/release.yml`). It fails when the tag differs from `version` in `gradle.properties` or that version ends in `-SNAPSHOT`, and does nothing when the GitHub Release of the tag already exists. Otherwise it runs `./gradlew build`, checks the jar contents and creates a GitHub Release titled `Slate <version>` with `slate-<version>.jar` attached. 0.x versions and versions with a pre-release suffix such as `1.0.0-beta.1` are marked as pre-releases.
+
+The release notes are the section of `CHANGELOG.md` headed `## [<version>]`. Before tagging, rename `## [Unreleased]` to `## [<version>] - <YYYY-MM-DD>`; a tag without that section fails before the build.
+
+Running the workflow by hand with `dry_run` on (the default) resolves the version, builds and uploads the jar and the release notes as a workflow artifact without creating a release, and warns instead of failing when the CHANGELOG section is missing. With `dry_run` off it creates the release of the tag `v<version>`, which must point at the commit the run is on.
+
 ## Local server smoke tests
 
 ```powershell
