@@ -103,6 +103,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An item plugin that is still loading its items when Slate enables or reloads is named on one line with the crates that use it. When Nexo, ItemsAdder, Oraxen, CraftEngine, HeadDatabase or MMOItems finishes loading or reloading its items, Slate checks the items of the crates that use it again on the global region thread, logs the items that are still not built, and redraws the open previews of those crates.
 - `/slate key give --physical` for a crate whose key item plugin is still loading its items holds the give in memory and says so, also for an offline target, and gives the keys once the plugin has loaded its items and the player is online, so a console give run while the server starts arrives when the player joins. A physical give to an offline target whose key item plugin is not loading its items is still refused. A held give that is still held when Slate disables, or whose crate is no longer loaded, is logged as a warning that names the player, the crate, the amount and the command that gives the keys again.
 - A custom reward item that is not built when its prize is delivered is reported with the item, the reason and the prize, and the prize stays pending.
+- Left-clicking an anchored crate whose preview menu is off, or does not open, sends the player the chat preview `/crates preview` sends, in place of a message that the left-click preview isn't available yet.
+- The crate manager's Create Crate tile reads `Prompts for an id, then creates a crate with one default reward.`
 
 ### Removed
 
@@ -121,6 +123,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AdminActions.BackupResult.SqliteOnly` and `AdminActions.BackupResult.DatabaseMissing`, replaced by `AdminActions.BackupResult.ServerDatabase`, which names the database server, and `AdminActions.backup()`, replaced by the suspending `AdminActions.backup(storage: TaffyStorage)`.
 - `ExposedStorage`, `DatabaseFactory`, `DatabaseFactoryResult`, `MigrationRunner`, the `so.alaz.slate.storage.Dialect` class and the table objects under `so.alaz.slate.storage.tables`, with the bundled Exposed library. `SlatePlugin.storageService` is a `TaffyStorage`, which implements `StorageService`.
 - `ItemProvider`, `ItemProviderRegistry`, `VanillaItemProvider`, `ReflectionItemProvider` and its Nexo, CraftEngine, Oraxen, ItemsAdder and MMOItems objects, and `PhysicalKeyProvider` with `PhysicalKeyProviderRegistry` and its objects under `so.alaz.slate.key.providers`. `ItemBuildRequest.provider` and `itemId` and `PrizeItem.adapter` and `itemId` are replaced by `customItem`, a `CustomItemReference`.
+- `/sla anchor scan` and `/sla anchor repair`, with the permissions `slate.admin.anchor.scan` and `slate.admin.anchor.repair`, from `COMMANDS.md`, which listed them as not implemented. Slate does not register these commands or check these permissions.
+- The message `messages.chat.common.not_implemented`.
 
 ### Fixed
 

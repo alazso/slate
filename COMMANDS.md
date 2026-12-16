@@ -41,9 +41,7 @@ This document describes all currently registered command paths, flags, and permi
 | `/sla anchor remove` | `slate.admin.anchor.remove` | Player-only command; removes anchor at targeted block. |
 | `/sla anchor list` | `slate.admin.anchor.list` | Lists configured anchors (truncated output). |
 | `/sla anchor tp <crate>` | `slate.admin.anchor.tp` | Player-only command; teleports to the first stored anchor for the crate. |
-| `/sla anchor scan` | `slate.admin.anchor.scan` | Stub; not implemented yet. |
 | `/sla anchor refresh` | `slate.admin.anchor.refresh` | Rebuilds the in-memory anchor cache from storage. |
-| `/sla anchor repair` | `slate.admin.anchor.repair` | Stub; not implemented yet. |
 
 ### Probability: Crate Commands
 
@@ -210,9 +208,7 @@ This is the current permission key set defined in `SlatePermissions`.
 | `slate.admin.anchor.remove` |
 | `slate.admin.anchor.list` |
 | `slate.admin.anchor.tp` |
-| `slate.admin.anchor.scan` |
 | `slate.admin.anchor.refresh` |
-| `slate.admin.anchor.repair` |
 | `slate.admin.debug.item` |
 | `slate.admin.debug.crate` |
 | `slate.admin.debug.player` |

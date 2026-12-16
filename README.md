@@ -15,10 +15,9 @@ Modern crate plugin foundation for Paper 26.1+.
 
 ## Supported platforms
 
-- Paper 26.1+
-- Purpur 26.1+
-- Folia 26.1+
-- Java 25+
+- Paper and Purpur 26.1.2 build 66 or newer
+- Folia 26.3 build 8 or newer
+- Java 25
 
 ## Build
 

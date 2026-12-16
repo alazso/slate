@@ -27,6 +27,7 @@ import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.opening.OpeningResult
 import so.alaz.slate.command.sub.CommandMessages
+import so.alaz.slate.command.sub.PreviewCommand
 import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.Dispatcher
@@ -170,7 +171,8 @@ class CrateInteractListener(
     /**
      * Opens the preview of [crate] for [player] when [CommandMessages.checkPreview] allows it, and otherwise tells
      * [player] why not. The permissions and the eligibility are read in one task on the player's thread, which also
-     * sends the refusal.
+     * sends the refusal. When the crate's preview menu is off or does not open, [player] gets the chat preview
+     * `/crates preview` sends.
      */
     private suspend fun openPreviewForLeftClick(player: Player, crate: CrateDefinition) {
         val eligibilityService = SlateAPI.crateEligibilityService()
@@ -190,7 +192,7 @@ class CrateInteractListener(
             if (opened) return
         }
         dispatcher.runForPlayer(player) {
-            CommandMessages.chat(player, MessageKeys.COMMON_NOT_IMPLEMENTED, mapOf("feature" to "left-click preview GUI"))
+            PreviewCommand.sendChatPreview(player, crate)
         }
     }
 

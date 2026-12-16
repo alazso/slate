@@ -6,7 +6,6 @@ object MessageKeys {
     const val COMMON_UNKNOWN_CRATE = "messages.chat.common.unknown_crate"
     const val COMMON_UNKNOWN_REWARD = "messages.chat.common.unknown_reward"
     const val COMMON_UNKNOWN_TIER = "messages.chat.common.unknown_tier"
-    const val COMMON_NOT_IMPLEMENTED = "messages.chat.common.not_implemented"
 
     const val OPEN_ATTEMPT = "messages.chat.open.attempt"
     const val OPEN_RESULT = "messages.chat.open.result"

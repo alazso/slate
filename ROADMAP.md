@@ -30,7 +30,6 @@ This roadmap tracks the current repository state. Treat it as a living planning 
 
 ### Command Surface And Admin Operations
 
-- Implement or remove remaining visible stubs: `/crates menu`, `/sla anchor scan`, and `/sla anchor repair`.
 - Add an admin crate dry-run workflow such as `/sla crate dryrun <crate> <player> [amount]` that reports whether the player can open, keys available/required, cooldown, world/permission status, Vault cost, inventory or pending-delivery mode, possible reward pool, excluded rewards, and estimated delivery path.
 - Add safe reload modes: `/sla reload config`, `crates`, `messages`, `displays`, and `all`, plus `/sla reload --check` preflight output for config validity, crate validity counts, invalid crate files, and last-known-good behavior.
 - Add admin crate import/export tooling: `/sla crate export <crate>`, `/sla crate import <file>`, `/sla crate clone <crate> <newId>`, and `/sla crate diff <crate> <file>`.

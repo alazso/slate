@@ -6,7 +6,6 @@ messages:
       unknown_crate: "<red>I couldn't find a crate named '{crate}'.</red>"
       unknown_reward: "<red>I couldn't find a reward named '{reward}'.</red>"
       unknown_tier: "<red>I couldn't find a tier named '{tier}'.</red>"
-      not_implemented: "<yellow>{feature} isn't available yet.</yellow>"
 
     help:
       value: "<gray>Use /slate help [page] to view available commands.</gray>"
@@ -500,7 +499,7 @@ messages:
         lore: "<gray>ID:</gray> <yellow>{id}</yellow>\n<gray>State:</gray> <yellow>{state}</yellow>\n<gray>Rewards:</gray> <yellow>{rewards}</yellow>\n<dark_gray>Left-click: edit | Right-click: clone | Shift-Right-click: delete</dark_gray>"
       create:
         name: "<green>Create Crate</green>"
-        lore: "<gray>Prompts for an id, then writes a stub.</gray>"
+        lore: "<gray>Prompts for an id, then creates a crate with one default reward.</gray>"
       validate:
         name: "<aqua>Validate All</aqua>"
         lore: "<gray>Runs validation across every loaded crate.</gray>"

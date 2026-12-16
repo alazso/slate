@@ -43,7 +43,10 @@ import so.alaz.slate.crate.CrateType
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.anchor.AnchorService
+import so.alaz.slate.gui.GuiService
 import so.alaz.slate.key.KeyService
+import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.opening.OpenService
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.crate.Prize
@@ -510,6 +513,59 @@ class CrateInteractListenerTest {
             io.mockk.verify(exactly = 1) { crateEligibility.canPreview(player, crate) }
             assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags())
             testScheduler.runCurrent()
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a left click on a crate whose preview menu is off sends the chat preview`() = runTest {
+        val anchorService = mockk<AnchorService>(relaxed = true)
+        val listener = CrateInteractListener(this, mockk(relaxed = true), mockk(relaxed = true), anchorService, FakeDispatcher())
+
+        val world = mockk<World>()
+        every { world.key } returns NamespacedKey.minecraft("world")
+        val location = Location(world, 12.0, 64.0, 12.0)
+        val block = mockk<Block>()
+        every { block.location } returns location
+
+        val player = onlinePlayer()
+        every { player.hasPermission(any<String>()) } returns true
+        val event = mockk<PlayerInteractEvent>(relaxed = true)
+        every { event.hand } returns EquipmentSlot.HAND
+        every { event.action } returns Action.LEFT_CLICK_BLOCK
+        every { event.clickedBlock } returns block
+        every { event.item } returns null
+        every { event.player } returns player
+
+        val crate = CrateDefinition(
+            id = "demo",
+            name = "Demo",
+            interaction = CrateInteractionConfig(leftClickAction = CrateLeftClickAction.OPEN_PREVIEW),
+            preview = so.alaz.slate.crate.CratePreviewConfig(enabled = false),
+            keyDefinition = KeyDefinition("Key", emptyList(), Material.TRIPWIRE_HOOK, emptyList(), null, KeyProvider.Vanilla, null, false),
+            prizes = emptyList(),
+        )
+        val crateManager = mockk<CrateManager>(relaxed = true)
+        val crateEligibility = mockk<CrateEligibilityService>()
+        val messages = mockk<SlateMessages>(relaxed = true)
+        val guiService = mockk<GuiService>(relaxed = true)
+        mockkObject(SlateAPI)
+        every { SlateAPI.crateManager() } returns crateManager
+        every { SlateAPI.crateEligibilityService() } returns crateEligibility
+        every { SlateAPI.guiService() } returns guiService
+        every { SlateAPI.messages() } returns messages
+        every { crateManager.byId("demo") } returns crate
+        every { anchorService.crateIdAtCached(location) } returns "demo"
+        every { crateEligibility.canPreview(player, crate) } returns so.alaz.slate.crate.CrateOpenEligibility(true)
+
+        try {
+            listener.onInteract(event)
+            testScheduler.runCurrent()
+
+            coVerify(exactly = 0) { guiService.openGui(any(), any()) }
+            io.mockk.verify(exactly = 1) { messages.send(player, MessageKeys.PREVIEW_HEADER, any()) }
+            io.mockk.verify(exactly = 1) { messages.send(player, MessageKeys.PREVIEW_TIERS, any()) }
         } finally {
             unmockkObject(SlateAPI)
         }
