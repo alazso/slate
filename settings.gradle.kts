@@ -1,8 +1,15 @@
 pluginManagement {
     repositories {
+        exclusiveContent {
+            forRepositories(maven("https://repo.alaz.so/releases"))
+            filter { includeGroupAndSubgroups("so.alaz.taffy") }
+        }
         gradlePluginPortal()
-        maven("https://repo.papermc.io/repository/maven-public/")
     }
+}
+
+plugins {
+    id("so.alaz.taffy.settings") version "0.4.21"
 }
 
 rootProject.name = "slate"

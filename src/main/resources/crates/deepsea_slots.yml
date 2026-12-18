@@ -1,6 +1,6 @@
 # Slot-machine demo crate — ocean / treasure theme.
 id: deepsea_slots
-crate-version: 1
+config-version: 1
 state: active
 language: en
 name: <gradient:#0284c7:#2dd4bf><bold>Deepsea Slots</bold></gradient>
@@ -13,8 +13,7 @@ allowedWorlds:
 
 requirements:
   permissions:
-    open:
-      - slate.crate.deepsea_slots.open
+    open: []
     preview: []
     list: []
   regions:
@@ -31,6 +30,11 @@ animation:
   reveal-tail-ticks: 10
   sound-tick: BLOCK_BUBBLE_COLUMN_WHIRLPOOL_AMBIENT
   sound-reveal: ENTITY_DOLPHIN_PLAY
+  sound-tick-volume: 0.8
+  sound-tick-pitch: 0.8
+  sound-tick-pitch-rise: 0.8
+  sound-reveal-volume: 1.0
+  sound-reveal-pitch: 1.0
   skip-permission: slate.animation.skip
   decoy-count: 20
 

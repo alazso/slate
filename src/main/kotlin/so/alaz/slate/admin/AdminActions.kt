@@ -1,16 +1,23 @@
 package so.alaz.slate.admin
 
-import java.nio.file.Files
 import java.nio.file.Path
-import java.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 import so.alaz.slate.api.SlateAPI
-import so.alaz.slate.config.DatabaseType
 import so.alaz.slate.crate.ReloadFileStatus
 import so.alaz.slate.crate.ReloadSummary
+import so.alaz.slate.crate.anchor.AnchorService
+import so.alaz.slate.display.DisplayService
+import so.alaz.slate.item.SlateCustomItems
 import so.alaz.slate.probability.ProbabilityVariableService
+import so.alaz.slate.storage.RestoreResult
+import so.alaz.slate.storage.TaffyStorage
+import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.storage.Dialect
 
 /**
- * Reusable admin operations shared by `/sla reload`, `/sla backup`, and the admin GUI buttons.
+ * Reusable admin operations shared by `/slate reload`, `/slate backup`, `/slate restore` and the admin GUI buttons.
  *
  * Extracting this keeps the chat commands and the GUI panel as two thin frontends over the same
  * logic instead of duplicating procedure inside click handlers.
@@ -24,9 +31,12 @@ object AdminActions {
         val retained: Int,
     )
 
+    /** The label of the copies [backup] takes, as Taffy writes it into their file names. */
+    const val BACKUP_LABEL = "admin"
+
     sealed class BackupResult {
-        data object SqliteOnly : BackupResult()
-        data object DatabaseMissing : BackupResult()
+        /** Storage runs on a server of [database], which Slate does not copy. */
+        data class ServerDatabase(val database: String) : BackupResult()
         data class Created(val file: Path) : BackupResult()
         data class Failed(val error: Throwable) : BackupResult()
     }
@@ -37,8 +47,26 @@ object AdminActions {
         val debug: Boolean,
     )
 
+    /**
+     * Runs [reload] on the global region thread through [globalDispatcher] and returns its result. Taffy detects the
+     * custom item plugins and WorldGuard on that thread, and the crate items are checked after the detection, so the
+     * whole reload runs there, also when it is asked for from a player's region thread or a coroutine. A coroutine whose
+     * reload the global region thread does not take, because Slate is disabling, is cancelled.
+     */
+    suspend fun reloadOnGlobalThread(globalDispatcher: CoroutineDispatcher): ReloadResult =
+        withContext(globalDispatcher) { reload() }
+
+    /**
+     * Reloads `config.yml`, detects the custom item plugins again through [SlateCustomItems.detect] and WorldGuard
+     * through [so.alaz.slate.SlatePlugin.detectRegions], then reloads the crates, the probability variables, the
+     * messages and the crate displays, clears the placeholder cache, and gives the held physical key gives whose item
+     * plugin has loaded its items. Call on the global region thread, as [reloadOnGlobalThread] does.
+     */
     fun reload(): ReloadResult {
         val configResult = SlateAPI.configManager()?.reload()
+        configResult?.errors?.forEach(LogUtil::validationError)
+        SlateAPI.plugin()?.detectCustomItems()
+        SlateAPI.plugin()?.detectRegions()
         val summary = SlateAPI.crateManager()?.reload()
             ?: return ReloadResult(
                 success = false,
@@ -48,8 +76,10 @@ object AdminActions {
                 retained = 0,
             )
         ProbabilityVariableService.clearCache()
-        SlateAPI.messageService()?.reload(SlateAPI.configManager()?.current?.language ?: "en")
+        SlateAPI.messages()?.reload()
         SlateAPI.displayService()?.reloadDisplays()
+        SlateAPI.plugin()?.clearPlaceholderCache()
+        SlateAPI.plugin()?.deliverHeldKeyGives()
         val failedFiles = summary.fileOutcomes
             .filterValues { it.status == ReloadFileStatus.FAILED }
             .keys
@@ -64,19 +94,72 @@ object AdminActions {
         )
     }
 
-    fun backup(): BackupResult {
-        val plugin = SlateAPI.plugin() ?: return BackupResult.Failed(IllegalStateException("plugin not initialized"))
-        val cfg = SlateAPI.configManager()?.current ?: return BackupResult.Failed(IllegalStateException("config not initialized"))
-        if (cfg.database.type != DatabaseType.SQLITE) return BackupResult.SqliteOnly
-        val db = plugin.dataFolder.toPath().resolve("slate.db")
-        if (!Files.exists(db)) return BackupResult.DatabaseMissing
-        return runCatching {
-            val dir = plugin.dataFolder.toPath().resolve("backups")
-            Files.createDirectories(dir)
-            val target = dir.resolve("slate-${Instant.now().epochSecond}.db.bak")
-            Files.copy(db, target)
-            BackupResult.Created(target)
-        }.getOrElse { BackupResult.Failed(it) }
+    /**
+     * Copies the SQLite database of [storage] into its backup folder with [TaffyStorage.backup], under [BACKUP_LABEL].
+     * A failure is logged with its stack trace and reported.
+     */
+    suspend fun backup(storage: TaffyStorage): BackupResult {
+        if (storage.dialect != Dialect.SQLITE) return BackupResult.ServerDatabase(storage.databaseName)
+        return try {
+            BackupResult.Created(storage.backup(BACKUP_LABEL))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            LogUtil.error("storage", "Could not back up the SQLite database", failure)
+            BackupResult.Failed(failure)
+        }
+    }
+
+    /**
+     * Restores the SQLite database of [storage] from [backup] with [TaffyStorage.restore] and logs the outcome. Once
+     * storage runs again, it reads the crate anchors into [anchors] and rebuilds the crate displays of [displays], so
+     * both match the database storage runs on.
+     *
+     * @param started called as [TaffyStorage.restore] calls it, once the restore has begun
+     * @throws IllegalStateException if [storage] runs on MySQL, MariaDB or PostgreSQL
+     */
+    suspend fun restore(
+        storage: TaffyStorage,
+        backup: Path,
+        anchors: AnchorService?,
+        displays: DisplayService?,
+        started: () -> Unit = {},
+    ): RestoreResult {
+        val result = storage.restore(backup, started)
+        val restored = "${TaffyStorage.BACKUP_FOLDER}/${backup.fileName}"
+        when (result) {
+            is RestoreResult.Restored -> LogUtil.info(
+                "Restored the database from $restored. The database it replaced is in " +
+                    "${TaffyStorage.BACKUP_FOLDER}/${result.previous.fileName}.",
+            )
+            is RestoreResult.Busy -> Unit
+            is RestoreResult.NotRestored -> LogUtil.error(
+                "storage",
+                "Did not restore the database from $restored. Slate runs on the database as it was.",
+                result.failure,
+            )
+            is RestoreResult.Stopped -> LogUtil.error(
+                "storage",
+                "Did not restore the database from $restored, and Slate's storage is not running. The database as " +
+                    "it was before the restore is the newest ${TaffyStorage.BACKUP_FOLDER}/manual-" +
+                    "${TaffyStorage.PRE_RESTORE_LABEL}-<time>.db file. Restart the server.",
+                result.failure,
+            )
+        }
+        if (result is RestoreResult.Restored || result is RestoreResult.NotRestored) refresh(anchors, displays)
+        return result
+    }
+
+    private suspend fun refresh(anchors: AnchorService?, displays: DisplayService?) {
+        try {
+            anchors?.warmCache()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            LogUtil.error("storage", "Could not read the crate anchors after the restore", failure)
+            return
+        }
+        displays?.reloadDisplays()
     }
 
     fun health(): HealthReport {

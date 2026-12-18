@@ -1,6 +1,7 @@
 package so.alaz.slate.gui.editor
 
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import org.bukkit.Bukkit
 import org.bukkit.Material
@@ -9,20 +10,22 @@ import org.bukkit.event.inventory.ClickType
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
-import so.alaz.slate.command.sub.CommandTargetResolver
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.CommandHelpers
 
 /**
- * Admin Key Manager — GUI-REFACTOR.md §12.
+ * Admin Key Manager.
  *
- *   - Slot 10: player selector (chat prompt for name, resolved via CommandTargetResolver)
+ *   - Slot 10: player selector (chat prompt for a name or UUID, resolved through Taffy's CommandHelpers.target)
  *   - Slot 12: crate selector (left-click cycles forwards, right-click cycles backwards)
  *   - Slots 19/21/23/25: give/take/set/clear actions (chat prompt amount; clear is shift-click)
  *   - Slot 31: live balance for the selected player+crate
@@ -33,7 +36,7 @@ import so.alaz.slate.message.MessageKeys
 class KeyManagerGui(
     private val backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() },
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_KEY_MANAGER_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_KEY_MANAGER_TITLE),
     rows = 5,
 ) {
     private var selectedPlayerId: UUID? = null
@@ -101,15 +104,15 @@ class KeyManagerGui(
             }
         }
         return StaticSlot(item) { context ->
-            val raw = EditorPromptSupport.prompt(context, "Enter player name to manage.", SlateAPI.messageService())
+            val raw = EditorPromptSupport.prompt(context, "Enter player name to manage.")
                 ?: return@StaticSlot
-            val uuid = CommandTargetResolver.resolveUuid(raw.trim())
-            if (uuid == null) {
+            val target = CommandHelpers.target(Bukkit.getServer(), raw.trim())
+            if (target == null) {
                 GuiSounds.denied(context.player)
                 CommandMessages.chat(context.player, MessageKeys.KEYS_PLAYER_NOT_FOUND)
             } else {
-                selectedPlayerId = uuid
-                selectedPlayerName = Bukkit.getOfflinePlayer(uuid).name ?: raw.trim()
+                selectedPlayerId = target.uniqueId
+                selectedPlayerName = target.name ?: raw.trim()
                 GuiSounds.click(context.player)
             }
         }
@@ -160,7 +163,6 @@ class KeyManagerGui(
                 val raw = EditorPromptSupport.prompt(
                     context,
                     "Enter ${kind.label.lowercase()} amount for $crateId.",
-                    SlateAPI.messageService(),
                 ) ?: return
                 raw.trim().toIntOrNull() ?: run {
                     GuiSounds.denied(context.player)
@@ -170,7 +172,6 @@ class KeyManagerGui(
             }
         }
 
-        val scheduler = SlateAPI.scheduler() ?: return
         scope.launch {
             val result = runCatching {
                 when (kind) {
@@ -179,9 +180,19 @@ class KeyManagerGui(
                     MutationKind.SET -> keyService.setVirtualKeys(playerId, crateId, amount)
                     MutationKind.CLEAR -> keyService.setVirtualKeys(playerId, crateId, 0)
                 }
+            }.onFailure {
+                if (it !is CancellationException) {
+                    LogUtil.error("storage", "Failed to ${kind.label.lowercase()} virtual keys of crate $crateId", it)
+                }
             }
-            val finalAmount = runCatching { keyService.getVirtualKeys(playerId, crateId) }.getOrDefault(0)
-            rebuildAndRefresh(context.player, scheduler, context.session.inventory)
+            val finalAmount = runCatching { keyService.getVirtualKeys(playerId, crateId) }
+                .onFailure {
+                    if (it !is CancellationException) {
+                        LogUtil.error("storage", "Failed to read virtual keys of crate $crateId", it)
+                    }
+                }
+                .getOrDefault(0)
+            rebuildAndRefresh(context.player, context.session.inventory)
             CommandMessages.dispatchForSender(context.player) {
                 result.onSuccess {
                     GuiSounds.success(context.player)

@@ -6,7 +6,6 @@ object MessageKeys {
     const val COMMON_UNKNOWN_CRATE = "messages.chat.common.unknown_crate"
     const val COMMON_UNKNOWN_REWARD = "messages.chat.common.unknown_reward"
     const val COMMON_UNKNOWN_TIER = "messages.chat.common.unknown_tier"
-    const val COMMON_NOT_IMPLEMENTED = "messages.chat.common.not_implemented"
 
     const val OPEN_ATTEMPT = "messages.chat.open.attempt"
     const val OPEN_RESULT = "messages.chat.open.result"
@@ -28,6 +27,8 @@ object MessageKeys {
     const val OPEN_FAILED_REASON_CANCELLED_BY_EVENT = "messages.chat.open.failed_reasons.cancelled_by_event"
     const val OPEN_FAILED_REASON_DELIVERY_FAILED = "messages.chat.open.failed_reasons.delivery_failed"
     const val OPEN_FAILED_REASON_INSUFFICIENT_KEYS = "messages.chat.open.failed_reasons.insufficient_keys"
+    const val OPEN_FAILED_REASON_PLAYER_UNAVAILABLE = "messages.chat.open.failed_reasons.player_unavailable"
+    const val OPEN_FAILED_REASON_PAYMENT_FAILED = "messages.chat.open.failed_reasons.payment_failed"
 
     const val CLAIM_PROCESSING = "messages.chat.claim.processing"
     const val CLAIM_RESULT = "messages.chat.claim.result"
@@ -79,21 +80,27 @@ object MessageKeys {
     const val CRATES_PITY_EMPTY = "messages.chat.crates.pity_empty"
 
     const val RELOAD_COMPLETE = "messages.chat.reload.complete"
+    const val RELOAD_FAILED = "messages.chat.reload.failed"
     const val ADMIN_PITY_UNKNOWN_PLAYER = "messages.chat.admin_pity.unknown_player"
     const val ADMIN_PITY_GET_RESULT = "messages.chat.admin_pity.get_result"
     const val ADMIN_PITY_RESET_RESULT = "messages.chat.admin_pity.reset_result"
-    const val BACKUP_SQLITE_ONLY = "messages.chat.backup.sqlite_only"
-    const val BACKUP_DB_MISSING = "messages.chat.backup.db_missing"
+    const val BACKUP_SERVER_DATABASE = "messages.chat.backup.server_database"
     const val BACKUP_CREATED = "messages.chat.backup.created"
-    const val RESTORE_SQLITE_ONLY = "messages.chat.restore.sqlite_only"
+    const val BACKUP_FAILED = "messages.chat.backup.failed"
+    const val RESTORE_SERVER_DATABASE = "messages.chat.restore.server_database"
+    const val RESTORE_OUTSIDE_BACKUPS = "messages.chat.restore.outside_backups"
+    const val RESTORE_NOT_A_BACKUP = "messages.chat.restore.not_a_backup"
     const val RESTORE_BACKUP_MISSING = "messages.chat.restore.backup_missing"
-    const val RESTORE_COMPLETE = "messages.chat.restore.complete"
-    const val MIGRATE_DRY_RUN = "messages.chat.migrate.dry_run"
+    const val RESTORE_NOT_SQLITE = "messages.chat.restore.not_sqlite"
+    const val RESTORE_STARTED = "messages.chat.restore.started"
+    const val RESTORE_RESTORED = "messages.chat.restore.restored"
+    const val RESTORE_BUSY = "messages.chat.restore.busy"
+    const val RESTORE_NOT_RESTORED = "messages.chat.restore.not_restored"
+    const val RESTORE_STOPPED = "messages.chat.restore.stopped"
     const val AUDIT_LOADING = "messages.chat.audit.loading"
     const val AUDIT_EMPTY = "messages.chat.audit.empty"
     const val AUDIT_HEADER = "messages.chat.audit.header"
     const val AUDIT_ROW = "messages.chat.audit.row"
-    const val SESSION_SUMMARY = "messages.chat.session.summary"
 
     const val HEALTH_SUMMARY = "messages.chat.health.summary"
     const val VERSION = "messages.chat.version.value"
@@ -103,6 +110,12 @@ object MessageKeys {
     const val HELP_FOOTER = "messages.chat.help.footer"
     const val HELP_EMPTY = "messages.chat.help.empty"
     const val HELP_PAGE_INVALID = "messages.chat.help.page_invalid"
+
+    /**
+     * The start of the key of a command's description in `/slate help`: the key is this prefix followed by the
+     * literal names along the command's path below `/slate`, joined by dots, such as `key.give`.
+     */
+    const val HELP_COMMAND_PREFIX = "messages.chat.help.commands."
 
     const val CRATE_CHANCES_HEADER = "messages.chat.crate.chances_header"
     const val CRATE_CHANCES_EMPTY = "messages.chat.crate.chances_empty"
@@ -153,8 +166,13 @@ object MessageKeys {
     const val DEBUG_HELDITEM_HEADER = "messages.chat.debug.helditem_header"
     const val DEBUG_KEY_EMPTY = "messages.chat.debug.key_empty"
     const val DEBUG_DATABASE_SUMMARY = "messages.chat.debug.database_summary"
+    const val DEBUG_STORAGE_HEADER = "messages.chat.debug.storage_header"
+    const val DEBUG_STORAGE_LINE = "messages.chat.debug.storage_line"
     const val DEBUG_SCHEDULER_SUMMARY = "messages.chat.debug.scheduler_summary"
     const val DEBUG_INTEGRATIONS_SUMMARY = "messages.chat.debug.integrations_summary"
+    const val DEBUG_INTEGRATIONS_LINE = "messages.chat.debug.integrations_line"
+    const val DEBUG_METRICS_HEADER = "messages.chat.debug.metrics_header"
+    const val DEBUG_METRICS_LINE = "messages.chat.debug.metrics_line"
     const val DEBUG_DUMP_HEADER = "messages.chat.debug.dump_header"
     const val DEBUG_DUMP_LINE = "messages.chat.debug.dump_line"
     const val DEBUG_CRATES_HEADER = "messages.chat.debug.crates_header"
@@ -177,22 +195,6 @@ object MessageKeys {
 
     const val KEYS_VIRTUAL_RECEIVED = "messages.chat.keys.virtual_received"
 
-    const val CURRENCY_UNKNOWN_PROVIDER = "messages.chat.currency.unknown_provider"
-    const val CURRENCY_UNKNOWN_CURRENCY = "messages.chat.currency.unknown_currency"
-    const val CURRENCY_INVALID_AMOUNT = "messages.chat.currency.invalid_amount"
-    const val CURRENCY_INVALID_TARGET = "messages.chat.currency.invalid_target"
-    const val CURRENCY_BALANCE_RESULT = "messages.chat.currency.balance_result"
-    const val CURRENCY_GIVE_SUCCESS = "messages.chat.currency.give_success"
-    const val CURRENCY_TAKE_SUCCESS = "messages.chat.currency.take_success"
-    const val CURRENCY_SET_SUCCESS = "messages.chat.currency.set_success"
-    const val CURRENCY_INSUFFICIENT_FUNDS = "messages.chat.currency.insufficient_funds"
-    const val CURRENCY_PROVIDER_UNAVAILABLE = "messages.chat.currency.provider_unavailable"
-    const val CURRENCY_TRANSACTION_FAILED = "messages.chat.currency.transaction_failed"
-    const val CURRENCY_HISTORY_EMPTY = "messages.chat.currency.history_empty"
-    const val CURRENCY_HISTORY_LINE = "messages.chat.currency.history_line"
-    const val CURRENCY_PROVIDER_LIST = "messages.chat.currency.provider_list"
-    const val CURRENCY_LIST = "messages.chat.currency.currency_list"
-
     // ---- GUI: common controls --------------------------------------------------------------
     const val GUI_CONTROL_BACK_NAME = "messages.gui.common.back.name"
     const val GUI_CONTROL_BACK_LORE = "messages.gui.common.back.lore"
@@ -205,6 +207,8 @@ object MessageKeys {
     const val GUI_CONTROL_PAGE_INDICATOR_NAME = "messages.gui.common.page_indicator.name"
     const val GUI_CONTROL_PAGE_INDICATOR_LORE = "messages.gui.common.page_indicator.lore"
     const val GUI_COMMON_NO_DATA = "messages.gui.common.no_data"
+    const val GUI_COMMON_MISSING_ITEM_NAME = "messages.gui.common.missing_item.name"
+    const val GUI_COMMON_MISSING_ITEM_LORE = "messages.gui.common.missing_item.lore"
     const val GUI_COMMON_DENIED_HOTBAR = "messages.gui.common.denied_hotbar"
 
     // ---- GUI: main menu --------------------------------------------------------------------
@@ -336,8 +340,6 @@ object MessageKeys {
     const val GUI_ADMIN_CRATE_MANAGER_LORE = "messages.gui.admin.crate_manager.lore"
     const val GUI_ADMIN_KEY_MANAGER_NAME = "messages.gui.admin.key_manager.name"
     const val GUI_ADMIN_KEY_MANAGER_LORE = "messages.gui.admin.key_manager.lore"
-    const val GUI_ADMIN_CURRENCY_MANAGER_NAME = "messages.gui.admin.currency_manager.name"
-    const val GUI_ADMIN_CURRENCY_MANAGER_LORE = "messages.gui.admin.currency_manager.lore"
     const val GUI_ADMIN_ANCHOR_MANAGER_NAME = "messages.gui.admin.anchor_manager.name"
     const val GUI_ADMIN_ANCHOR_MANAGER_LORE = "messages.gui.admin.anchor_manager.lore"
     const val GUI_ADMIN_HEALTH_NAME = "messages.gui.admin.health.name"
@@ -379,28 +381,6 @@ object MessageKeys {
     const val GUI_KEY_MANAGER_BALANCE_NAME = "messages.gui.key_manager.balance.name"
     const val GUI_KEY_MANAGER_BALANCE_LORE = "messages.gui.key_manager.balance.lore"
     const val GUI_KEY_MANAGER_RESULT = "messages.gui.key_manager.result"
-
-    // ---- GUI: admin: currency manager ------------------------------------------------------
-    const val GUI_CURRENCY_MANAGER_TITLE = "messages.gui.currency_manager.title"
-    const val GUI_CURRENCY_MANAGER_PROVIDER_NAME = "messages.gui.currency_manager.provider.name"
-    const val GUI_CURRENCY_MANAGER_PROVIDER_LORE = "messages.gui.currency_manager.provider.lore"
-    const val GUI_CURRENCY_MANAGER_CURRENCY_NAME = "messages.gui.currency_manager.currency.name"
-    const val GUI_CURRENCY_MANAGER_CURRENCY_LORE = "messages.gui.currency_manager.currency.lore"
-    const val GUI_CURRENCY_MANAGER_PLAYER_NAME = "messages.gui.currency_manager.player.name"
-    const val GUI_CURRENCY_MANAGER_PLAYER_LORE = "messages.gui.currency_manager.player.lore"
-    const val GUI_CURRENCY_MANAGER_GIVE_NAME = "messages.gui.currency_manager.give.name"
-    const val GUI_CURRENCY_MANAGER_GIVE_LORE = "messages.gui.currency_manager.give.lore"
-    const val GUI_CURRENCY_MANAGER_TAKE_NAME = "messages.gui.currency_manager.take.name"
-    const val GUI_CURRENCY_MANAGER_TAKE_LORE = "messages.gui.currency_manager.take.lore"
-    const val GUI_CURRENCY_MANAGER_SET_NAME = "messages.gui.currency_manager.set.name"
-    const val GUI_CURRENCY_MANAGER_SET_LORE = "messages.gui.currency_manager.set.lore"
-    const val GUI_CURRENCY_MANAGER_BALANCE_NAME = "messages.gui.currency_manager.balance.name"
-    const val GUI_CURRENCY_MANAGER_BALANCE_LORE = "messages.gui.currency_manager.balance.lore"
-    const val GUI_CURRENCY_MANAGER_RESULT = "messages.gui.currency_manager.result"
-    const val GUI_CURRENCY_MANAGER_NO_PROVIDER_NAME = "messages.gui.currency_manager.no_provider.name"
-    const val GUI_CURRENCY_MANAGER_NO_PROVIDER_LORE = "messages.gui.currency_manager.no_provider.lore"
-    const val GUI_CURRENCY_MANAGER_NO_CURRENCY_NAME = "messages.gui.currency_manager.no_currency.name"
-    const val GUI_CURRENCY_MANAGER_NO_CURRENCY_LORE = "messages.gui.currency_manager.no_currency.lore"
 
     // ---- GUI: admin: anchor manager --------------------------------------------------------
     const val GUI_ANCHOR_MANAGER_TITLE = "messages.gui.anchor_manager.title"
@@ -460,6 +440,10 @@ object MessageKeys {
     const val GUI_EDITOR_SAVE_OK = "messages.gui.editor.save_ok"
     const val GUI_EDITOR_DISCARD_OK = "messages.gui.editor.discard_ok"
 
+    // ---- GUI: key editor -------------------------------------------------------------------
+    const val GUI_KEY_EDITOR_PROVIDER_LORE = "messages.gui.key_editor.provider.lore"
+    const val GUI_KEY_EDITOR_PROVIDER_VANILLA_LORE = "messages.gui.key_editor.provider.vanilla_lore"
+
     // ---- GUI: reward editor ----------------------------------------------------------------
     const val GUI_REWARD_EDITOR_TITLE = "messages.gui.reward_editor.title"
     const val GUI_REWARD_EDITOR_HEADER_NAME = "messages.gui.reward_editor.header.name"
@@ -473,4 +457,7 @@ object MessageKeys {
     const val GUI_REWARD_EDITOR_GRANT_NAME = "messages.gui.reward_editor.grant.name"
     const val GUI_REWARD_EDITOR_GRANT_LORE = "messages.gui.reward_editor.grant.lore"
     const val GUI_REWARD_EDITOR_SAVE_OK = "messages.gui.reward_editor.save_ok"
+
+    // ---- GUI: opening animation ------------------------------------------------------------
+    const val GUI_ANIMATION_TITLE = "messages.gui.animation.title"
 }

@@ -8,22 +8,21 @@ import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import net.kyori.adventure.text.Component
 import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.opening.OpenBatchResult
+import so.alaz.taffy.platform.CommandHelpers
 
 object OpenCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("open")
-            .requires { it.sender.hasPermission(SlatePermissions.PLAYER_OPEN) }
+            .requires(CommandHelpers.permission(SlatePermissions.PLAYER_OPEN))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         execute(context, 1)
                     }
@@ -55,7 +54,7 @@ object OpenCommand {
             CommandMessages.notInitialized(sender)
             return 0
         }
-        if (!player.hasPermission("${SlatePermissions.OPEN_CRATE_PREFIX}$crateId")) {
+        if (!SlatePermissions.mayOpenCrate(player, crateId)) {
             CommandMessages.chat(sender, MessageKeys.OPEN_FORBIDDEN, mapOf("crate" to crateId))
             return 0
         }
@@ -69,14 +68,14 @@ object OpenCommand {
         CommandMessages.chat(sender, MessageKeys.OPEN_ATTEMPT, mapOf("crate" to crateId, "amount" to amount))
         scope.launch {
             val result = openService.openById(player, crateId, amount)
-            withContext(plugin.mainDispatcher) {
+            CommandMessages.dispatchForSender(sender) {
                 when (result) {
                     is OpenBatchResult.MissingCrate -> {
                         CommandMessages.chat(sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to crateId))
                     }
 
                     is OpenBatchResult.Executed -> {
-                        val suffix = result.failure?.let(CommandMessages::openStoppedSuffix).orEmpty()
+                        val suffix = result.failure?.let(CommandMessages::openStoppedSuffix) ?: Component.empty()
                         CommandMessages.chat(
                             sender,
                             MessageKeys.OPEN_RESULT,

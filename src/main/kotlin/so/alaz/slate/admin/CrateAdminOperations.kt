@@ -7,7 +7,9 @@ import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.crate.CrateDefinition
+import so.alaz.slate.crate.CrateFileUpgrades
 import so.alaz.slate.crate.ReloadFileStatus
+import so.alaz.slate.util.LogUtil
 
 /**
  * Reusable crate management primitives shared by `/sla crate ...` and the admin GUI Crate Manager.
@@ -20,6 +22,9 @@ object CrateAdminOperations {
     sealed class Result {
         data class Ok(val id: String) : Result()
         data class AlreadyExists(val id: String) : Result()
+
+        /** [id] is not one a new crate file may take, as [ProbabilityCommandSupport.isAllowedCrateId] decides. */
+        data class DisallowedId(val id: String) : Result()
         data class Missing(val id: String) : Result()
         data class ReloadFailed(val id: String, val reason: String?) : Result()
         data class IoFailed(val id: String, val cause: Throwable) : Result()
@@ -39,10 +44,11 @@ object CrateAdminOperations {
     fun createDefault(crateId: String): Result {
         if (crateId.isBlank()) return Result.IoFailed(crateId, IllegalArgumentException("blank id"))
         val dir = cratesDir() ?: return Result.IoFailed(crateId, IllegalStateException("plugin not initialized"))
+        if (!ProbabilityCommandSupport.isAllowedCrateId(crateId, dir)) return Result.DisallowedId(crateId)
         if (ProbabilityCommandSupport.findCrateFile(crateId) != null) return Result.AlreadyExists(crateId)
         val file = File(dir, "${crateId}.yml")
         val yaml = YamlConfiguration().apply {
-            set("crate-version", 1)
+            set(CrateFileUpgrades.VERSION_KEY, CrateFileUpgrades.CURRENT_VERSION)
             set("name", crateId)
             set("selection.mode", "weighted")
             set("selection.structure", "flat")
@@ -58,12 +64,14 @@ object CrateAdminOperations {
             val ok = summary?.fileOutcomes?.get(file.path)?.status == ReloadFileStatus.UPDATED
             if (!ok) Result.ReloadFailed(crateId, summary?.fileOutcomes?.get(file.path)?.status?.name)
             else Result.Ok(crateId)
-        }.getOrElse { Result.IoFailed(crateId, it) }
+        }.getOrElse { ioFailed("create", crateId, it) }
     }
 
     fun clone(sourceId: String, targetId: String): Result {
         if (targetId.isBlank()) return Result.IoFailed(targetId, IllegalArgumentException("blank id"))
+        val dir = cratesDir() ?: return Result.IoFailed(targetId, IllegalStateException("plugin not initialized"))
         val source = ProbabilityCommandSupport.findCrateFile(sourceId) ?: return Result.Missing(sourceId)
+        if (!ProbabilityCommandSupport.isAllowedCrateId(targetId, dir, source.parentFile)) return Result.DisallowedId(targetId)
         if (ProbabilityCommandSupport.findCrateFile(targetId) != null) return Result.AlreadyExists(targetId)
         val targetFile = File(source.parentFile, "${targetId}.yml")
         return runCatching {
@@ -72,7 +80,7 @@ object CrateAdminOperations {
             val ok = summary?.fileOutcomes?.get(targetFile.path)?.status == ReloadFileStatus.UPDATED
             if (!ok) Result.ReloadFailed(targetId, summary?.fileOutcomes?.get(targetFile.path)?.status?.name)
             else Result.Ok(targetId)
-        }.getOrElse { Result.IoFailed(targetId, it) }
+        }.getOrElse { ioFailed("clone", targetId, it) }
     }
 
     fun delete(crateId: String): Result {
@@ -81,7 +89,12 @@ object CrateAdminOperations {
             if (!file.delete()) return Result.IoFailed(crateId, IllegalStateException("file delete failed"))
             SlateAPI.crateManager()?.reload()
             Result.Ok(crateId)
-        }.getOrElse { Result.IoFailed(crateId, it) }
+        }.getOrElse { ioFailed("delete", crateId, it) }
+    }
+
+    private fun ioFailed(action: String, crateId: String, cause: Throwable): Result {
+        LogUtil.error("editor", "Failed to $action the file of crate $crateId", cause)
+        return Result.IoFailed(crateId, cause)
     }
 
     fun validateAll(): ValidationSummary {

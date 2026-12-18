@@ -1,27 +1,32 @@
 package so.alaz.slate.gui.menu
 
 import kotlinx.coroutines.launch
+import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.crate.CrateCost
+import so.alaz.slate.economy.MoneyAmounts
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.opening.OpenPreflightResult
+import so.alaz.slate.scheduler.runForPlayer
 
 /**
  * Bulk Open confirmation — opened by shift-clicking the Open tile in Crate Detail.
  *
- * Implements GUI-REFACTOR.md §7:
+ * Layout:
  *   - Row 0 slot 4: crate header with per-open cost + maximum affordable amount
  *   - Row 1: amount buttons (1, 3, 5, 10, MAX) — each pre-flighted via OpenService so blocked amounts grey out
  *   - Row 2 slot 13: back arrow
@@ -33,9 +38,9 @@ class BulkOpenConfirmGui(
     private val crateId: String,
     private val backFactory: ((Player) -> SlateGui)? = null,
 ) : SlateGui(
-    title = GuiText.raw(
+    title = GuiTitle.message(
         MessageKeys.GUI_BULK_TITLE,
-        mapOf("name" to (SlateAPI.crateManager()?.byId(crateId)?.name ?: crateId)),
+        mapOf("name" to (SlateAPI.crateManager()?.byId(crateId)?.name?.let(::OwnerText) ?: crateId)),
     ),
     rows = 3,
 ) {
@@ -45,15 +50,18 @@ class BulkOpenConfirmGui(
 
         val crate = SlateAPI.crateManager()?.byId(crateId) ?: return
         val openService = SlateAPI.openService() ?: return
+        val eligibilityService = SlateAPI.crateEligibilityService() ?: return
+        val dispatcher = SlateAPI.scheduler() ?: return
         val cap = SlateAPI.configManager()?.current?.maxBulkOpenAmount?.coerceAtLeast(1) ?: 10
-        val maxAffordable = openService.maxAffordable(player, crateId, cap)
+        val eligibility = dispatcher.runForPlayer(player) { eligibilityService.canOpen(player, crate) }
+        val maxAffordable = openService.maxAffordable(player, crateId, cap, eligibility)
 
         slot(4, headerTile(crate, maxAffordable))
 
         for ((index, amount) in DEFAULT_AMOUNTS.withIndex()) {
             val slotIndex = AMOUNT_SLOTS[index]
             val effectiveAmount = amount.coerceAtMost(cap)
-            val preflight = openService.preflightById(player, crateId, effectiveAmount)
+            val preflight = openService.preflightById(player, crateId, effectiveAmount, eligibility)
             slot(slotIndex, amountTile(crate, effectiveAmount, preflight))
         }
         slot(16, maxTile(crate, maxAffordable, cap))
@@ -85,7 +93,7 @@ class BulkOpenConfirmGui(
     private fun headerTile(crate: CrateDefinition, maxAffordable: Int): StaticSlot {
         val item = ItemStack(crate.keyDefinition.material)
         val placeholders = mapOf(
-            "name" to crate.name,
+            "name" to OwnerText(crate.name),
             "singleCost" to renderCost(crate, 1),
             "maxAffordable" to maxAffordable,
         )
@@ -106,7 +114,7 @@ class BulkOpenConfirmGui(
             "keys" to crate.requiredKeys * amount,
             "cost" to renderCost(crate, amount),
             "reason" to ((preflight as? OpenPreflightResult.Blocked)
-                ?.let { CommandMessages.openFailureReason(it.reason) }.orEmpty()),
+                ?.let { CommandMessages.openFailureReason(it.reason) } ?: Component.empty()),
         )
         item.editMeta { meta ->
             if (ready) {
@@ -183,15 +191,11 @@ class BulkOpenConfirmGui(
     }
 
     private fun renderCost(crate: CrateDefinition, amount: Int): String {
-        val economy = SlateAPI.economyService()
+        val economy = SlateAPI.economy()
         val costs = crate.costs.filterIsInstance<CrateCost.CurrencyCost>()
         if (costs.isEmpty()) return "—"
-        return costs.joinToString(", ") { cost ->
-            val perCost = cost.amount.multipliedBy(amount.coerceAtLeast(1))
-            val rendered = economy?.formatAmount(perCost, cost.provider, cost.currency)
-                ?: perCost.asPersistedString()
-            "$rendered ${cost.currency}"
-        }
+        val times = java.math.BigDecimal.valueOf(amount.coerceAtLeast(1).toLong())
+        return costs.joinToString(", ") { cost -> MoneyAmounts.format(economy, cost.amount.multiply(times)) }
     }
 
     companion object {

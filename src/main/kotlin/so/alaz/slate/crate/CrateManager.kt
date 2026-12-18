@@ -3,110 +3,164 @@ package so.alaz.slate.crate
 import java.io.File
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration
+import kotlin.time.toKotlinDuration
 import org.bukkit.Material
 import org.bukkit.Sound
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.plugin.java.JavaPlugin
-import so.alaz.slate.currency.domain.CurrencyAmount
+import org.jetbrains.annotations.VisibleForTesting
+import so.alaz.slate.economy.MoneyAmounts
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.config.SlotRangeParser
 import so.alaz.slate.config.ValidationResult
+import so.alaz.slate.config.ValidationWarning
 import so.alaz.slate.display.CrateDisplayConfig
 import so.alaz.slate.display.CrateItemDisplayConfig
-import so.alaz.slate.key.providers.PhysicalKeyProviderRegistry
+import so.alaz.slate.item.InvalidItemReferenceException
+import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.probability.SelectionDefinition
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 import so.alaz.slate.util.LogUtil
-import so.alaz.slate.util.parseSimpleDurationOrNull
+import so.alaz.taffy.config.ConfigLoadException
+import so.alaz.taffy.config.ConfigProblem
+import so.alaz.taffy.config.YamlFolder
+import so.alaz.taffy.hooks.CustomItemPlugin
+import so.alaz.taffy.hooks.CustomItems
+import so.alaz.taffy.platform.Durations
 
+private const val CRATE_FILE_SUFFIX = ".yml"
+
+/**
+ * The crates of the crates folder. Each load converts the currency amounts of a crate file older than
+ * [CrateFileUpgrades.CURRENT_VERSION] as [amountUnits] says, and then lets [amountUnits] end the conversion through
+ * [CrateAmountUnits.finishWhenDone].
+ */
 class CrateManager(
     private val plugin: JavaPlugin,
     private val validator: ConfigValidator,
+    private val amountUnits: CrateAmountUnits = CrateAmountUnits.none(),
     private val pluginConfigProvider: () -> PluginConfig,
 ) {
     private val crates = ConcurrentHashMap<String, CrateDefinition>()
     private val lastKnownGoodByFile = ConcurrentHashMap<String, CrateDefinition>()
+    private val filePaths = ConcurrentHashMap<String, String>()
+    private val itemProblems = ConcurrentHashMap<String, List<CrateItemProblem>>()
 
     fun byId(id: String): CrateDefinition? = crates[id]
+
+    /** The path of the file the crate [id] in effect was loaded from, as `File(cratesFolder, name).path` writes it. */
+    fun filePath(id: String): String? = filePaths[id]
+
     fun all(): Collection<CrateDefinition> = crates.values
+
+    /** The custom items of the crate [crateId] that were not built when its items were last checked. */
+    @VisibleForTesting
+    internal fun itemProblems(crateId: String): List<CrateItemProblem> = itemProblems[crateId].orEmpty()
 
     fun load(): ReloadSummary = reload()
 
+    /**
+     * Reads every crate file of the crates folder through [CrateFileUpgrades.folder], which upgrades a file older than
+     * [CrateFileUpgrades.CURRENT_VERSION] before it is parsed and refuses a newer one.
+     *
+     * A crate takes the id of its file name without the suffix, also in a subfolder, and every file of an id that more
+     * than one file gives fails. A file that fails keeps the crate it last loaded. The outcomes are keyed by the path
+     * of each file, as `File(cratesFolder, name).path` writes it. When the folder cannot be listed, the crates in
+     * effect stay and the outcome of the folder is [ReloadFileStatus.FAILED].
+     *
+     * The custom items of every crate in effect are then checked through [CrateItemChecks]. An item that is not built
+     * leaves its crate loaded, and menus show it as a placeholder. Each one is logged as a warning naming the file,
+     * the setting, the item and the reason, and added to the warnings of its file in
+     * [ReloadSummary.cratePerFileResults], except an item whose plugin is still loading its items: one line per such
+     * plugin names the crates [recheckItems] checks once it has loaded them. The items whose plugin failed to build
+     * them are given to [ItemFactory.failedAtLastCheck], so menus show their placeholder without building them again.
+     */
     fun reload(): ReloadSummary {
         val cratesDir = File(plugin.dataFolder, "crates").apply { mkdirs() }
-        val files = if (pluginConfigProvider().crateScanRecursive) {
-            cratesDir.walkTopDown().filter { it.isFile && it.extension.equals("yml", true) }.toList()
-        } else {
-            cratesDir.listFiles { file -> file.isFile && file.extension.equals("yml", true) }?.toList().orEmpty()
+        val results = mutableMapOf<String, ValidationResult>()
+        val parsed = sortedMapOf<String, CrateDefinition>()
+        val recursive = pluginConfigProvider().crateScanRecursive
+        val notes = mutableListOf<String>()
+        val report = try {
+            CrateFileUpgrades.folder(
+                cratesDir.toPath(),
+                plugin.logger,
+                recursive,
+                amountUnits.conversion(),
+                notes::add,
+                LogUtil::warn,
+            )
+                .loadReport { _, fileName, yaml ->
+                    val file = File(cratesDir, fileName)
+                    notes.forEach { LogUtil.warn("${file.path}: $it") }
+                    notes.clear()
+                    val crate = parseFile(file, crateIdOf(fileName), yaml, results)
+                    parsed[fileName] = crate
+                    YamlFolder.Parsed(crate, emptyList())
+                }
+        } catch (failure: ConfigLoadException) {
+            return folderUnreadable(cratesDir, failure.message.orEmpty())
         }
+        amountUnits.finishWhenDone(recursive)
+
+        val failures = sortedMapOf<String, String>()
+        report.problems()
+            .filter { it.severity() == ConfigProblem.Severity.ERROR }
+            .forEach { problem ->
+                val name = problem.file() ?: return@forEach
+                val message = problem.message().removePrefix("$name: ").removePrefix(CrateFileUpgrades.UNKNOWN_UNIT_PREFIX)
+                failures.merge(name, message) { first, next -> "$first; $next" }
+            }
+        val fileNames = (parsed.keys + failures.keys).toSortedSet()
+        fileNames.filter { it.endsWith(CRATE_FILE_SUFFIX, ignoreCase = true) }
+            .groupBy(::crateIdOf)
+            .filterValues { it.size > 1 }
+            .forEach { (id, names) ->
+                val line = "the crate id $id comes from more than one file (${names.joinToString(", ")}); " +
+                    "give each crate file its own name"
+                names.forEach { name ->
+                    parsed.remove(name)
+                    failures.merge(name, line) { own, duplicate -> "$own; $duplicate" }
+                }
+            }
 
         var filesUpdated = 0
         var filesRetained = 0
         var filesFailed = 0
-        val results = mutableMapOf<String, ValidationResult>()
         val fileOutcomes = mutableMapOf<String, ReloadFileOutcome>()
         val seenPaths = mutableSetOf<String>()
         val activeByFile = mutableMapOf<String, CrateDefinition>()
 
-        for (file in files) {
-            val filePath = file.path
+        for (fileName in fileNames) {
+            val filePath = File(cratesDir, fileName).path
             seenPaths += filePath
-            val yaml = YamlConfiguration.loadConfiguration(file)
-            val result = validator.validate(file, yaml)
-            results[filePath] = result
-            if (!result.isValid) {
-                val retained = lastKnownGoodByFile[filePath]
-                if (retained != null) {
-                    activeByFile[filePath] = retained
-                    filesRetained++
-                    fileOutcomes[filePath] = ReloadFileOutcome(
-                        status = ReloadFileStatus.RETAINED_LAST_GOOD,
-                        crateId = retained.id,
-                        details = result.errors.joinToString("; ") { it.message },
-                    )
-                } else {
-                    filesFailed++
-                    fileOutcomes[filePath] = ReloadFileOutcome(
-                        status = ReloadFileStatus.FAILED,
-                        details = result.errors.joinToString("; ") { it.message },
-                    )
-                }
+            val crate = parsed[fileName]
+            if (crate != null) {
+                lastKnownGoodByFile[filePath] = crate
+                activeByFile[filePath] = crate
+                filesUpdated++
+                fileOutcomes[filePath] = ReloadFileOutcome(status = ReloadFileStatus.UPDATED, crateId = crate.id)
                 continue
             }
-
-            runCatching { parseCrate(file, yaml) }
-                .onSuccess {
-                    lastKnownGoodByFile[filePath] = it
-                    activeByFile[filePath] = it
-                    filesUpdated++
-                    fileOutcomes[filePath] = ReloadFileOutcome(
-                        status = ReloadFileStatus.UPDATED,
-                        crateId = it.id,
-                    )
-                }
-                .onFailure { error ->
-                    val retained = lastKnownGoodByFile[filePath]
-                    if (retained != null) {
-                        activeByFile[filePath] = retained
-                        filesRetained++
-                        fileOutcomes[filePath] = ReloadFileOutcome(
-                            status = ReloadFileStatus.RETAINED_LAST_GOOD,
-                            crateId = retained.id,
-                            details = error.message,
-                        )
-                    } else {
-                        filesFailed++
-                        fileOutcomes[filePath] = ReloadFileOutcome(
-                            status = ReloadFileStatus.FAILED,
-                            details = error.message,
-                        )
-                    }
-                }
+            val details = failures[fileName]
+            val retained = lastKnownGoodByFile[filePath]
+            if (retained != null) {
+                activeByFile[filePath] = retained
+                filesRetained++
+                fileOutcomes[filePath] = ReloadFileOutcome(
+                    status = ReloadFileStatus.RETAINED_LAST_GOOD,
+                    crateId = retained.id,
+                    details = details,
+                )
+            } else {
+                filesFailed++
+                fileOutcomes[filePath] = ReloadFileOutcome(status = ReloadFileStatus.FAILED, details = details)
+            }
         }
 
         val removedPaths = lastKnownGoodByFile.keys - seenPaths
@@ -119,6 +173,9 @@ class CrateManager(
 
         crates.clear()
         activeByFile.values.forEach { crates[it.id] = it }
+        filePaths.clear()
+        activeByFile.forEach { (path, crate) -> filePaths[crate.id] = path }
+        checkItems(activeByFile, results)
         val cratesFailed = filesFailed
 
         fileOutcomes.forEach { (path, outcome) ->
@@ -131,7 +188,7 @@ class CrateManager(
         }
 
         return ReloadSummary(
-            filesTotal = files.size,
+            filesTotal = fileNames.size,
             filesUpdated = filesUpdated,
             filesRetained = filesRetained,
             filesFailed = filesFailed,
@@ -143,8 +200,111 @@ class CrateManager(
         )
     }
 
-    private fun parseCrate(file: File, yaml: YamlConfiguration): CrateDefinition {
-        val id = file.nameWithoutExtension
+    /**
+     * Checks again the custom items of every crate in effect that names an item of [plugin], as [reload] checks them,
+     * and gives the ids of those crates. An item that is not built is logged as a warning, as [reload] logs it, unless
+     * the last check of its crate found it not built for the same reason. The items whose plugin failed to build them
+     * are given to [ItemFactory.failedAtLastCheck] again.
+     */
+    fun recheckItems(plugin: CustomItemPlugin): Set<String> {
+        val checked = sortedSetOf<String>()
+        crates.values.filter { CrateItemChecks.usesPlugin(it, plugin) }.forEach { crate ->
+            val previous = itemProblems[crate.id].orEmpty()
+            val problems = CrateItemChecks.check(crate)
+            if (problems.isEmpty()) itemProblems.remove(crate.id) else itemProblems[crate.id] = problems
+            val path = filePaths[crate.id] ?: crate.id
+            problems.filterNot { it.waiting || it in previous }
+                .forEach { LogUtil.validationWarning(itemWarning(path, it)) }
+            checked += crate.id
+        }
+        publishFailedItems()
+        return checked
+    }
+
+    private fun checkItems(activeByFile: Map<String, CrateDefinition>, results: MutableMap<String, ValidationResult>) {
+        itemProblems.clear()
+        val waiting = sortedMapOf<String, MutableSet<String>>()
+        activeByFile.forEach { (path, crate) ->
+            val problems = CrateItemChecks.check(crate)
+            if (problems.isEmpty()) return@forEach
+            itemProblems[crate.id] = problems
+            val warnings = problems.filterNot { it.waiting }.map { itemWarning(path, it) }
+            warnings.forEach(LogUtil::validationWarning)
+            if (warnings.isNotEmpty()) {
+                val result = results[path] ?: ValidationResult(emptyList(), emptyList())
+                results[path] = result.copy(warnings = result.warnings + warnings)
+            }
+            problems.filter { it.waiting }
+                .forEach { waiting.getOrPut(it.item.plugin.plugin()) { sortedSetOf() } += crate.id }
+        }
+        waiting.forEach { (plugin, crateIds) ->
+            LogUtil.info(
+                "$plugin is still loading its items; the items of the crates ${crateIds.joinToString(", ")} " +
+                    "are checked once it has loaded them",
+            )
+        }
+        publishFailedItems()
+    }
+
+    private fun publishFailedItems() {
+        ItemFactory.failedAtLastCheck(
+            itemProblems.values.flatten()
+                .filter { it.reason == CustomItems.Built.Reason.FAILED }
+                .mapTo(HashSet()) { it.item },
+        )
+    }
+
+    private fun itemWarning(path: String, problem: CrateItemProblem): ValidationWarning =
+        ValidationWarning(path, problem.setting, "${problem.describe()}; menus show a placeholder in its place")
+
+    private fun folderUnreadable(cratesDir: File, reason: String): ReloadSummary {
+        LogUtil.warn("Reload failed for ${cratesDir.path} :: $reason; the loaded crates stay in effect")
+        return ReloadSummary(
+            filesTotal = 0,
+            filesUpdated = 0,
+            filesRetained = 0,
+            filesFailed = 1,
+            filesRemoved = 0,
+            cratesLoaded = crates.size,
+            cratesFailed = 1,
+            cratePerFileResults = emptyMap(),
+            fileOutcomes = mapOf(cratesDir.path to ReloadFileOutcome(status = ReloadFileStatus.FAILED, details = reason)),
+        )
+    }
+
+    /** The crate id of the file [fileName], its path from the crates folder: the last part without the suffix. */
+    private fun crateIdOf(fileName: String): String =
+        fileName.substringAfterLast('/').dropLast(CRATE_FILE_SUFFIX.length)
+
+    /**
+     * Validates and parses one crate file. A file that fails throws [ConfigLoadException] with the reasons joined by
+     * `; `. A [RuntimeException] other than [CrateConfigException] and [InvalidItemReferenceException] from the
+     * validator or the parser is also logged with its stack trace and reported under `reload`.
+     */
+    private fun parseFile(
+        file: File,
+        id: String,
+        yaml: YamlConfiguration,
+        results: MutableMap<String, ValidationResult>,
+    ): CrateDefinition {
+        return try {
+            val result = validator.validate(file, yaml)
+            results[file.path] = result
+            if (!result.isValid) {
+                throw ConfigLoadException(result.errors.joinToString("; ") { it.message })
+            }
+            parseCrate(id, yaml)
+        } catch (failure: CrateConfigException) {
+            throw ConfigLoadException(failure.message.orEmpty())
+        } catch (failure: InvalidItemReferenceException) {
+            throw ConfigLoadException(failure.message.orEmpty())
+        } catch (failure: RuntimeException) {
+            LogUtil.error("reload", "Failed to load crate file ${file.path}", failure)
+            throw ConfigLoadException(failure.message ?: failure.javaClass.simpleName)
+        }
+    }
+
+    private fun parseCrate(id: String, yaml: YamlConfiguration): CrateDefinition {
         val selection = SelectionDefinition(
             mode = SelectionMode.parse(yaml.getString("selection.mode")) ?: SelectionMode.WEIGHTED,
             structure = SelectionStructure.parse(yaml.getString("selection.structure")) ?: SelectionStructure.FLAT,
@@ -163,7 +323,7 @@ class CrateManager(
             .orEmpty()
 
         val prizeSection = yaml.getConfigurationSection("prizes")
-            ?: error("Missing prizes section for $id")
+            ?: throw CrateConfigException("Missing prizes section for $id")
         val prizes = prizeSection.getKeys(false).map { key ->
             val path = "prizes.$key"
             Prize(
@@ -174,10 +334,10 @@ class CrateManager(
                 chance = (yaml.get("$path.chance") as? Number)?.toDouble(),
                 broadcast = yaml.getBoolean("$path.broadcast", false),
                 broadcastMessage = yaml.getString("$path.broadcastMessage", "").orEmpty(),
-                items = parsePrizeItems(yaml.getList("$path.items")),
+                items = PrizeItems.parse(yaml.getList("$path.items")),
                 commands = yaml.getStringList("$path.commands"),
                 messages = yaml.getStringList("$path.messages"),
-                grants = parsePrizeGrants(yaml.getMapList("$path.grants")),
+                grants = parsePrizeGrants(path, yaml.getMapList("$path.grants")),
             )
         }
 
@@ -194,12 +354,12 @@ class CrateManager(
 
         val crate = CrateDefinition(
             id = id,
-            crateVersion = yaml.getInt("crate-version", 1),
+            crateVersion = yaml.getInt(CrateFileUpgrades.VERSION_KEY, CrateFileUpgrades.CURRENT_VERSION),
             name = yaml.getString("name", id).orEmpty(),
             type = CrateType.Unknown,
             requiredKeys = yaml.getInt("requiredKeys", 1),
             maxPulls = yaml.getInt("maxPulls", -1),
-            cooldown = yaml.getString("cooldown", "0s").orEmpty().parseSimpleDurationOrNull() ?: 0.seconds,
+            cooldown = Durations.parseOrNull(yaml.getString("cooldown", "0s"))?.toKotlinDuration() ?: Duration.ZERO,
             allowedWorlds = normalizeWorlds(yaml.getStringList("allowedWorlds").toSet()),
             lifecycle = parseLifecycle(yaml),
             requirements = parseRequirements(yaml),
@@ -229,9 +389,6 @@ class CrateManager(
             selection = selection,
             display = parseDisplayConfig(yaml),
         )
-        PhysicalKeyProviderRegistry.validate(crate)?.let { message ->
-            error(message)
-        }
         return crate
     }
 
@@ -276,6 +433,12 @@ class CrateManager(
             revealTailTicks = yaml.getInt("animation.reveal-tail-ticks", 5).coerceAtLeast(1),
             soundTick = yaml.getString("animation.sound-tick")?.takeIf { runCatching { Sound.valueOf(it) }.isSuccess },
             soundReveal = yaml.getString("animation.sound-reveal")?.takeIf { runCatching { Sound.valueOf(it) }.isSuccess },
+            soundTickVolume = yaml.getDouble("animation.sound-tick-volume", 1.0).toFloat().coerceAtLeast(0f),
+            soundTickPitch = yaml.getDouble("animation.sound-tick-pitch", 1.0).toFloat().coerceIn(CrateAnimationConfig.MIN_PITCH, CrateAnimationConfig.MAX_PITCH),
+            soundTickPitchRise = yaml.getDouble("animation.sound-tick-pitch-rise", 0.0).toFloat()
+                .coerceIn(CrateAnimationConfig.MIN_PITCH - CrateAnimationConfig.MAX_PITCH, CrateAnimationConfig.MAX_PITCH - CrateAnimationConfig.MIN_PITCH),
+            soundRevealVolume = yaml.getDouble("animation.sound-reveal-volume", 1.0).toFloat().coerceAtLeast(0f),
+            soundRevealPitch = yaml.getDouble("animation.sound-reveal-pitch", 1.0).toFloat().coerceIn(CrateAnimationConfig.MIN_PITCH, CrateAnimationConfig.MAX_PITCH),
             skipPermission = yaml.getString("animation.skip-permission", "slate.animation.skip").orEmpty(),
             decoyCount = yaml.getInt("animation.decoy-count", 20).coerceAtLeast(0),
         )
@@ -357,78 +520,31 @@ class CrateManager(
         }.toSet()
     }
 
-    private fun parsePrizeItems(raw: List<*>?): List<PrizeItem> {
-        if (raw.isNullOrEmpty()) return emptyList()
-        return raw.mapNotNull { entry ->
-            when (entry) {
-                is String -> PrizeItem(material = entry, amount = 1)
-                is Map<*, *> -> {
-                    val material = (entry["material"] as? String).orEmpty()
-                    val amount = (entry["amount"] as? Number)?.toInt() ?: 1
-                    val adapter = entry["adapter"] as? String
-                    val itemId = entry["itemId"] as? String
-                    val serialized = entry["serialized"] as? String
-                    val customModelData = (entry["customModelData"] as? List<*>)?.mapNotNull { (it as? Number)?.toFloat() }.orEmpty()
-                    val pdcRaw = entry["pdc"] as? Map<*, *>
-                    val pdc = pdcRaw?.entries
-                        ?.mapNotNull { (k, v) ->
-                            val key = k as? String ?: return@mapNotNull null
-                            val value = v?.toString() ?: return@mapNotNull null
-                            key to value
-                        }
-                        ?.toMap()
-                        .orEmpty()
-                    PrizeItem(
-                        material = material,
-                        amount = amount,
-                        adapter = adapter,
-                        itemId = itemId,
-                        serialized = serialized,
-                        customModelData = customModelData,
-                        pdc = pdc,
-                    )
-                }
-
-                else -> null
-            }
-        }
-    }
-
     private fun parseCrateCosts(raw: List<Map<*, *>>): List<CrateCost> =
-        raw.mapNotNull { entry ->
-            val type = entry["type"]?.toString()?.lowercase() ?: return@mapNotNull null
-            when (type) {
-                "currency" -> {
-                    val currency = entry["currency"]?.toString()?.trim().orEmpty()
-                    val provider = entry["provider"]?.toString()?.trim().orEmpty().ifBlank { "slate" }
-                    val amount = (entry["amount"] as? Number)?.toLong() ?: 0L
-                    CrateCost.CurrencyCost(
-                        provider = provider,
-                        currency = currency,
-                        amount = CurrencyAmount.ofMinorUnits(amount),
-                    )
-                }
-
-                else -> null
+        raw.mapIndexedNotNull { index, entry ->
+            currencyEntry(entry, "costs[$index]") { amount, setting ->
+                CrateCost.CurrencyCost(amount = amount, setting = setting)
             }
         }
 
-    private fun parsePrizeGrants(raw: List<Map<*, *>>): List<PrizeGrant> =
-        raw.mapNotNull { entry ->
-            val type = entry["type"]?.toString()?.lowercase() ?: return@mapNotNull null
-            when (type) {
-                "currency" -> {
-                    val currency = entry["currency"]?.toString()?.trim().orEmpty()
-                    val provider = entry["provider"]?.toString()?.trim().orEmpty().ifBlank { "slate" }
-                    val amount = (entry["amount"] as? Number)?.toLong() ?: 0L
-                    PrizeGrant.CurrencyGrant(
-                        provider = provider,
-                        currency = currency,
-                        amount = CurrencyAmount.ofMinorUnits(amount),
-                    )
-                }
-
-                else -> null
+    private fun parsePrizeGrants(prizePath: String, raw: List<Map<*, *>>): List<PrizeGrant> =
+        raw.mapIndexedNotNull { index, entry ->
+            currencyEntry(entry, "$prizePath.grants[$index]") { amount, setting ->
+                PrizeGrant.CurrencyGrant(amount = amount, setting = setting)
             }
         }
+
+    /**
+     * Builds the cost or grant of a `type: currency` entry at [path], or gives null for an entry of another type or
+     * one whose amount is not a number. [ConfigValidator] refuses a file with such an entry before it is parsed.
+     */
+    private fun <T> currencyEntry(
+        entry: Map<*, *>,
+        path: String,
+        build: (amount: java.math.BigDecimal, setting: String) -> T,
+    ): T? {
+        if (entry["type"]?.toString()?.lowercase() != "currency") return null
+        val amount = MoneyAmounts.parse(entry["amount"]) ?: return null
+        return build(amount, "$path.amount")
+    }
 }

@@ -7,6 +7,7 @@ import org.bukkit.inventory.ItemStack
 import so.alaz.slate.admin.CrateAdminOperations
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
+import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateState
 import so.alaz.slate.gui.GuiClickContext
@@ -14,14 +15,16 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForCrateKey
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 
 /**
- * Admin Crate Manager — GUI-REFACTOR.md §9.
+ * Admin Crate Manager.
  *
  *   - 7×3 paginated crate tiles
  *   - left-click: open editor / right-click: clone (prompts new id) / shift+right-click: delete (prompts confirm)
@@ -33,7 +36,7 @@ import so.alaz.slate.message.MessageKeys
 open class CrateManagerGui(
     private val backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() },
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_CRATE_MANAGER_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_CRATE_MANAGER_TITLE),
     rows = 6,
 ) {
     private var page: Int = 0
@@ -88,7 +91,7 @@ open class CrateManagerGui(
         val stack = ItemFactory.visualStackForCrateKey(crate, crate.keyDefinition.material)
         val tiers = crate.tiers.size
         val placeholders = mapOf(
-            "name" to crate.name,
+            "name" to OwnerText(crate.name),
             "id" to crate.id,
             "state" to crate.lifecycle.state.name,
             "rewards" to crate.prizes.size,
@@ -110,7 +113,6 @@ open class CrateManagerGui(
                 val input = EditorPromptSupport.prompt(
                     context,
                     "Type the crate id '${crate.id}' to confirm deletion, or 'cancel'.",
-                    SlateAPI.messageService(),
                 ) ?: return
                 if (input != crate.id) {
                     GuiSounds.denied(context.player)
@@ -119,19 +121,21 @@ open class CrateManagerGui(
                 }
                 handleResult(context, CrateAdminOperations.delete(crate.id), "Delete")
             }
-            ClickType.RIGHT -> {
-                val newId = EditorPromptSupport.prompt(
-                    context,
-                    "Enter a new crate id to clone '${crate.id}' into.",
-                    SlateAPI.messageService(),
-                ) ?: return
-                handleResult(context, CrateAdminOperations.clone(crate.id, newId.trim()), "Clone")
-            }
+            ClickType.RIGHT -> promptClone(context, crate)
             else -> {
                 GuiSounds.navigate(context.player)
                 EditorNavigationSupport.openGui(context, CrateEditorGui(crate))
             }
         }
+    }
+
+    /** Prompts [context]'s player for the id of a copy of [crate] and creates it through [CrateAdminOperations.clone]. */
+    internal suspend fun promptClone(context: GuiClickContext, crate: CrateDefinition) {
+        val newId = EditorPromptSupport.prompt(
+            context,
+            "Enter a new crate id to clone '${crate.id}' into.",
+        ) ?: return
+        handleResult(context, CrateAdminOperations.clone(crate.id, newId.trim()), "Clone")
     }
 
     private fun createTile(): StaticSlot {
@@ -140,14 +144,16 @@ open class CrateManagerGui(
             meta.displayName(GuiText.component(MessageKeys.GUI_CRATE_MANAGER_CREATE_NAME))
             meta.lore(GuiText.lore(MessageKeys.GUI_CRATE_MANAGER_CREATE_LORE))
         }
-        return StaticSlot(item) { context ->
-            val raw = EditorPromptSupport.prompt(
-                context,
-                "Enter the id for the new crate (letters, numbers, _, -).",
-                SlateAPI.messageService(),
-            ) ?: return@StaticSlot
-            handleResult(context, CrateAdminOperations.createDefault(raw.trim()), "Create")
-        }
+        return StaticSlot(item) { context -> promptCreate(context) }
+    }
+
+    /** Prompts [context]'s player for the id of a new crate and creates it through [CrateAdminOperations.createDefault]. */
+    internal suspend fun promptCreate(context: GuiClickContext) {
+        val raw = EditorPromptSupport.prompt(
+            context,
+            "Enter the id for the new crate (letters, numbers, _, -).",
+        ) ?: return
+        handleResult(context, CrateAdminOperations.createDefault(raw.trim()), "Create")
     }
 
     private fun validateTile(): StaticSlot {
@@ -234,11 +240,20 @@ open class CrateManagerGui(
         when (result) {
             is CrateAdminOperations.Result.Ok -> {
                 GuiSounds.success(context.player)
-                CommandMessages.raw(context.player, "<green>$action ok:</green> <gray>{id}</gray>", mapOf("id" to result.id), withPrefix = true)
+                CommandMessages.raw(context.player, "<green>{action} ok:</green> <gray>{id}</gray>", mapOf("id" to result.id, "action" to action), withPrefix = true)
             }
             is CrateAdminOperations.Result.AlreadyExists -> {
                 GuiSounds.denied(context.player)
                 CommandMessages.raw(context.player, "<red>Crate '{id}' already exists.</red>", mapOf("id" to result.id), withPrefix = true)
+            }
+            is CrateAdminOperations.Result.DisallowedId -> {
+                GuiSounds.denied(context.player)
+                CommandMessages.raw(
+                    context.player,
+                    ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE,
+                    mapOf("crate" to result.id),
+                    withPrefix = true,
+                )
             }
             is CrateAdminOperations.Result.Missing -> {
                 GuiSounds.denied(context.player)
@@ -250,7 +265,7 @@ open class CrateManagerGui(
             }
             is CrateAdminOperations.Result.IoFailed -> {
                 GuiSounds.denied(context.player)
-                CommandMessages.raw(context.player, "<red>$action failed for '{id}': {error}</red>", mapOf("id" to result.id, "error" to (result.cause.message ?: result.cause.javaClass.simpleName)), withPrefix = true)
+                CommandMessages.raw(context.player, "<red>{action} failed for '{id}': {error}</red>", mapOf("id" to result.id, "error" to (result.cause.message ?: result.cause.javaClass.simpleName), "action" to action), withPrefix = true)
             }
         }
     }

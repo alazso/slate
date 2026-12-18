@@ -73,6 +73,7 @@ service-account*.json
 *.sqlite3-*
 *.mv.db
 *.trace.db
+!/src/test/resources/upgrade/*/*.db
 
 # Logs, reports, and coverage
 *.log

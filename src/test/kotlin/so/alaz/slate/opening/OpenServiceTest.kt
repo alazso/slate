@@ -23,7 +23,7 @@ import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
-import so.alaz.slate.storage.NoopClusterCoordinator
+import so.alaz.taffy.platform.EntityUnavailableException
 
 class OpenServiceTest {
     @Test
@@ -31,7 +31,7 @@ class OpenServiceTest {
         val crateManager = mockk<CrateManager>()
         val keyService = mockk<KeyService>()
         val openingPipeline = mockk<OpeningPipeline>()
-        val service = OpenService(crateManager, keyService, openingPipeline, NoopClusterCoordinator)
+        val service = OpenService(crateManager, keyService, openingPipeline)
         val player = mockk<Player>(relaxed = true)
         val crate = testCrate()
         val playerId = UUID.randomUUID()
@@ -65,7 +65,7 @@ class OpenServiceTest {
         val crateManager = mockk<CrateManager>()
         val keyService = mockk<KeyService>()
         val openingPipeline = mockk<OpeningPipeline>()
-        val service = OpenService(crateManager, keyService, openingPipeline, NoopClusterCoordinator)
+        val service = OpenService(crateManager, keyService, openingPipeline)
         val player = mockk<Player>(relaxed = true)
         val crate = testCrate()
         val requestIds = mutableListOf<String>()
@@ -94,7 +94,7 @@ class OpenServiceTest {
         val crateManager = mockk<CrateManager>()
         val keyService = mockk<KeyService>()
         val openingPipeline = mockk<OpeningPipeline>()
-        val service = OpenService(crateManager, keyService, openingPipeline, NoopClusterCoordinator)
+        val service = OpenService(crateManager, keyService, openingPipeline)
         val player = mockk<Player>(relaxed = true)
         val crate = testCrate()
         val playerId = UUID.randomUUID()
@@ -118,7 +118,7 @@ class OpenServiceTest {
         val crateManager = mockk<CrateManager>()
         val keyService = mockk<KeyService>()
         val openingPipeline = mockk<OpeningPipeline>()
-        val service = OpenService(crateManager, keyService, openingPipeline, NoopClusterCoordinator)
+        val service = OpenService(crateManager, keyService, openingPipeline)
         val player = mockk<Player>(relaxed = true)
         val crate = testCrate()
         val playerId = UUID.randomUUID()
@@ -134,6 +134,73 @@ class OpenServiceTest {
         assertEquals(FailureReason.ON_COOLDOWN, executed.failedReason)
         coVerify(exactly = 0) { openingPipeline.execute(any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { openingPipeline.setCooldownNow(any(), any()) }
+    }
+
+    @Test
+    fun `openById stops with PLAYER_UNAVAILABLE when the player's thread takes no task`() = runTest {
+        val crateManager = mockk<CrateManager>()
+        val openingPipeline = mockk<OpeningPipeline>()
+        val service = OpenService(crateManager, mockk<KeyService>(), openingPipeline)
+        val player = mockk<Player>(relaxed = true)
+        val crate = testCrate()
+        val playerId = UUID.randomUUID()
+        var attempts = 0
+
+        io.mockk.every { player.uniqueId } returns playerId
+        io.mockk.every { crateManager.byId(crate.id) } returns crate
+        coEvery { openingPipeline.isCooldownActive(playerId, crate, any()) } returns false
+        coEvery { openingPipeline.setCooldownNow(playerId, crate) } returns Unit
+        coEvery { openingPipeline.execute(player, crate, KeyType.Virtual, any(), false, false) } coAnswers {
+            if (attempts++ == 0) OpeningResult.Success("p1") else throw EntityUnavailableException(playerId)
+        }
+
+        val result = service.openById(player, crate.id, 3) as OpenBatchResult.Executed
+
+        assertEquals(1, result.opened)
+        assertEquals(3, result.attempted)
+        assertEquals(OpeningResult.Failure(FailureReason.PLAYER_UNAVAILABLE), result.failure)
+        coVerify(exactly = 2) { openingPipeline.execute(player, crate, KeyType.Virtual, any(), false, false) }
+        coVerify(exactly = 1) { openingPipeline.setCooldownNow(playerId, crate) }
+    }
+
+    @Test
+    fun `openFromInteraction returns PLAYER_UNAVAILABLE when the player's thread takes no task`() = runTest {
+        val openingPipeline = mockk<OpeningPipeline>()
+        val service = OpenService(mockk<CrateManager>(), mockk<KeyService>(), openingPipeline)
+        val player = mockk<Player>(relaxed = true)
+        val crate = testCrate()
+        val playerId = UUID.randomUUID()
+
+        io.mockk.every { player.uniqueId } returns playerId
+        coEvery { openingPipeline.execute(player, crate, KeyType.Virtual, any(), any(), any()) } throws
+            EntityUnavailableException(playerId)
+
+        assertEquals(
+            OpeningResult.Failure(FailureReason.PLAYER_UNAVAILABLE),
+            service.openFromInteraction(player, crate, null),
+        )
+    }
+
+    @Test
+    fun `preflightById and maxAffordable report an unavailable player without throwing`() = runTest {
+        val crateManager = mockk<CrateManager>()
+        val openingPipeline = mockk<OpeningPipeline>()
+        val service = OpenService(crateManager, mockk<KeyService>(), openingPipeline)
+        val player = mockk<Player>(relaxed = true)
+        val crate = testCrate()
+        val playerId = UUID.randomUUID()
+
+        io.mockk.every { player.uniqueId } returns playerId
+        io.mockk.every { crateManager.byId(crate.id) } returns crate
+        coEvery { openingPipeline.preflight(player, crate, any(), any(), any(), any()) } throws
+            EntityUnavailableException(playerId)
+        coEvery { openingPipeline.maxAffordable(player, crate, any(), any(), any()) } throws
+            EntityUnavailableException(playerId)
+
+        assertEquals(OpenPreflightResult.Blocked(FailureReason.PLAYER_UNAVAILABLE), service.preflightById(player, crate.id))
+        assertEquals(OpenPreflightResult.Blocked(FailureReason.PLAYER_UNAVAILABLE), service.preflightById(player, crate.id, 2, null))
+        assertEquals(0, service.maxAffordable(player, crate.id, 10))
+        assertEquals(0, service.maxAffordable(player, crate.id, 10, null))
     }
 
     private fun commandBatchId(requestId: String): String = requestId.split(":")[3]

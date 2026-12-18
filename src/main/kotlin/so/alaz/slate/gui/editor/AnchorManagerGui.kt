@@ -1,5 +1,6 @@
 package so.alaz.slate.gui.editor
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import org.bukkit.Bukkit
 import org.bukkit.Location
@@ -16,12 +17,14 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.util.LogUtil
 
 /**
- * Admin Anchor Manager — GUI-REFACTOR.md §14.
+ * Admin Anchor Manager.
  *
  *   - Slot 4: refresh tile (warms the anchor cache from storage)
  *   - Slots 10..34: anchor tiles
@@ -33,7 +36,7 @@ import so.alaz.slate.message.MessageKeys
 class AnchorManagerGui(
     private val backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() },
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_ANCHOR_MANAGER_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_ANCHOR_MANAGER_TITLE),
     rows = 6,
 ) {
     private var page: Int = 0
@@ -118,11 +121,17 @@ class AnchorManagerGui(
                 }
                 val location = Location(world, anchor.x.toDouble(), anchor.y.toDouble(), anchor.z.toDouble())
                 scope.launch {
-                    val removed = runCatching { service.removeAnchor(location) }.getOrDefault(false)
+                    val removed = runCatching { service.removeAnchor(location) }
+                        .onFailure {
+                            if (it !is CancellationException) {
+                                LogUtil.error("storage", "Failed to remove an anchor of crate ${anchor.crateId}", it)
+                            }
+                        }
+                        .getOrDefault(false)
                     CommandMessages.dispatchForSender(context.player) {
                         if (removed) {
                             GuiSounds.success(context.player)
-                            SlateAPI.messageService()?.hotbar(
+                            SlateAPI.messages()?.sendActionBar(
                                 context.player,
                                 MessageKeys.GUI_ANCHOR_MANAGER_REMOVE_HOTBAR,
                                 mapOf("crate" to anchor.crateId),
@@ -131,7 +140,7 @@ class AnchorManagerGui(
                             GuiSounds.denied(context.player)
                         }
                     }
-                    rebuildAndRefresh(context.player, scheduler, context.session.inventory)
+                    rebuildAndRefresh(context.player, context.session.inventory)
                 }
             }
             else -> {
@@ -146,9 +155,9 @@ class AnchorManagerGui(
                     anchor.z.toDouble() + 0.5,
                 )
                 GuiSounds.navigate(context.player)
-                scheduler.runForPlayerEntity(context.player) {
-                    context.player.teleport(location)
-                    SlateAPI.messageService()?.hotbar(
+                scheduler.entity(context.player) {
+                    context.player.teleportAsync(location)
+                    SlateAPI.messages()?.sendActionBar(
                         context.player,
                         MessageKeys.GUI_ANCHOR_MANAGER_TP_HOTBAR,
                         mapOf("crate" to anchor.crateId),
@@ -168,10 +177,13 @@ class AnchorManagerGui(
         return StaticSlot(item) { context ->
             val service = SlateAPI.anchorService() ?: return@StaticSlot
             val scope = SlateAPI.pluginScope() ?: return@StaticSlot
-            val scheduler = SlateAPI.scheduler() ?: return@StaticSlot
             scope.launch {
-                runCatching { service.warmCache() }
-                rebuildAndRefresh(context.player, scheduler, context.session.inventory)
+                runCatching { service.warmCache() }.onFailure {
+                    if (it !is CancellationException) {
+                        LogUtil.error("storage", "Failed to reload crate anchors", it)
+                    }
+                }
+                rebuildAndRefresh(context.player, context.session.inventory)
                 CommandMessages.dispatchForSender(context.player) {
                     GuiSounds.success(context.player)
                     CommandMessages.chat(

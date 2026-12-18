@@ -11,9 +11,10 @@ import io.papermc.paper.command.brigadier.Commands
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.function.Predicate
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.bukkit.Bukkit
+import org.bukkit.command.CommandSender
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -21,6 +22,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.crate.CrateDefinition
+import so.alaz.slate.crate.CrateFileUpgrades
 import so.alaz.slate.gui.editor.CrateEditorGui
 import so.alaz.slate.gui.editor.CrateListGui
 import so.alaz.slate.gui.editor.EditorCrateAccess
@@ -28,8 +30,11 @@ import so.alaz.slate.item.ItemStackCodec
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.probability.ChanceFormatter
 import so.alaz.slate.probability.ProbabilityEngine
+import so.alaz.taffy.platform.CommandHelpers
+import so.alaz.taffy.platform.Durations
 
 object CrateProbabilityCommand {
     private const val MAX_SIMULATION_ROLLS = 250_000
@@ -53,24 +58,26 @@ object CrateProbabilityCommand {
 
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("crate")
-            .requires {
-                it.sender.hasPermission(SlatePermissions.ADMIN_CRATE) ||
-                    it.sender.hasPermission(SlatePermissions.ADMIN_PROBABILITY) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_LIST) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_INFO) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_CREATE) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_CLONE) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_RENAME) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_DELETE) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_GET) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_SET) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_UNSET) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_ADD_REWARD) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_EDITOR) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_CHANCES) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_VALIDATE) ||
-                    it.sender.hasPermission(SlatePermissions.CRATE_SIMULATE)
-            }
+            .requires(
+                SlatePermissions.anyOf(
+                    SlatePermissions.ADMIN_CRATE,
+                    SlatePermissions.ADMIN_PROBABILITY,
+                    SlatePermissions.CRATE_LIST,
+                    SlatePermissions.CRATE_INFO,
+                    SlatePermissions.CRATE_CREATE,
+                    SlatePermissions.CRATE_CLONE,
+                    SlatePermissions.CRATE_RENAME,
+                    SlatePermissions.CRATE_DELETE,
+                    SlatePermissions.CRATE_GET,
+                    SlatePermissions.CRATE_SET,
+                    SlatePermissions.CRATE_UNSET,
+                    SlatePermissions.CRATE_ADD_REWARD,
+                    SlatePermissions.CRATE_EDITOR,
+                    SlatePermissions.CRATE_CHANCES,
+                    SlatePermissions.CRATE_VALIDATE,
+                    SlatePermissions.CRATE_SIMULATE,
+                ),
+            )
             .then(listNode())
             .then(infoNode())
             .then(createNode())
@@ -90,7 +97,7 @@ object CrateProbabilityCommand {
 
     private fun listNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("list")
-            .requires { hasPermission(it, SlatePermissions.CRATE_LIST) }
+            .requires(requirement(SlatePermissions.CRATE_LIST))
             .executes { context ->
                 val crates = SlateAPI.crateManager()?.all().orEmpty().sortedBy { it.id }
                 if (crates.isEmpty()) {
@@ -105,10 +112,10 @@ object CrateProbabilityCommand {
 
     private fun infoNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("info")
-            .requires { hasPermission(it, SlatePermissions.CRATE_INFO) }
+            .requires(requirement(SlatePermissions.CRATE_INFO))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder -> CommandSuggestions.suggestCrateIds(context.source, builder) }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         val crateId = StringArgumentType.getString(context, "crate")
                         val crate = ProbabilityCommandSupport.requireCrate(crateId)
@@ -118,7 +125,8 @@ object CrateProbabilityCommand {
                         }
                         CommandMessages.raw(
                             context.source.sender,
-                            "<green>${crate.id}</green> <gray>name=${crate.name} mode=${crate.selection.mode}/${crate.selection.structure} rewards=${crate.prizes.size} tiers=${crate.tiers.size}</gray>",
+                            "<green>{crate}</green> <gray>name={name} mode={mode}/{structure} rewards={rewards} tiers={tiers}</gray>",
+                            mapOf("crate" to crate.id, "name" to OwnerText(crate.name), "mode" to crate.selection.mode, "structure" to crate.selection.structure, "rewards" to crate.prizes.size, "tiers" to crate.tiers.size),
                         )
                         Command.SINGLE_SUCCESS
                     },
@@ -127,20 +135,21 @@ object CrateProbabilityCommand {
 
     private fun createNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("create")
-            .requires { hasPermission(it, SlatePermissions.CRATE_CREATE) }
+            .requires(requirement(SlatePermissions.CRATE_CREATE))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
                     .executes { context ->
                         val crateId = StringArgumentType.getString(context, "crate")
+                        if (refuseDisallowedId(context.source.sender, crateId)) return@executes 0
                         val existing = ProbabilityCommandSupport.findCrateFile(crateId)
                         if (existing != null) {
-                            CommandMessages.raw(context.source.sender, "<red>Crate '${crateId}' already exists.</red>")
+                            CommandMessages.raw(context.source.sender, "<red>Crate '{crate}' already exists.</red>", mapOf("crate" to crateId))
                             return@executes 0
                         }
                         val cratesDir = cratesDir() ?: return@executes 0
                         val file = File(cratesDir, "${crateId}.yml")
                         val yaml = YamlConfiguration().apply {
-                            set("crate-version", 1)
+                            set(CrateFileUpgrades.VERSION_KEY, CrateFileUpgrades.CURRENT_VERSION)
                             set("name", crateId)
                             set("selection.mode", "weighted")
                             set("selection.structure", "flat")
@@ -152,7 +161,7 @@ object CrateProbabilityCommand {
                         }
                         val result = ProbabilityCommandSupport.saveAndReload(file, yaml)
                         if (!result.success) {
-                            CommandMessages.raw(context.source.sender, "<red>${result.message ?: "Failed to create crate."}</red>")
+                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (result.message ?: "Failed to create crate.")))
                             return@executes 0
                         }
                         CommandMessages.chat(context.source.sender, MessageKeys.CRATE_CREATED, mapOf("crate" to crateId))
@@ -163,29 +172,30 @@ object CrateProbabilityCommand {
 
     private fun cloneNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("clone")
-            .requires { hasPermission(it, SlatePermissions.CRATE_CLONE) }
+            .requires(requirement(SlatePermissions.CRATE_CLONE))
             .then(
                 Commands.argument("source", StringArgumentType.word())
-                    .suggests { context, builder -> CommandSuggestions.suggestCrateIds(context.source, builder) }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("target", StringArgumentType.word())
                             .executes { context ->
                                 val sourceId = StringArgumentType.getString(context, "source")
                                 val targetId = StringArgumentType.getString(context, "target")
+                                if (refuseDisallowedId(context.source.sender, targetId)) return@executes 0
                                 val sourceFile = ProbabilityCommandSupport.findCrateFile(sourceId)
                                 if (sourceFile == null) {
                                     CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to sourceId))
                                     return@executes 0
                                 }
                                 if (ProbabilityCommandSupport.findCrateFile(targetId) != null) {
-                                    CommandMessages.raw(context.source.sender, "<red>Crate '${targetId}' already exists.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Crate '{target}' already exists.</red>", mapOf("target" to targetId))
                                     return@executes 0
                                 }
                                 val targetFile = File(sourceFile.parentFile, "${targetId}.yml")
                                 Files.copy(sourceFile.toPath(), targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
                                 val summary = SlateAPI.crateManager()?.reload()
                                 if (summary?.fileOutcomes?.get(targetFile.path)?.status != so.alaz.slate.crate.ReloadFileStatus.UPDATED) {
-                                    CommandMessages.raw(context.source.sender, "<red>Cloned file but reload failed for '${targetId}'.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Cloned file but reload failed for '{target}'.</red>", mapOf("target" to targetId))
                                     return@executes 0
                                 }
                                 CommandMessages.chat(
@@ -201,22 +211,23 @@ object CrateProbabilityCommand {
 
     private fun renameNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("rename")
-            .requires { hasPermission(it, SlatePermissions.CRATE_RENAME) }
+            .requires(requirement(SlatePermissions.CRATE_RENAME))
             .then(
                 Commands.argument("old", StringArgumentType.word())
-                    .suggests { context, builder -> CommandSuggestions.suggestCrateIds(context.source, builder) }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("new", StringArgumentType.word())
                             .executes { context ->
                                 val oldId = StringArgumentType.getString(context, "old")
                                 val newId = StringArgumentType.getString(context, "new")
+                                if (refuseDisallowedId(context.source.sender, newId)) return@executes 0
                                 val file = ProbabilityCommandSupport.findCrateFile(oldId)
                                 if (file == null) {
                                     CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to oldId))
                                     return@executes 0
                                 }
                                 if (ProbabilityCommandSupport.findCrateFile(newId) != null) {
-                                    CommandMessages.raw(context.source.sender, "<red>Crate '${newId}' already exists.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Crate '{target}' already exists.</red>", mapOf("target" to newId))
                                     return@executes 0
                                 }
                                 val target = File(file.parentFile, "${newId}.yml")
@@ -224,7 +235,7 @@ object CrateProbabilityCommand {
                                 val summary = SlateAPI.crateManager()?.reload()
                                 val updated = summary?.fileOutcomes?.get(target.path)?.status == so.alaz.slate.crate.ReloadFileStatus.UPDATED
                                 if (!updated) {
-                                    CommandMessages.raw(context.source.sender, "<red>Renamed file but reload failed for '${newId}'.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Renamed file but reload failed for '{target}'.</red>", mapOf("target" to newId))
                                     return@executes 0
                                 }
                                 CommandMessages.chat(
@@ -240,17 +251,17 @@ object CrateProbabilityCommand {
 
     private fun deleteNode(literal: String): LiteralCommandNode<CommandSourceStack> =
         Commands.literal(literal)
-            .requires { hasPermission(it, SlatePermissions.CRATE_DELETE) }
+            .requires(requirement(SlatePermissions.CRATE_DELETE))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder -> CommandSuggestions.suggestCrateIds(context.source, builder) }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         CommandMessages.chat(context.source.sender, MessageKeys.CRATE_CONFIRM_REQUIRED)
                         0
                     }
                     .then(
                         Commands.argument("flags", StringArgumentType.greedyString())
-                            .suggests { _, builder -> suggestFlags(builder, deleteFlags) }
+                            .suggests { _, builder -> CommandCandidates.suggestFlags(builder, deleteFlags) }
                             .executes { context ->
                                 val flags = CommandFlagUtil.tokenize(StringArgumentType.getString(context, "flags"))
                                 if (!CommandFlagUtil.hasFlag(flags, "--confirm")) {
@@ -264,7 +275,7 @@ object CrateProbabilityCommand {
                                     return@executes 0
                                 }
                                 if (!file.delete()) {
-                                    CommandMessages.raw(context.source.sender, "<red>Failed to delete crate file for '${crateId}'.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Failed to delete crate file for '{crate}'.</red>", mapOf("crate" to crateId))
                                     return@executes 0
                                 }
                                 SlateAPI.crateManager()?.reload()
@@ -277,13 +288,13 @@ object CrateProbabilityCommand {
 
     private fun getNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("get")
-            .requires { hasPermission(it, SlatePermissions.CRATE_GET) }
+            .requires(requirement(SlatePermissions.CRATE_GET))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder -> CommandSuggestions.suggestCrateIds(context.source, builder) }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("path", StringArgumentType.word())
-                            .suggests { context, builder -> suggestPaths(builder) }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, editablePaths) }
                             .executes { context ->
                                 val crateId = StringArgumentType.getString(context, "crate")
                                 val path = StringArgumentType.getString(context, "path")
@@ -306,13 +317,13 @@ object CrateProbabilityCommand {
 
     private fun setNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("set")
-            .requires { hasPermission(it, SlatePermissions.CRATE_SET) }
+            .requires(requirement(SlatePermissions.CRATE_SET))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder -> CommandSuggestions.suggestCrateIds(context.source, builder) }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("path", StringArgumentType.word())
-                            .suggests { context, builder -> suggestPaths(builder) }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, editablePaths) }
                             .then(
                                 Commands.argument("value", StringArgumentType.greedyString())
                                     .executes { context ->
@@ -326,19 +337,29 @@ object CrateProbabilityCommand {
                                         }
                                         val mutability = ProbabilityCommandSupport.mutability(crate)
                                         if (!mutability.allowed) {
-                                            CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                             return@executes 0
+                                        }
+                                        val value = if (path == "cooldown") {
+                                            val cooldown = Durations.parseOrNull(rawValue)
+                                            if (cooldown == null) {
+                                                CommandMessages.raw(context.source.sender, "<red>Invalid duration: expected ${Durations.EXPECTED}.</red>")
+                                                return@executes 0
+                                            }
+                                            Durations.format(cooldown)
+                                        } else {
+                                            parseYamlValue(rawValue)
                                         }
                                         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                         if (loaded == null) {
-                                            CommandMessages.raw(context.source.sender, "<red>Crate file for '${crateId}' is missing.</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
                                             return@executes 0
                                         }
                                         val (file, yaml) = loaded
-                                        yaml.set(path, parseYamlValue(rawValue))
+                                        yaml.set(path, value)
                                         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                         if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                             return@executes 0
                                         }
                                         CommandMessages.chat(
@@ -355,13 +376,13 @@ object CrateProbabilityCommand {
 
     private fun unsetNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("unset")
-            .requires { hasPermission(it, SlatePermissions.CRATE_UNSET) }
+            .requires(requirement(SlatePermissions.CRATE_UNSET))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder -> CommandSuggestions.suggestCrateIds(context.source, builder) }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("path", StringArgumentType.word())
-                            .suggests { context, builder -> suggestPaths(builder) }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, editablePaths) }
                             .executes { context ->
                                 val crateId = StringArgumentType.getString(context, "crate")
                                 val path = StringArgumentType.getString(context, "path")
@@ -372,19 +393,19 @@ object CrateProbabilityCommand {
                                 }
                                 val mutability = ProbabilityCommandSupport.mutability(crate)
                                 if (!mutability.allowed) {
-                                    CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                     return@executes 0
                                 }
                                 val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                 if (loaded == null) {
-                                    CommandMessages.raw(context.source.sender, "<red>Crate file for '${crateId}' is missing.</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
                                     return@executes 0
                                 }
                                 val (file, yaml) = loaded
                                 yaml.set(path, null)
                                 val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                 if (!reloadResult.success) {
-                                    CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                    CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                     return@executes 0
                                 }
                                 CommandMessages.chat(
@@ -400,10 +421,10 @@ object CrateProbabilityCommand {
 
     private fun addRewardNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("addreward")
-            .requires { hasPermission(it, SlatePermissions.CRATE_ADD_REWARD) }
+            .requires(requirement(SlatePermissions.CRATE_ADD_REWARD))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder -> CommandSuggestions.suggestCrateIds(context.source, builder) }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(addRewardHandNode())
                     .then(addRewardInventoryNode())
                     .then(addRewardItemNode()),
@@ -412,13 +433,13 @@ object CrateProbabilityCommand {
 
     private fun editorNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("editor")
-            .requires { hasPermission(it, SlatePermissions.CRATE_EDITOR) }
+            .requires(requirement(SlatePermissions.CRATE_EDITOR))
             .executes { context ->
                 openEditor(context, null)
             }
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder -> CommandSuggestions.suggestCrateIds(context.source, builder) }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         openEditor(context, StringArgumentType.getString(context, "crate"))
                     },
@@ -465,7 +486,7 @@ object CrateProbabilityCommand {
                         Commands.literal("tier")
                             .then(
                                 Commands.argument("tierValue", StringArgumentType.word())
-                                    .suggests { context, builder -> suggestTierIds(context, builder) }
+                                    .suggests { context, builder -> CommandHelpers.suggest(builder, tierIds(context)) }
                                     .executes { context ->
                                         addRewardFromHand(
                                             context,
@@ -509,7 +530,7 @@ object CrateProbabilityCommand {
                         Commands.literal("tier")
                             .then(
                                 Commands.argument("tierValue", StringArgumentType.word())
-                                    .suggests { context, builder -> suggestTierIds(context, builder) }
+                                    .suggests { context, builder -> CommandHelpers.suggest(builder, tierIds(context)) }
                                     .executes { context ->
                                         addRewardsFromInventory(
                                             context,
@@ -603,13 +624,13 @@ object CrateProbabilityCommand {
         }
         val mutability = ProbabilityCommandSupport.mutability(crate)
         if (!mutability.allowed) {
-            CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+            CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
             return 0
         }
         validateRewardInputs(context.source, crate, tier, value)?.let { return it }
         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
         if (loaded == null) {
-            CommandMessages.raw(context.source.sender, "<red>Crate file for '${crateId}' is missing.</red>")
+            CommandMessages.raw(context.source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
             return 0
         }
         val (file, yaml) = loaded
@@ -640,7 +661,7 @@ object CrateProbabilityCommand {
         }
         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
         if (!reloadResult.success) {
-            CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
             return 0
         }
         CommandMessages.chat(
@@ -687,19 +708,19 @@ object CrateProbabilityCommand {
         }
         val mutability = ProbabilityCommandSupport.mutability(crate)
         if (!mutability.allowed) {
-            CommandMessages.raw(source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+            CommandMessages.raw(source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
             return 0
         }
         validateRewardInputs(source, crate, tier, value)?.let { return it }
         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
         if (loaded == null) {
-            CommandMessages.raw(source.sender, "<red>Crate file for '${crateId}' is missing.</red>")
+            CommandMessages.raw(source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
             return 0
         }
         val (file, yaml) = loaded
         val existing = yaml.getConfigurationSection("prizes")?.getKeys(false).orEmpty()
         if (existing.contains(rewardId)) {
-            CommandMessages.raw(source.sender, "<red>Reward '${rewardId}' already exists in '${crateId}'.</red>")
+            CommandMessages.raw(source.sender, "<red>Reward '{reward}' already exists in '{crate}'.</red>", mapOf("reward" to rewardId, "crate" to crateId))
             return 0
         }
         val applied = applyRewardToYaml(
@@ -715,7 +736,7 @@ object CrateProbabilityCommand {
         }
         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
         if (!reloadResult.success) {
-            CommandMessages.raw(source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+            CommandMessages.raw(source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
             return 0
         }
         CommandMessages.chat(
@@ -814,12 +835,10 @@ object CrateProbabilityCommand {
 
     private fun chancesNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("chances")
-            .requires { hasPermission(it, SlatePermissions.CRATE_CHANCES) }
+            .requires(requirement(SlatePermissions.CRATE_CHANCES))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         val crateId = StringArgumentType.getString(context, "crate")
                         val crate = ProbabilityCommandSupport.requireCrate(crateId)
@@ -864,12 +883,10 @@ object CrateProbabilityCommand {
 
     private fun validateNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("validate")
-            .requires { hasPermission(it, SlatePermissions.CRATE_VALIDATE) }
+            .requires(requirement(SlatePermissions.CRATE_VALIDATE))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         val crateId = StringArgumentType.getString(context, "crate")
                         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
@@ -894,12 +911,10 @@ object CrateProbabilityCommand {
 
     private fun simulateNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("simulate")
-            .requires { hasPermission(it, SlatePermissions.CRATE_SIMULATE) }
+            .requires(requirement(SlatePermissions.CRATE_SIMULATE))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("rolls", IntegerArgumentType.integer(1))
                             .executes { context ->
@@ -941,7 +956,7 @@ object CrateProbabilityCommand {
                                             val chance = count.toDouble() / total
                                             "$id=$count (${ChanceFormatter.percent(chance)})"
                                         }
-                                    withContext(plugin.mainDispatcher) {
+                                    CommandMessages.dispatchForSender(context.source.sender) {
                                         CommandMessages.chat(context.source.sender, MessageKeys.CRATE_SIM_DONE, mapOf("crate" to crate.id, "rolls" to rolls))
                                         lines.forEach { line ->
                                             CommandMessages.chat(context.source.sender, MessageKeys.CRATE_SIM_LINE, mapOf("line" to line))
@@ -958,44 +973,24 @@ object CrateProbabilityCommand {
             )
             .build()
 
-    private fun hasPermission(source: CommandSourceStack, permission: String): Boolean =
-        source.sender.hasPermission(permission) ||
-            source.sender.hasPermission(SlatePermissions.ADMIN_PROBABILITY) ||
-            source.sender.hasPermission(SlatePermissions.ADMIN_CRATE)
-
-    private fun suggestFlags(
-        builder: com.mojang.brigadier.suggestion.SuggestionsBuilder,
-        flags: List<String>,
-    ): java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> {
-        val token = builder.remaining.substringAfterLast(' ', builder.remaining).lowercase()
-        flags.filter { token.isBlank() || it.startsWith(token) }.forEach(builder::suggest)
-        return builder.buildFuture()
+    /**
+     * Sends [sender] the refusal of [crateId] when [ProbabilityCommandSupport.isAllowedCrateId] rejects it, and returns
+     * whether it did.
+     */
+    private fun refuseDisallowedId(sender: CommandSender, crateId: String): Boolean {
+        if (ProbabilityCommandSupport.isAllowedCrateId(crateId)) return false
+        CommandMessages.raw(sender, ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE, mapOf("crate" to crateId))
+        return true
     }
 
-    private fun suggestPaths(
-        builder: com.mojang.brigadier.suggestion.SuggestionsBuilder,
-    ): java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> {
-        val token = builder.remaining.lowercase()
-        editablePaths
-            .asSequence()
-            .filter { token.isBlank() || it.lowercase().startsWith(token) }
-            .forEach(builder::suggest)
-        return builder.buildFuture()
-    }
+    private fun requirement(permission: String): Predicate<CommandSourceStack> =
+        SlatePermissions.anyOf(permission, SlatePermissions.ADMIN_PROBABILITY, SlatePermissions.ADMIN_CRATE)
 
-    private fun suggestTierIds(
-        context: CommandContext<CommandSourceStack>,
-        builder: com.mojang.brigadier.suggestion.SuggestionsBuilder,
-    ): java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> {
+    /** The tier ids of the crate named by the `crate` argument of [context], sorted, or none when it names no crate. */
+    private fun tierIds(context: CommandContext<CommandSourceStack>): List<String> {
         val crateId = runCatching { StringArgumentType.getString(context, "crate") }.getOrNull()
         val crate = crateId?.let { ProbabilityCommandSupport.requireCrate(it) }
-        val token = builder.remaining.lowercase()
-        crate?.tiers?.keys
-            ?.sorted()
-            ?.asSequence()
-            ?.filter { token.isBlank() || it.lowercase().startsWith(token) }
-            ?.forEach(builder::suggest)
-        return builder.buildFuture()
+        return crate?.tiers?.keys?.sorted().orEmpty()
     }
 
     private fun parseYamlValue(raw: String): Any? {

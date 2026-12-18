@@ -1,6 +1,6 @@
 # CSGO-scroll demo crate — void / end dimension theme.
 id: nebula_vault
-crate-version: 1
+config-version: 1
 state: active
 language: en
 name: <gradient:#7c3aed:#22d3ee><bold>Nebula Vault</bold></gradient>
@@ -14,8 +14,7 @@ allowedWorlds:
 
 requirements:
   permissions:
-    open:
-      - slate.crate.nebula_vault.open
+    open: []
     preview: []
     list: []
   regions:
@@ -32,6 +31,11 @@ animation:
   reveal-tail-ticks: 6
   sound-tick: BLOCK_END_PORTAL_FRAME_FILL
   sound-reveal: ENTITY_ENDERMAN_TELEPORT
+  sound-tick-volume: 0.8
+  sound-tick-pitch: 0.8
+  sound-tick-pitch-rise: 0.8
+  sound-reveal-volume: 1.0
+  sound-reveal-pitch: 1.0
   skip-permission: slate.animation.skip
   decoy-count: 18
 

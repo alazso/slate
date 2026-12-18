@@ -1,103 +1,94 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
-import org.gradle.jvm.toolchain.JvmVendorSpec
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import xyz.jpenilla.runtask.service.DownloadsAPIService
 import java.net.URI
 
 plugins {
+    id("so.alaz.taffy.paper-plugin")
     alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.paperweight.userdev)
     alias(libs.plugins.run.paper)
-    alias(libs.plugins.shadow)
-    alias(libs.plugins.plugin.yml.paper)
-}
-
-group = "so.alaz"
-version = "0.6.0"
-
-repositories {
-    mavenCentral()
-    maven("https://repo.papermc.io/repository/maven-public/")
-    maven("https://repo.extendedclip.com/content/repositories/placeholderapi/")
-    maven("https://jitpack.io")
 }
 
 kotlin {
-    jvmToolchain {
-        languageVersion.set(JavaLanguageVersion.of(25))
-        vendor.set(JvmVendorSpec.ADOPTIUM)
-    }
     compilerOptions {
-        jvmTarget.set(JvmTarget.fromTarget("25"))
         freeCompilerArgs.add("-Xjsr305=strict")
     }
 }
 
+coverage {
+    minimum.set("0.28".toBigDecimal())
+}
+
+paperPlugin {
+    runtimeLibrary(alaz.hikari)
+    runtimeLibrary(alaz.sqlite.jdbc)
+    runtimeLibrary(alaz.postgresql.jdbc)
+    runtimeLibrary(alaz.mysql.connector)
+    runtimeLibrary(alaz.mariadb.jdbc)
+    generateLoader.set(true)
+}
+
 dependencies {
-    paperweight.paperDevBundle(libs.versions.paper.get())
+    compileOnly(libs.paper.api)
+    testImplementation(libs.paper.api)
 
+    implementation(alaz.taffy.platform)
+    implementation(alaz.taffy.config)
+    implementation(alaz.taffy.storage)
+    implementation(alaz.taffy.hooks)
+    implementation(alaz.taffy.metrics)
     implementation(libs.kotlin.coroutines.core)
-    implementation(libs.exposed.core)
-    implementation(libs.exposed.jdbc)
-    implementation(libs.exposed.dao)
-    implementation(libs.exposed.kotlin.datetime)
-    implementation(libs.hikari)
-    implementation(libs.sqlite)
-    implementation(libs.postgres)
-    implementation(libs.bstats)
-    implementation(libs.jedis)
-    compileOnly(libs.placeholderapi)
-    compileOnly(libs.vault.api) {
+    compileOnly(alaz.hikari)
+    compileOnly(alaz.placeholderapi)
+    testImplementation(alaz.placeholderapi)
+    compileOnly(alaz.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }
-    testCompileOnly(libs.vault.api) {
+    testCompileOnly(alaz.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }
-    testRuntimeOnly(libs.vault.api) {
+    testRuntimeOnly(alaz.vault.api) {
         exclude(group = "org.bukkit", module = "bukkit")
     }
 
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
-    testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(alaz.hikari)
+    testRuntimeOnly(alaz.sqlite.jdbc)
+    testRuntimeOnly(alaz.mysql.connector)
+    testRuntimeOnly(alaz.mariadb.jdbc)
+    testRuntimeOnly(alaz.postgresql.jdbc)
+    testImplementation(alaz.taffy.test)
+    testImplementation(alaz.testcontainers.junit)
+    testImplementation(alaz.testcontainers.mysql)
+    testImplementation(alaz.testcontainers.mariadb)
+    testImplementation(alaz.testcontainers.postgresql)
+
+    testImplementation(alaz.junit.jupiter)
+    testRuntimeOnly(alaz.junit.platform.launcher)
     testImplementation(libs.mockk)
-    testImplementation(libs.mockbukkit)
     testImplementation(libs.kotlin.coroutines.test)
-}
-
-paperweight {
-    reobfArtifactConfiguration = io.papermc.paperweight.userdev.ReobfArtifactConfiguration.MOJANG_PRODUCTION
-}
-
-paper {
-    name = "Slate"
-    main = "so.alaz.slate.SlatePlugin"
-    bootstrapper = "so.alaz.slate.SlateBootstrap"
-    apiVersion = "26.1"
-    authors = listOf("alazso")
-    website = "https://github.com/alazso/slate"
-    description = "Modern crate plugin for Paper 26.1+"
-    loader = null
-    foliaSupported = true
-    generateLibrariesJson = false
-    serverDependencies {
-        register("Vault") {
-            load = net.minecrell.pluginyml.paper.PaperPluginDescription.RelativeLoadOrder.BEFORE
-            required = false
-        }
-        register("PlaceholderAPI") {
-            load = net.minecrell.pluginyml.paper.PaperPluginDescription.RelativeLoadOrder.BEFORE
-            required = false
-        }
-    }
+    testImplementation(testFixtures(alaz.taffy.platform))
 }
 
 tasks {
-    withType<Test>().configureEach {
-        useJUnitPlatform()
+    test {
+        useJUnitPlatform {
+            excludeTags("container")
+        }
+    }
+
+    register<Test>("databaseTest") {
+        description = "Runs the storage suites on SQLite and, in Docker containers, on MySQL, MariaDB and PostgreSQL."
+        group = LifecycleBasePlugin.VERIFICATION_GROUP
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        useJUnitPlatform {
+            includeTags("database")
+        }
+        shouldRunAfter(test)
     }
 
     runServer {
         minecraftVersion("26.1.2")
+        build.set(DownloadsAPIService.Build.Specific(66))
     }
 
     register("runPurpurServer") {
@@ -127,26 +118,12 @@ tasks {
         }
     }
 
-    withType<ShadowJar>().configureEach {
-        archiveClassifier.set("")
-        mergeServiceFiles()
-        relocate("kotlin", "so.alaz.slate.libs.kotlin")
-        relocate("kotlinx", "so.alaz.slate.libs.kotlinx")
-        relocate("org.jetbrains.exposed", "so.alaz.slate.libs.exposed")
-        relocate("com.zaxxer.hikari", "so.alaz.slate.libs.hikari")
-        relocate("org.postgresql", "so.alaz.slate.libs.postgresql")
-        relocate("org.bstats", "so.alaz.slate.libs.bstats")
-        relocate("redis.clients", "so.alaz.slate.libs.redis")
-    }
-
-    named("jar") {
-        enabled = false
-    }
-
-    build {
-        dependsOn(shadowJar)
-    }
-    assemble {
-        dependsOn(shadowJar)
+    shadowJar {
+        relocate("kotlin", "so.alaz.slate.libs.kotlin") {
+            include("kotlin.**")
+        }
+        relocate("kotlinx", "so.alaz.slate.libs.kotlinx") {
+            include("kotlinx.**")
+        }
     }
 }

@@ -1,6 +1,5 @@
 package so.alaz.slate.gui.editor
 
-import kotlin.time.Duration.Companion.milliseconds
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
@@ -15,14 +14,16 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 
 /**
- * Crate Editor — GUI-REFACTOR.md §10.
+ * Crate Editor.
  *
  * 6-row layout:
  *   - Row 0 (slot 4): crate header
@@ -40,7 +41,10 @@ class CrateEditorGui(
     private var rewardsPage: Int = 0,
     private var tiersPage: Int = 0,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_EDITOR_TITLE, mapOf("name" to crate.name)),
+    title = GuiTitle.message(
+        MessageKeys.GUI_EDITOR_TITLE,
+        mapOf("crate" to OwnerText(crate.name), "name" to OwnerText(crate.name)),
+    ),
     rows = 6,
 ) {
     private val crateId: String = crate.id
@@ -82,7 +86,7 @@ class CrateEditorGui(
     }
 
     private fun headerPlaceholders(crate: CrateDefinition) = mapOf(
-        "name" to crate.name,
+        "name" to OwnerText(crate.name),
         "id" to crate.id,
         "state" to crate.lifecycle.state.name,
         "tiers" to crate.tiers.size,
@@ -101,8 +105,11 @@ class CrateEditorGui(
         val active = tab == activeTab
         val placeholders = mapOf("tab" to tab.label)
         item.editMeta { meta ->
-            meta.displayName(GuiText.component(MessageKeys.GUI_EDITOR_TAB_NAME, placeholders))
-            meta.lore(GuiText.lore(MessageKeys.GUI_EDITOR_TAB_LORE, placeholders))
+            meta.displayName(GuiText.component(tab.nameKey ?: MessageKeys.GUI_EDITOR_TAB_NAME, placeholders))
+            meta.lore(
+                tab.loreKey?.let { GuiText.lore(it, placeholders) }.orEmpty() +
+                    GuiText.lore(MessageKeys.GUI_EDITOR_TAB_LORE, placeholders),
+            )
             if (active) {
                 meta.addEnchant(org.bukkit.enchantments.Enchantment.UNBREAKING, 1, true)
                 meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_ENCHANTS)
@@ -132,17 +139,17 @@ class CrateEditorGui(
     }
 
     private fun renderGeneralTab(crate: CrateDefinition) {
-        slot(27, fieldTile(Material.PAPER, "Name", crate.name) { ctx -> GeneralMutationSupport.promptName(ctx, crateId) })
+        slot(27, fieldTile(Material.PAPER, "Name", OwnerText(crate.name)) { ctx -> GeneralMutationSupport.promptName(ctx, crateId) })
         slot(28, fieldTile(stateDye(crate), "Status", crate.lifecycle.state.name) { ctx -> GeneralMutationSupport.cycleState(ctx, crateId) })
         slot(29, fieldTile(Material.TRIPWIRE_HOOK, "Required Keys", crate.requiredKeys.toString()) { ctx -> GeneralMutationSupport.promptRequiredKeys(ctx, crateId) })
-        slot(30, fieldTile(Material.CLOCK, "Cooldown", formatDuration(crate.cooldown.inWholeMilliseconds.milliseconds.inWholeMilliseconds)) { ctx -> GeneralMutationSupport.promptCooldown(ctx, crateId) })
+        slot(30, fieldTile(Material.CLOCK, "Cooldown", GeneralMutationSupport.formatCooldown(crate.cooldown)) { ctx -> GeneralMutationSupport.promptCooldown(ctx, crateId) })
         slot(31, fieldTile(Material.ENDER_PEARL, "Max Pulls", if (crate.maxPulls < 0) "∞" else crate.maxPulls.toString()) { ctx -> GeneralMutationSupport.promptMaxPulls(ctx, crateId) })
         slot(32, fieldTile(Material.GRASS_BLOCK, "Allowed Worlds", crate.allowedWorlds.joinToString(", ").ifBlank { "all" }) { ctx -> GeneralMutationSupport.promptAllowedWorlds(ctx, crateId) })
     }
 
     private fun renderKeysTab(crate: CrateDefinition) {
         slot(27, summaryTile(crate.keyDefinition.material, "Material", crate.keyDefinition.material.name))
-        slot(28, summaryTile(Material.NAME_TAG, "Name", crate.keyDefinition.name))
+        slot(28, summaryTile(Material.NAME_TAG, "Name", OwnerText(crate.keyDefinition.name)))
         slot(29, summaryTile(Material.PAPER, "Provider", crate.keyDefinition.provider.name))
         slot(30, summaryTile(Material.ENCHANTED_BOOK, "Glow", crate.keyDefinition.glowing.toString()))
         slot(31, openDedicatedTile("Open Key Editor", Material.WRITABLE_BOOK) { ctx ->
@@ -203,7 +210,7 @@ class CrateEditorGui(
                 slot(targetSlots[i], costTile(cost, index))
             }
         }
-        slot(43, fieldTile(Material.LIME_DYE, "Add Cost", "provider:currency:amount") { ctx ->
+        slot(43, fieldTile(Material.LIME_DYE, "Add Cost", "amount of money, such as 12.50") { ctx ->
             CostMutationSupport.promptAddCurrency(ctx, crateId)
         })
     }
@@ -281,19 +288,25 @@ class CrateEditorGui(
 
     private fun renderBottomBar(crate: CrateDefinition) {
         slot(45, fieldTile(Material.HOPPER, "Simulate", "Click to roll N times") { ctx ->
-            val raw = EditorPromptSupport.prompt(ctx, "How many rolls to simulate?", SlateAPI.messageService()) ?: return@fieldTile false
+            val raw = EditorPromptSupport.prompt(ctx, "How many rolls to simulate?") ?: return@fieldTile false
             val rolls = raw.trim().toIntOrNull()?.coerceIn(1, 100_000)
             if (rolls == null) {
                 GuiSounds.denied(ctx.player)
                 CommandMessages.raw(ctx.player, "<red>Invalid roll count.</red>", withPrefix = true)
                 return@fieldTile false
             }
-            ctx.player.performCommand("sla crate simulate ${crate.id} $rolls")
+            val dispatcher = SlateAPI.scheduler() ?: return@fieldTile false
+            if (!EditorCommands.perform(dispatcher, ctx.player, EditorCommands.simulate(crate.id, rolls))) {
+                return@fieldTile false
+            }
             GuiSounds.success(ctx.player)
             true
         })
         slot(46, fieldTile(Material.COMPARATOR, "Chances", "Show probability table") { ctx ->
-            ctx.player.performCommand("sla crate probabilities ${crate.id}")
+            val dispatcher = SlateAPI.scheduler() ?: return@fieldTile false
+            if (!EditorCommands.perform(dispatcher, ctx.player, EditorCommands.chances(crate.id))) {
+                return@fieldTile false
+            }
             GuiSounds.success(ctx.player)
             true
         })
@@ -307,10 +320,10 @@ class CrateEditorGui(
             val result = EditorCrateAccess.saveAndReload(editable.file, editable.yaml)
             if (result.success) {
                 GuiSounds.success(ctx.player)
-                SlateAPI.messageService()?.hotbar(ctx.player, MessageKeys.GUI_EDITOR_SAVE_OK, mapOf("crate" to crate.id))
+                SlateAPI.messages()?.sendActionBar(ctx.player, MessageKeys.GUI_EDITOR_SAVE_OK, mapOf("crate" to crate.id))
             } else {
                 GuiSounds.denied(ctx.player)
-                CommandMessages.raw(ctx.player, "<red>${result.message ?: "Save failed."}</red>", withPrefix = true)
+                CommandMessages.raw(ctx.player, "<red>{error}</red>", mapOf("error" to (result.message ?: "Save failed.")), withPrefix = true)
             }
             true
         })
@@ -321,7 +334,7 @@ class CrateEditorGui(
                 return@fieldTile false
             }
             GuiSounds.success(ctx.player)
-            SlateAPI.messageService()?.hotbar(ctx.player, MessageKeys.GUI_EDITOR_DISCARD_OK, mapOf("crate" to crate.id))
+            SlateAPI.messages()?.sendActionBar(ctx.player, MessageKeys.GUI_EDITOR_DISCARD_OK, mapOf("crate" to crate.id))
             true
         })
         slot(53, fieldTile(Material.ARROW, "Back", "Return to Crate Manager") { ctx ->
@@ -330,7 +343,7 @@ class CrateEditorGui(
         })
     }
 
-    private fun fieldTile(material: Material, label: String, value: String, action: suspend (GuiClickContext) -> Boolean): StaticSlot {
+    private fun fieldTile(material: Material, label: String, value: Any, action: suspend (GuiClickContext) -> Boolean): StaticSlot {
         val item = ItemStack(material)
         val placeholders = mapOf("label" to label, "value" to value)
         item.editMeta { meta ->
@@ -340,7 +353,7 @@ class CrateEditorGui(
         return StaticSlot(item) { ctx -> action(ctx) }
     }
 
-    private fun summaryTile(material: Material, label: String, value: String): StaticSlot {
+    private fun summaryTile(material: Material, label: String, value: Any): StaticSlot {
         val item = ItemStack(material)
         val placeholders = mapOf("label" to label, "value" to value)
         item.editMeta { meta ->
@@ -373,9 +386,7 @@ class CrateEditorGui(
     private fun costTile(cost: CrateCost.CurrencyCost, index: Int): StaticSlot {
         val item = ItemStack(Material.GOLD_INGOT)
         val placeholders = mapOf(
-            "provider" to cost.provider,
-            "currency" to cost.currency,
-            "amount" to cost.amount.asPersistedString(),
+            "amount" to so.alaz.slate.economy.MoneyAmounts.format(so.alaz.slate.api.SlateAPI.economy(), cost.amount),
             "index" to index,
         )
         item.editMeta { meta ->
@@ -394,7 +405,7 @@ class CrateEditorGui(
         val firstItem = prize.items.firstOrNull()
         val stack = firstItem?.let { ItemFactory.visualStackForPrizeItem(it, Material.PAPER) }
             ?: ItemStack(Material.PAPER)
-        val placeholders = mapOf("name" to prize.name, "tier" to prize.tier, "weight" to prize.weight)
+        val placeholders = mapOf("name" to OwnerText(prize.name), "tier" to prize.tier, "weight" to prize.weight)
         stack.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_EDITOR_REWARD_NAME, placeholders))
             meta.lore(GuiText.lore(MessageKeys.GUI_EDITOR_REWARD_LORE, placeholders))
@@ -419,30 +430,29 @@ class CrateEditorGui(
         return item
     }
 
-    private fun formatDuration(ms: Long): String {
-        if (ms <= 0L) return "off"
-        val seconds = ms / 1000
-        val days = seconds / 86_400
-        val hours = (seconds % 86_400) / 3600
-        val minutes = (seconds % 3600) / 60
-        val secs = seconds % 60
-        return buildString {
-            if (days > 0) append("${days}d ")
-            if (hours > 0) append("${hours}h ")
-            if (minutes > 0) append("${minutes}m ")
-            if (secs > 0) append("${secs}s")
-        }.trim().ifBlank { "${ms}ms" }
-    }
-
-    enum class Tab(val label: String, val material: Material) {
-        GENERAL("General", Material.BOOK),
+    /**
+     * A tab of the editor. A tab with a [nameKey] shows that message as its name and the message under [loreKey]
+     * above the common tab lore; any other tab shows the common tab name with its [label].
+     */
+    enum class Tab(
+        val label: String,
+        val material: Material,
+        val nameKey: String? = null,
+        val loreKey: String? = null,
+    ) {
+        GENERAL("General", Material.BOOK, MessageKeys.GUI_EDITOR_TAB_GENERAL_NAME, MessageKeys.GUI_EDITOR_TAB_GENERAL_LORE),
         KEYS("Keys", Material.TRIPWIRE_HOOK),
         TIERS("Tiers", Material.EXPERIENCE_BOTTLE),
-        REWARDS("Rewards", Material.EMERALD),
-        COSTS("Costs", Material.GOLD_INGOT),
+        REWARDS("Rewards", Material.EMERALD, MessageKeys.GUI_EDITOR_TAB_REWARDS_NAME, MessageKeys.GUI_EDITOR_TAB_REWARDS_LORE),
+        COSTS("Costs", Material.GOLD_INGOT, MessageKeys.GUI_EDITOR_TAB_COSTS_NAME, MessageKeys.GUI_EDITOR_TAB_COSTS_LORE),
         DISPLAY("Display", Material.ITEM_FRAME),
-        ANIMATION("Animation", Material.JUKEBOX),
-        ELIGIBILITY("Eligibility", Material.SHIELD),
-        PREVIEW("Preview", Material.SPYGLASS),
+        ANIMATION("Animation", Material.JUKEBOX, MessageKeys.GUI_EDITOR_TAB_ANIMATION_NAME, MessageKeys.GUI_EDITOR_TAB_ANIMATION_LORE),
+        ELIGIBILITY(
+            "Eligibility",
+            Material.SHIELD,
+            MessageKeys.GUI_EDITOR_TAB_ELIGIBILITY_NAME,
+            MessageKeys.GUI_EDITOR_TAB_ELIGIBILITY_LORE,
+        ),
+        PREVIEW("Preview", Material.SPYGLASS, MessageKeys.GUI_EDITOR_TAB_PREVIEW_NAME, MessageKeys.GUI_EDITOR_TAB_PREVIEW_LORE),
     }
 }

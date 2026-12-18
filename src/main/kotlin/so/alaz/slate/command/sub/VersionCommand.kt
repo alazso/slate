@@ -7,11 +7,12 @@ import io.papermc.paper.command.brigadier.Commands
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object VersionCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("version")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_VERSION) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_VERSION))
             .executes { context ->
                 val plugin = SlateAPI.plugin()
                 if (plugin == null) {

@@ -10,11 +10,12 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.gui.editor.AdminPanelGui
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object AdminEditorCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("editor")
-            .requires { it.sender.hasPermission(SlatePermissions.CRATE_EDITOR) }
+            .requires(CommandHelpers.permission(SlatePermissions.CRATE_EDITOR))
             .executes { context ->
                 val player = context.source.sender as? Player
                 if (player == null) {

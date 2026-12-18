@@ -5,6 +5,9 @@ import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeItem
+import so.alaz.slate.crate.PrizeItems
+import so.alaz.slate.item.CustomItemReference
+import so.alaz.slate.item.InvalidItemReferenceException
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 
@@ -42,6 +45,10 @@ internal object RewardMutationSupport {
         val error: Error? = null,
     )
 
+    /** The `items` list at [path] of a crate file names a custom item that is refused, for the reason in [message]. */
+    class RefusedItemsException(val path: String, cause: InvalidItemReferenceException) :
+        IllegalArgumentException(cause.message, cause)
+
     fun fromCrate(crate: CrateDefinition): RewardState =
         RewardState(
             rewards = LinkedHashMap(
@@ -51,6 +58,11 @@ internal object RewardMutationSupport {
             ),
         )
 
+    /**
+     * Reads the prizes of a crate file.
+     *
+     * @throws RefusedItemsException if a prize's `items` list names a custom item that is refused
+     */
     fun fromYaml(yaml: YamlConfiguration): RewardState {
         val rewards = LinkedHashMap<String, RewardEntry>()
         yaml.getConfigurationSection("prizes")
@@ -65,7 +77,7 @@ internal object RewardMutationSupport {
                     chance = (yaml.get("prizes.$rewardId.chance") as? Number)?.toDouble(),
                     broadcast = yaml.getBoolean("prizes.$rewardId.broadcast", false),
                     broadcastMessage = yaml.getString("prizes.$rewardId.broadcastMessage", "").orEmpty(),
-                    items = parseItems(yaml.getList("prizes.$rewardId.items")).toMutableList(),
+                    items = readItems(yaml, "prizes.$rewardId.items"),
                     commands = yaml.getStringList("prizes.$rewardId.commands").toMutableList(),
                     messages = yaml.getStringList("prizes.$rewardId.messages").toMutableList(),
                 )
@@ -239,6 +251,13 @@ internal object RewardMutationSupport {
         }
     }
 
+    private fun readItems(yaml: YamlConfiguration, path: String): MutableList<PrizeItem> =
+        try {
+            PrizeItems.parse(yaml.getList(path)).toMutableList()
+        } catch (invalid: InvalidItemReferenceException) {
+            throw RefusedItemsException(path, invalid)
+        }
+
     private fun Prize.toEntry(): RewardEntry =
         RewardEntry(
             id = id,
@@ -253,44 +272,10 @@ internal object RewardMutationSupport {
             messages = messages.toMutableList(),
         )
 
-    private fun parseItems(raw: List<*>?): List<PrizeItem> {
-        if (raw.isNullOrEmpty()) return emptyList()
-        return raw.mapNotNull { entry ->
-            when (entry) {
-                is String -> PrizeItem(material = entry, amount = 1)
-                is Map<*, *> -> {
-                    val material = (entry["material"] as? String).orEmpty()
-                    val amount = (entry["amount"] as? Number)?.toInt() ?: 1
-                    val adapter = entry["adapter"] as? String
-                    val itemId = entry["itemId"] as? String
-                    val serialized = entry["serialized"] as? String
-                    val customModelData = (entry["customModelData"] as? List<*>)?.mapNotNull { (it as? Number)?.toFloat() }.orEmpty()
-                    val pdcRaw = entry["pdc"] as? Map<*, *>
-                    val pdc = pdcRaw?.entries
-                        ?.mapNotNull { (k, v) ->
-                            val key = k as? String ?: return@mapNotNull null
-                            val value = v?.toString() ?: return@mapNotNull null
-                            key to value
-                        }?.toMap().orEmpty()
-                    PrizeItem(
-                        material = material,
-                        amount = amount,
-                        adapter = adapter,
-                        itemId = itemId,
-                        serialized = serialized,
-                        customModelData = customModelData,
-                        pdc = pdc,
-                    )
-                }
-                else -> null
-            }
-        }
-    }
-
     private fun serializePrizeItem(item: PrizeItem): Any {
         if (
-            item.adapter == null &&
-            item.itemId == null &&
+            item.customItem == null &&
+            item.ignoredItemId == null &&
             item.serialized == null &&
             item.customModelData.isEmpty() &&
             item.pdc.isEmpty() &&
@@ -301,11 +286,13 @@ internal object RewardMutationSupport {
         return linkedMapOf<String, Any?>(
             "material" to item.material,
             "amount" to item.amount,
-            "adapter" to item.adapter,
-            "itemId" to item.itemId,
+            "adapter" to VANILLA_ADAPTER.takeIf { item.ignoredItemId?.let(CustomItemReference::namesPlugin) == true },
+            "itemId" to (item.customItem?.text ?: item.ignoredItemId),
             "serialized" to item.serialized,
             "customModelData" to item.customModelData.takeIf { it.isNotEmpty() },
             "pdc" to item.pdc.takeIf { it.isNotEmpty() },
         ).filterValues { it != null }
     }
+
+    private const val VANILLA_ADAPTER = "vanilla"
 }

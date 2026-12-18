@@ -7,21 +7,27 @@ import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
+import java.util.function.Predicate
+import org.bukkit.command.CommandSender
+import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
+import so.alaz.taffy.platform.CommandHelpers
 
 object RewardProbabilityCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("reward")
-            .requires {
-                it.sender.hasPermission(SlatePermissions.ADMIN_REWARD) ||
-                    it.sender.hasPermission(SlatePermissions.ADMIN_PROBABILITY) ||
-                    it.sender.hasPermission(SlatePermissions.REWARD_WEIGHT) ||
-                    it.sender.hasPermission(SlatePermissions.REWARD_CHANCE) ||
-                    it.sender.hasPermission(SlatePermissions.REWARD_TIER)
-            }
+            .requires(
+                SlatePermissions.anyOf(
+                    SlatePermissions.ADMIN_REWARD,
+                    SlatePermissions.ADMIN_PROBABILITY,
+                    SlatePermissions.REWARD_WEIGHT,
+                    SlatePermissions.REWARD_CHANCE,
+                    SlatePermissions.REWARD_TIER,
+                ),
+            )
             .then(weightNode())
             .then(chanceNode())
             .then(tierNode())
@@ -29,12 +35,10 @@ object RewardProbabilityCommand {
 
     private fun weightNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("weight")
-            .requires { hasPermission(it, SlatePermissions.REWARD_WEIGHT) }
+            .requires(requirement(SlatePermissions.REWARD_WEIGHT))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("reward", StringArgumentType.word())
                             .then(
@@ -54,11 +58,11 @@ object RewardProbabilityCommand {
                                         }
                                         val mutability = ProbabilityCommandSupport.mutability(crate)
                                         if (!mutability.allowed) {
-                                            CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                             return@executes 0
                                         }
                                         if (mutability.warning != null) {
-                                            CommandMessages.raw(context.source.sender, "<yellow>${mutability.warning}</yellow>")
+                                            CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                         }
                                         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                         if (loaded == null) {
@@ -66,7 +70,7 @@ object RewardProbabilityCommand {
                                             return@executes 0
                                         }
                                         val (file, yaml) = loaded
-                                        val state = RewardMutationSupport.fromYaml(yaml)
+                                        val state = readRewards(context.source.sender, crateId, yaml) ?: return@executes 0
                                         val mutation = RewardMutationSupport.setRewardWeight(state, crate, rewardId, weight)
                                         if (mutation.error == RewardMutationSupport.Error.UNKNOWN_REWARD) {
                                             CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_REWARD, mapOf("reward" to rewardId))
@@ -82,7 +86,7 @@ object RewardProbabilityCommand {
                                         RewardMutationSupport.writeToYaml(state, yaml)
                                         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                         if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                             return@executes 0
                                         }
                                         CommandMessages.chat(context.source.sender, MessageKeys.REWARD_WEIGHT_SET, mapOf("reward" to rewardId, "weight" to weight, "crate" to crateId))
@@ -95,12 +99,10 @@ object RewardProbabilityCommand {
 
     private fun chanceNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("chance")
-            .requires { hasPermission(it, SlatePermissions.REWARD_CHANCE) }
+            .requires(requirement(SlatePermissions.REWARD_CHANCE))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("reward", StringArgumentType.word())
                             .then(
@@ -120,11 +122,11 @@ object RewardProbabilityCommand {
                                         }
                                         val mutability = ProbabilityCommandSupport.mutability(crate)
                                         if (!mutability.allowed) {
-                                            CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                             return@executes 0
                                         }
                                         if (mutability.warning != null) {
-                                            CommandMessages.raw(context.source.sender, "<yellow>${mutability.warning}</yellow>")
+                                            CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                         }
                                         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                         if (loaded == null) {
@@ -132,7 +134,7 @@ object RewardProbabilityCommand {
                                             return@executes 0
                                         }
                                         val (file, yaml) = loaded
-                                        val state = RewardMutationSupport.fromYaml(yaml)
+                                        val state = readRewards(context.source.sender, crateId, yaml) ?: return@executes 0
                                         val mutation = RewardMutationSupport.setRewardChance(state, crate, rewardId, chance)
                                         if (mutation.error == RewardMutationSupport.Error.UNKNOWN_REWARD) {
                                             CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_REWARD, mapOf("reward" to rewardId))
@@ -152,7 +154,7 @@ object RewardProbabilityCommand {
                                         RewardMutationSupport.writeToYaml(state, yaml)
                                         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                         if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                             return@executes 0
                                         }
                                         CommandMessages.chat(context.source.sender, MessageKeys.REWARD_CHANCE_SET, mapOf("reward" to rewardId, "chance" to chance, "crate" to crateId))
@@ -165,12 +167,10 @@ object RewardProbabilityCommand {
 
     private fun tierNode(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("tier")
-            .requires { hasPermission(it, SlatePermissions.REWARD_TIER) }
+            .requires(requirement(SlatePermissions.REWARD_TIER))
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .then(
                         Commands.argument("reward", StringArgumentType.word())
                             .then(
@@ -194,11 +194,11 @@ object RewardProbabilityCommand {
                                         }
                                         val mutability = ProbabilityCommandSupport.mutability(crate)
                                         if (!mutability.allowed) {
-                                            CommandMessages.raw(context.source.sender, "<red>${mutability.warning ?: "This crate cannot be edited."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                             return@executes 0
                                         }
                                         if (mutability.warning != null) {
-                                            CommandMessages.raw(context.source.sender, "<yellow>${mutability.warning}</yellow>")
+                                            CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                         }
                                         val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                         if (loaded == null) {
@@ -206,7 +206,7 @@ object RewardProbabilityCommand {
                                             return@executes 0
                                         }
                                         val (file, yaml) = loaded
-                                        val state = RewardMutationSupport.fromYaml(yaml)
+                                        val state = readRewards(context.source.sender, crateId, yaml) ?: return@executes 0
                                         val mutation = RewardMutationSupport.setRewardTier(state, crate, rewardId, tierId)
                                         when (mutation.error) {
                                             RewardMutationSupport.Error.UNKNOWN_REWARD -> {
@@ -227,7 +227,7 @@ object RewardProbabilityCommand {
                                         RewardMutationSupport.writeToYaml(state, yaml)
                                         val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
                                         if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>${reloadResult.message ?: "Reload failed."}</red>")
+                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
                                             return@executes 0
                                         }
                                         CommandMessages.chat(context.source.sender, MessageKeys.REWARD_TIER_SET, mapOf("reward" to rewardId, "tier" to tierId, "crate" to crateId))
@@ -238,8 +238,24 @@ object RewardProbabilityCommand {
             )
             .build()
 
-    private fun hasPermission(source: CommandSourceStack, permission: String): Boolean =
-        source.sender.hasPermission(permission) ||
-            source.sender.hasPermission(SlatePermissions.ADMIN_PROBABILITY) ||
-            source.sender.hasPermission(SlatePermissions.ADMIN_REWARD)
+    /** The prizes of the crate file [yaml], or null after telling [sender] which `items` list is refused. */
+    private fun readRewards(
+        sender: CommandSender,
+        crateId: String,
+        yaml: YamlConfiguration,
+    ): RewardMutationSupport.RewardState? =
+        try {
+            RewardMutationSupport.fromYaml(yaml)
+        } catch (refused: RewardMutationSupport.RefusedItemsException) {
+            CommandMessages.chat(sender, MessageKeys.CRATE_VALIDATE_ERRORS, mapOf("crate" to crateId, "count" to 1))
+            CommandMessages.chat(
+                sender,
+                MessageKeys.CRATE_VALIDATE_ERROR_LINE,
+                mapOf("path" to refused.path, "message" to refused.message.orEmpty()),
+            )
+            null
+        }
+
+    private fun requirement(permission: String): Predicate<CommandSourceStack> =
+        SlatePermissions.anyOf(permission, SlatePermissions.ADMIN_PROBABILITY, SlatePermissions.ADMIN_REWARD)
 }

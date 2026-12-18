@@ -22,19 +22,18 @@ import org.junit.jupiter.api.Test
 import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateEligibilityService
+import so.alaz.slate.crate.CrateOpenEligibility
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.Prize
-import so.alaz.slate.currency.domain.CurrencyAmount
-import so.alaz.slate.economy.EconomyBalanceResult
-import so.alaz.slate.economy.SlateEconomyService
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.prize.PityTracker
 import so.alaz.slate.prize.PrizeEngine
-import so.alaz.slate.scheduler.CancellableTask
-import so.alaz.slate.scheduler.PlatformScheduler
 import so.alaz.slate.storage.StorageService
+import so.alaz.taffy.platform.EntityUnavailableException
+import so.alaz.taffy.platform.FakeDispatcher
+import so.alaz.taffy.platform.ThreadTag
 import java.time.Instant
 import kotlin.time.Duration.Companion.minutes
 
@@ -54,6 +53,7 @@ class OpeningPipelineSpecTest {
         every { player.world } returns world
         every { player.name } returns "Tester"
         every { player.hasPermission(any<String>()) } returns true
+        every { Bukkit.getPlayer(player.uniqueId) } returns player
 
         val server = mockk<Server>(relaxed = true)
         every { Bukkit.getServer() } returns server
@@ -118,21 +118,46 @@ class OpeningPipelineSpecTest {
     fun `max affordable caps to currency balance when keys are abundant`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val keyService = mockk<KeyService>(relaxed = true)
-        val economy = mockk<SlateEconomyService>()
+        val dispatcher = SplitDispatcher()
+        val economy = FakeVaultEconomy(dispatcher, java.math.BigDecimal("4.50"))
         coEvery { keyService.countKeys(player, any(), KeyType.Virtual) } returns 100
         coEvery { storage.getCooldown(any(), any()) } returns null
-        coEvery { economy.getBalance(any(), "slate", "coins") } returns EconomyBalanceResult.Success(
-            CurrencyAmount.ofMinorUnits(450),
-        )
 
-        val pipeline = pipeline(storage, keyService, economy = economy)
+        val pipeline = pipeline(storage, keyService, economy = economy, dispatcher = dispatcher)
         val crate = baseCrate(requiredKeys = 1).copy(
-            costs = listOf(
-                CrateCost.CurrencyCost(provider = "slate", currency = "coins", amount = CurrencyAmount.ofMinorUnits(100)),
-            ),
+            costs = listOf(CrateCost.CurrencyCost(amount = java.math.BigDecimal("1.00"))),
         )
         val max = pipeline.maxAffordable(player, crate, cap = 100)
         assertEquals(4, max)
+    }
+
+    @Test
+    fun `preflight reads eligibility on the player's thread unless the caller passes it`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val keyService = mockk<KeyService>(relaxed = true)
+        coEvery { keyService.countKeys(player, any(), KeyType.Virtual) } returns 1
+        coEvery { storage.getCooldown(any(), any()) } returns null
+        val dispatcher = FakeDispatcher()
+        val pipeline = pipeline(storage, keyService, dispatcher = dispatcher)
+        val crate = baseCrate()
+
+        assertTrue(pipeline.preflight(player, crate) is OpenPreflightResult.Ready)
+        assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags())
+
+        val blocked = pipeline.preflight(player, crate, eligibility = CrateOpenEligibility(false, FailureReason.MISSING_PERMISSION))
+        assertEquals(OpenPreflightResult.Blocked(FailureReason.MISSING_PERMISSION), blocked)
+        assertEquals(1, dispatcher.tags().size)
+    }
+
+    @Test
+    fun `preflight throws when the player's thread refuses its eligibility check`() = runTest {
+        val dispatcher = FakeDispatcher()
+        dispatcher.refuse()
+        val pipeline = pipeline(mockk(relaxed = true), mockk(relaxed = true), dispatcher = dispatcher)
+
+        val failure = runCatching { pipeline.preflight(player, baseCrate()) }.exceptionOrNull()
+
+        assertTrue(failure is EntityUnavailableException, "preflight failed with $failure")
     }
 
     @Test
@@ -147,31 +172,17 @@ class OpeningPipelineSpecTest {
     private fun pipeline(
         storage: StorageService,
         keyService: KeyService,
-        economy: SlateEconomyService? = null,
+        economy: FakeVaultEconomy? = null,
+        dispatcher: so.alaz.taffy.platform.Dispatcher = FakeDispatcher(),
     ): OpeningPipeline {
-        val scheduler = mockk<PlatformScheduler>()
-        every { scheduler.runGlobal(any()) } answers {
-            firstArg<() -> Unit>().invoke()
-            object : CancellableTask {
-                override fun cancel() {}
-                override val isCancelled: Boolean = false
-            }
-        }
-        every { scheduler.runForPlayerEntity(any(), any()) } answers {
-            secondArg<() -> Unit>().invoke()
-            object : CancellableTask {
-                override fun cancel() {}
-                override val isCancelled: Boolean = false
-            }
-        }
         return OpeningPipeline(
             keyService = keyService,
             prizeEngine = mockk<PrizeEngine>(relaxed = true),
             pityTracker = mockk<PityTracker>(relaxed = true),
             storageService = storage,
-            scheduler = scheduler,
+            dispatcher = dispatcher,
             crateEligibilityService = CrateEligibilityService(),
-            economyService = economy,
+            economy = { economy },
         )
     }
 

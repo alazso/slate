@@ -25,6 +25,7 @@ class SlotMachineAnimation(
     }
     private val revealTailEffective = revealTailTicks.coerceIn(1, (totalTicks / 2).coerceAtLeast(1))
     private val revealStart = (totalTicks - revealTailEffective).coerceAtLeast(0)
+    override val revealStartTick: Int get() = revealStart
 
     override fun shouldRenderOnTick(tick: Int): Boolean {
         if (tick >= totalTicks) return false

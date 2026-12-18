@@ -3,6 +3,7 @@ package so.alaz.slate.gui.menu
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.launch
+import net.kyori.adventure.text.format.NamedTextColor
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
@@ -16,21 +17,24 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.gui.preview.PreviewGui
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForCrateKey
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.opening.OpenPreflightResult
 import so.alaz.slate.opening.FailureReason
 import so.alaz.slate.player.AnchorLookup
+import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.slate.player.PityProgressEntry
 
 /**
  * Crate Detail menu — opened when the player clicks a crate tile in `CrateMenuGui`.
  *
- * Implements GUI-REFACTOR.md §2:
+ * Layout:
  *   - Slot 4: crate icon with full info lore
  *   - Slot 10: preview rewards
  *   - Slot 12: dynamic open button (state-aware material/lore)
@@ -44,7 +48,10 @@ class CrateDetailGui(
     private val crateId: String,
     private val backFactory: (Player) -> SlateGui,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_CRATE_DETAIL_TITLE, mapOf("name" to (SlateAPI.crateManager()?.byId(crateId)?.name ?: crateId))),
+    title = GuiTitle.message(
+        MessageKeys.GUI_CRATE_DETAIL_TITLE,
+        mapOf("name" to (SlateAPI.crateManager()?.byId(crateId)?.name?.let(::OwnerText) ?: crateId)),
+    ),
     rows = 5,
 ) {
     override suspend fun onBeforeOpen(player: Player) {
@@ -60,10 +67,15 @@ class CrateDetailGui(
         val keyService = SlateAPI.keyService()
         val openService = SlateAPI.openService()
         val query = SlateAPI.playerCrateQueryService() ?: return
+        val dispatcher = SlateAPI.scheduler() ?: return
+        val eligibilityService = SlateAPI.crateEligibilityService()
 
+        val (location, eligibility) = dispatcher.runForPlayer(player) {
+            player.location to eligibilityService?.canOpen(player, crate)
+        }
         val keys = keyService?.getVirtualKeys(player.uniqueId, crate.id) ?: 0
-        val preflight = openService?.preflightById(player, crate.id)
-        val anchor = query.nearestAnchorForCrate(player, crate.id) ?: query.nearestAnchor(player)
+        val preflight = openService?.preflightById(player, crate.id, 1, eligibility)
+        val anchor = query.nearestAnchorForCrate(location, crate.id) ?: query.nearestAnchor(location)
         val lifetime = query.lifetimeOpens(player, crate.id)
         val latest = query.latestOpen(player, crate.id)
         val pity = query.pityProgress(player).firstOrNull { it.crate.id == crate.id }
@@ -110,7 +122,7 @@ class CrateDetailGui(
         return item
     }
 
-    private fun crateIcon(
+    private suspend fun crateIcon(
         player: Player,
         crate: CrateDefinition,
         keys: Int,
@@ -122,7 +134,7 @@ class CrateDetailGui(
             ?.takeIf { it.reason == FailureReason.ON_COOLDOWN }
             ?.cooldownRemainingMillis ?: 0L
         val placeholders = mapOf(
-            "name" to crate.name,
+            "name" to OwnerText(crate.name),
             "id" to crate.id,
             "requiredKeys" to crate.requiredKeys,
             "availableKeys" to keys,
@@ -134,9 +146,13 @@ class CrateDetailGui(
             "worlds" to crate.allowedWorlds.joinToString(", ").ifBlank { "all" },
             "costSummary" to crateCostSummary(crate),
         )
+        val (name, lore) = GuiText.forViewer(player) { viewer ->
+            GuiText.component(viewer, MessageKeys.GUI_CRATE_DETAIL_TITLE, placeholders) to
+                GuiText.lore(viewer, MessageKeys.GUI_CRATE_DETAIL_STATS_LORE, placeholders)
+        }
         stack.editMeta { meta ->
-            meta.displayName(GuiText.component(player, MessageKeys.GUI_CRATE_DETAIL_TITLE, placeholders))
-            meta.lore(GuiText.lore(player, MessageKeys.GUI_CRATE_DETAIL_STATS_LORE, placeholders))
+            meta.displayName(name)
+            meta.lore(lore)
         }
         return stack
     }
@@ -147,13 +163,29 @@ class CrateDetailGui(
             meta.displayName(GuiText.component(MessageKeys.GUI_CRATE_DETAIL_PREVIEW_NAME))
             meta.lore(GuiText.lore(MessageKeys.GUI_CRATE_DETAIL_PREVIEW_LORE))
         }
-        return StaticSlot(item) { context ->
-            GuiSounds.navigate(context.player)
-            SlateAPI.guiService()?.openGui(
-                context.player,
-                PreviewGui(crate = crate, backFactory = { player -> backFactory(player) }),
-            )
+        return StaticSlot(item) { context -> openPreview(context.player, crate, tierFilter = null) }
+    }
+
+    /**
+     * Opens the preview of [crate], filtered to the tier [tierFilter] when it is not null, when
+     * [CommandMessages.checkPreview] allows it, and otherwise tells [player] why not. The permissions and the
+     * eligibility are read in one task on the player's thread, which also sends the refusal.
+     */
+    private suspend fun openPreview(player: Player, crate: CrateDefinition, tierFilter: String?) {
+        val dispatcher = SlateAPI.scheduler() ?: return
+        val eligibilityService = SlateAPI.crateEligibilityService()
+        val allowed = dispatcher.runForPlayer(player) {
+            CommandMessages.checkPreview(player, crate, eligibilityService)
         }
+        if (!allowed) {
+            GuiSounds.denied(player)
+            return
+        }
+        GuiSounds.navigate(player)
+        SlateAPI.guiService()?.openGui(
+            player,
+            PreviewGui(crate, backFactory = { backFactory(it) }, initialTierFilter = tierFilter),
+        )
     }
 
     private fun openTile(crate: CrateDefinition, keys: Int, preflight: OpenPreflightResult?): StaticSlot {
@@ -174,7 +206,7 @@ class CrateDetailGui(
             "costSummary" to crateCostSummary(crate),
             "reason" to ((preflight as? OpenPreflightResult.Blocked)
                 ?.let {
-                    if (cooldownMs > 0L) GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_COOLDOWN, mapOf("remaining" to CrateMenuGui.formatDuration(cooldownMs)))
+                    if (cooldownMs > 0L) GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_COOLDOWN, mapOf("remaining" to CrateMenuGui.formatDuration(cooldownMs)))
                     else CommandMessages.openFailureReason(it.reason)
                 } ?: ""),
         )
@@ -211,7 +243,7 @@ class CrateDetailGui(
             else -> {
                 if (preflight is OpenPreflightResult.Ready) {
                     GuiSounds.success(context.player)
-                    SlateAPI.messageService()?.hotbar(context.player, MessageKeys.GUI_CRATE_DETAIL_OPEN_READY_HOTBAR, mapOf("crate" to crate.name))
+                    SlateAPI.messages()?.sendActionBar(context.player, MessageKeys.GUI_CRATE_DETAIL_OPEN_READY_HOTBAR, mapOf("crate" to OwnerText(crate.name)))
                     context.session.closeRequested = true
                     val openService = SlateAPI.openService() ?: return
                     val scope = SlateAPI.pluginScope() ?: return
@@ -220,7 +252,7 @@ class CrateDetailGui(
                     }
                 } else {
                     GuiSounds.denied(context.player)
-                    SlateAPI.messageService()?.hotbar(context.player, MessageKeys.GUI_COMMON_DENIED_HOTBAR)
+                    SlateAPI.messages()?.sendActionBar(context.player, MessageKeys.GUI_COMMON_DENIED_HOTBAR)
                 }
             }
         }
@@ -231,7 +263,7 @@ class CrateDetailGui(
         val placeholders = mapOf(
             "crate" to crate.id,
             "location" to (anchor?.let { "${it.x}, ${it.y}, ${it.z}" }
-                ?: GuiText.raw(MessageKeys.GUI_CRATE_DETAIL_LOCATE_NONE)),
+                ?: GuiText.component(MessageKeys.GUI_CRATE_DETAIL_LOCATE_NONE)),
         )
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_CRATE_DETAIL_LOCATE_NAME, placeholders))
@@ -261,7 +293,7 @@ class CrateDetailGui(
     ): StaticSlot {
         val item = ItemStack(Material.KNOWLEDGE_BOOK)
         val pityProgress = pity?.let { progressBar(it.current, it.required) } ?: "—"
-        val lastOpened = lastOpenedAt?.let { relativeTime(it) } ?: GuiText.raw(MessageKeys.GUI_COMMON_NO_DATA)
+        val lastOpened = lastOpenedAt?.let { relativeTime(it) } ?: GuiText.component(MessageKeys.GUI_COMMON_NO_DATA)
         val placeholders = mapOf(
             "lifetimeOpens" to lifetime,
             "lastOpened" to lastOpened,
@@ -283,22 +315,18 @@ class CrateDetailGui(
         val material = tierMaterial(tier.id)
         val item = ItemStack(material)
         val placeholders = mapOf(
-            "tierName" to tier.displayName,
-            "tierColor" to color,
+            "tierName" to OwnerText(tier.displayName),
+            "tier_color" to (NamedTextColor.NAMES.value(color) ?: NamedTextColor.GOLD),
             "tierChance" to String.format(java.util.Locale.ROOT, "%.2f%%", chance),
             "rewardCount" to rewardCount,
         )
+        // A tier tile name may name its color as {tierColor} inside a tag, where no value can be inserted.
+        val nameTemplate = GuiText.template(MessageKeys.GUI_CRATE_DETAIL_TIER_NAME).replace("{tierColor}", color)
         item.editMeta { meta ->
-            meta.displayName(GuiText.component(MessageKeys.GUI_CRATE_DETAIL_TIER_NAME, placeholders))
+            meta.displayName(GuiText.render(nameTemplate, placeholders))
             meta.lore(GuiText.lore(MessageKeys.GUI_CRATE_DETAIL_TIER_LORE, placeholders))
         }
-        return StaticSlot(item) { context ->
-            GuiSounds.navigate(context.player)
-            SlateAPI.guiService()?.openGui(
-                context.player,
-                PreviewGui(crate, backFactory = { backFactory(it) }, initialTierFilter = tier.id),
-            )
-        }
+        return StaticSlot(item) { context -> openPreview(context.player, crate, tier.id) }
     }
 
     private fun backTile(): StaticSlot {
@@ -314,14 +342,10 @@ class CrateDetailGui(
     }
 
     private fun crateCostSummary(crate: CrateDefinition): String {
-        val economy = SlateAPI.economyService()
+        val economy = SlateAPI.economy()
         val costs = crate.costs.filterIsInstance<so.alaz.slate.crate.CrateCost.CurrencyCost>()
         if (costs.isEmpty()) return "—"
-        return costs.joinToString(", ") { cost ->
-            val rendered = economy?.formatAmount(cost.amount, cost.provider, cost.currency)
-                ?: cost.amount.asPersistedString()
-            "$rendered ${cost.currency}"
-        }
+        return costs.joinToString(", ") { cost -> so.alaz.slate.economy.MoneyAmounts.format(economy, cost.amount) }
     }
 
     private fun progressBar(current: Int, required: Int): String {

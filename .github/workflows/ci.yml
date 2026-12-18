@@ -4,15 +4,64 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build and test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
-          cache: gradle
-      - name: Build and test
-        run: ./gradlew --no-daemon build test
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build, test and coverage gate
+        run: ./gradlew build --no-configuration-cache --stacktrace
+
+      # SQLite runs in a temporary folder; MySQL, MariaDB and PostgreSQL run in Testcontainers on the runner's Docker.
+      - name: Storage suites on SQLite, MySQL, MariaDB and PostgreSQL
+        id: database
+        timeout-minutes: 30
+        run: ./gradlew databaseTest --no-configuration-cache --stacktrace
+
+      - name: Upload storage suite reports
+        if: failure() && steps.database.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: database-test-reports
+          path: |
+            build/reports/tests/databaseTest/
+            build/test-results/databaseTest/
+          if-no-files-found: warn
+
+      - name: Resolve plugin jar
+        id: jar
+        run: |
+          version="$(sed -n 's/^version=//p' gradle.properties | tr -d '[:space:]')"
+          if [ -z "$version" ]; then
+            echo "::error::gradle.properties sets no version."
+            exit 1
+          fi
+          echo "name=slate-$version" >> "$GITHUB_OUTPUT"
+          echo "path=build/libs/slate-$version.jar" >> "$GITHUB_OUTPUT"
+
+      - name: Check plugin jar contents
+        env:
+          JAR: ${{ steps.jar.outputs.path }}
+        run: bash .github/scripts/check-jar-contents.sh "$JAR"
+
+      - name: Upload plugin jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.jar.outputs.name }}
+          path: ${{ steps.jar.outputs.path }}
+          if-no-files-found: error

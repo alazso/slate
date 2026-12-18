@@ -10,6 +10,7 @@ import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import java.util.UUID
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.bukkit.Bukkit
 import org.bukkit.Material
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import so.alaz.slate.SlateKeys
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
@@ -33,15 +35,18 @@ import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.CrateType
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.Prize
+import so.alaz.slate.crate.CrateConfigException
+import so.alaz.slate.item.CustomItemReference
+import so.alaz.slate.item.ItemBuildOutcome
 import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemFactory
-import so.alaz.slate.key.providers.ItemsAdderPhysicalKeyProvider
-import so.alaz.slate.key.providers.NexoPhysicalKeyProvider
-import so.alaz.slate.scheduler.BukkitMainDispatcher
-import so.alaz.slate.scheduler.CancellableTask
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.slate.message.SlateText
 import so.alaz.slate.storage.StorageService
-import so.alaz.slate.util.ComponentUtil
+import so.alaz.taffy.hooks.CustomItemPlugin
+import so.alaz.taffy.hooks.CustomItems
+import so.alaz.taffy.platform.EntityUnavailableException
+import so.alaz.taffy.platform.FakeDispatcher
+import so.alaz.taffy.platform.ThreadTag
 
 class KeyServiceImplTest {
     @Test
@@ -50,7 +55,7 @@ class KeyServiceImplTest {
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, FakeDispatcher())
         every { crateManager.byId(crate.id) } returns crate
 
         val item = mockKeyItem(crate, amount = 2)
@@ -67,14 +72,14 @@ class KeyServiceImplTest {
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, FakeDispatcher())
         every { crateManager.byId(crate.id) } returns crate
 
         val item = mockKeyItem(
             crate,
             amount = 2,
-            lore = listOf(ComponentUtil.parse("<gray>Different lore</gray>")),
-            displayName = ComponentUtil.parse("<red>Old name</red>"),
+            lore = listOf(SlateText.owner("<gray>Different lore</gray>")),
+            displayName = SlateText.owner("<red>Old name</red>"),
             material = Material.STICK,
         )
 
@@ -87,7 +92,7 @@ class KeyServiceImplTest {
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, FakeDispatcher())
         every { crateManager.byId(crate.id) } returns null
         every { crateManager.all() } returns emptyList()
 
@@ -103,7 +108,7 @@ class KeyServiceImplTest {
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, FakeDispatcher())
         every { crateManager.byId("Strict") } returns null
         every { crateManager.all() } returns listOf(crate)
 
@@ -119,7 +124,7 @@ class KeyServiceImplTest {
         val crate = strictCrate()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, FakeDispatcher())
         every { crateManager.byId(any()) } returns crate
         every { crateManager.all() } returns listOf(crate)
 
@@ -140,7 +145,7 @@ class KeyServiceImplTest {
         ensureSlateKeysInitialized()
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, FakeDispatcher())
 
         val item = mockCrazyCratesKeyItem(null)
 
@@ -154,7 +159,7 @@ class KeyServiceImplTest {
         val crate = strictCrate(requiredKeys = 3)
         val crateManager = mockk<CrateManager>(relaxed = true)
         val storage = mockk<StorageService>()
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val service = KeyServiceImpl(crateManager, storage, FakeDispatcher())
         val player = mockk<Player>(relaxed = true)
         val playerId = UUID.randomUUID()
         every { player.uniqueId } returns playerId
@@ -167,21 +172,137 @@ class KeyServiceImplTest {
     }
 
     @Test
-    fun `physical hasKey counts matching stacks against requiredKeys`() = runTest {
+    fun `physical hasKey counts matching stacks against requiredKeys on the player's thread`() = runTest {
         ensureSlateKeysInitialized()
         val crate = strictCrate(requiredKeys = 3)
         val crateManager = mockk<CrateManager>()
         val storage = mockk<StorageService>(relaxed = true)
-        val service = KeyServiceImpl(crateManager, storage, mainDispatcher())
+        val dispatcher = FakeDispatcher()
+        val service = KeyServiceImpl(crateManager, storage, dispatcher)
         every { crateManager.byId(crate.id) } returns crate
 
         val first = mockKeyItem(crate, amount = 1)
         val second = mockKeyItem(crate, amount = 2)
 
-        val player = mockk<Player>(relaxed = true)
+        val player = onlinePlayer()
         every { player.inventory.contents } returns arrayOf(first, second)
 
-        assertTrue(service.hasKey(player, crate, KeyType.Physical))
+        try {
+            assertTrue(service.hasKey(player, crate, KeyType.Physical))
+            assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags())
+        } finally {
+            unmockkStatic(Bukkit::class)
+        }
+    }
+
+    @Test
+    fun `every physical key change runs on the player's thread`() = runTest {
+        ensureSlateKeysInitialized()
+        val crate = strictCrate(requiredKeys = 1)
+        val crateManager = mockk<CrateManager>()
+        every { crateManager.byId(crate.id) } returns crate
+        val dispatcher = FakeDispatcher()
+        val service = KeyServiceImpl(crateManager, mockk<StorageService>(relaxed = true), dispatcher)
+        val player = onlinePlayer()
+        every { player.inventory.contents } answers { arrayOf(mockKeyItem(crate, amount = 2)) }
+
+        try {
+            assertTrue(service.consumeKey(player, crate, KeyType.Physical))
+            assertEquals(1, service.takePhysicalKeys(player, crate, 1))
+            assertEquals(2, service.resetPhysicalKeys(player, crate))
+
+            assertEquals(List(3) { ThreadTag.entity(player.uniqueId) }, dispatcher.tags())
+        } finally {
+            unmockkStatic(Bukkit::class)
+        }
+    }
+
+    @Test
+    fun `a physical key change the player's thread refuses throws and leaves the inventory alone`() = runTest {
+        ensureSlateKeysInitialized()
+        val crate = strictCrate(requiredKeys = 1)
+        val crateManager = mockk<CrateManager>()
+        every { crateManager.byId(crate.id) } returns crate
+        val dispatcher = FakeDispatcher()
+        dispatcher.refuse()
+        val service = KeyServiceImpl(crateManager, mockk<StorageService>(relaxed = true), dispatcher)
+        val player = onlinePlayer()
+
+        try {
+            val consume = runCatching { service.consumeKey(player, crate, KeyType.Physical) }.exceptionOrNull()
+            val count = runCatching { service.countKeys(player, crate, KeyType.Physical) }.exceptionOrNull()
+
+            assertTrue(consume is EntityUnavailableException, "consume failed with $consume")
+            assertTrue(count is EntityUnavailableException, "count failed with $count")
+
+            verify(exactly = 0) { player.inventory }
+        } finally {
+            unmockkStatic(Bukkit::class)
+        }
+    }
+
+    @Test
+    fun `a physical key give runs on the player's thread`() = runTest {
+        ensureSlateKeysInitialized()
+        val crate = strictCrate()
+        val dispatcher = FakeDispatcher()
+        val service = KeyServiceImpl(mockk<CrateManager>(), mockk<StorageService>(relaxed = true), dispatcher)
+        val player = onlinePlayer()
+        val key = mockk<ItemStack>(relaxed = true)
+        every { key.type } returns Material.TRIPWIRE_HOOK
+        every { player.inventory.addItem(*anyVararg()) } returns hashMapOf()
+        mockkObject(KeyItems, PhysicalKeyUtil, Material.TRIPWIRE_HOOK)
+        every { Material.TRIPWIRE_HOOK.maxStackSize } returns 64
+        every { KeyItems.mint(crate, any()) } returns key
+        every { PhysicalKeyUtil.markAsKey(key, crate) } returns key
+
+        try {
+            dispatcher.hold()
+            val giving = async { service.givePhysicalKeys(player, crate, 3) }
+            testScheduler.runCurrent()
+
+            assertEquals(1, dispatcher.held())
+            verify(exactly = 0) { player.inventory }
+            verify(exactly = 0) { KeyItems.mint(any(), any()) }
+
+            dispatcher.runHeld()
+
+            assertEquals(3, giving.await())
+            verify(exactly = 1) { player.inventory.addItem(key) }
+            assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags())
+        } finally {
+            unmockkObject(KeyItems, PhysicalKeyUtil, Material.TRIPWIRE_HOOK)
+            unmockkStatic(Bukkit::class)
+        }
+    }
+
+    @Test
+    fun `a physical key give the player's thread refuses throws and gives nothing`() = runTest {
+        val crate = strictCrate()
+        val dispatcher = FakeDispatcher()
+        dispatcher.refuse()
+        val service = KeyServiceImpl(mockk<CrateManager>(), mockk<StorageService>(relaxed = true), dispatcher)
+        val player = onlinePlayer()
+
+        try {
+            val give = runCatching { service.givePhysicalKeys(player, crate, 2) }.exceptionOrNull()
+
+            assertTrue(give is EntityUnavailableException, "give failed with $give")
+            verify(exactly = 0) { player.inventory }
+            assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags())
+        } finally {
+            unmockkStatic(Bukkit::class)
+        }
+    }
+
+    /** A player that [Bukkit.getPlayer] finds online under its id, with [Bukkit] mocked until the caller unmocks it. */
+    private fun onlinePlayer(): Player {
+        val player = mockk<Player>(relaxed = true)
+        val id = UUID.randomUUID()
+        every { player.uniqueId } returns id
+        mockkStatic(Bukkit::class)
+        every { Bukkit.getPlayer(id) } returns player
+        return player
     }
 
     @Test
@@ -192,18 +313,84 @@ class KeyServiceImplTest {
 
         mockkObject(ItemFactory)
         try {
-            every { ItemFactory.build(capture(request)) } returns item
+            every { ItemFactory.buildOutcome(capture(request)) } returns ItemBuildOutcome(item)
 
-            val minted = NexoPhysicalKeyProvider.mint(crate, 2)
+            val minted = KeyItems.mint(crate, 2)
 
             assertEquals(item, minted)
-            assertEquals("nexo", request.captured.provider)
-            assertEquals("slate:key", request.captured.itemId)
+            assertEquals(CustomItemReference(CustomItemPlugin.NEXO, "slate:key"), request.captured.customItem)
+            assertNull(request.captured.material)
             assertEquals(2, request.captured.amount)
             assertEquals(true, request.captured.overlay.glint)
         } finally {
             unmockkObject(ItemFactory)
         }
+    }
+
+    @Test
+    fun `a key whose plugin is off is not minted and the reason names the setting, the id and the reason`() {
+        val crate = strictCrate(provider = KeyProvider.ItemsAdder, providerItemId = "itemsadder:keys/strict_key")
+
+        val refused = assertThrows<CrateConfigException> { KeyItems.mint(crate, 1) }
+
+        assertEquals(
+            "key.providerItemId of crate '${crate.id}': itemsadder:keys/strict_key was not built: " +
+                "ItemsAdder is not installed, not enabled or not visible to Slate (PLUGIN_OFF)",
+            refused.message,
+        )
+    }
+
+    @Test
+    fun `a key whose plugin is still loading its items is not minted and names the plugin`() {
+        val crate = strictCrate(provider = KeyProvider.Nexo, providerItemId = "slate:key")
+
+        mockkObject(ItemFactory)
+        try {
+            every { ItemFactory.buildOutcome(any()) } returns
+                ItemBuildOutcome(null, CustomItems.Built.Reason.NOT_READY)
+
+            val loading = assertThrows<ItemPluginLoadingException> { KeyItems.mint(crate, 1) }
+
+            assertEquals(CustomItemPlugin.NEXO, loading.plugin)
+            assertEquals(
+                "key.providerItemId of crate '${crate.id}': nexo:slate:key was not built: " +
+                    "Nexo is still loading its items (NOT_READY)",
+                loading.message,
+            )
+        } finally {
+            unmockkObject(ItemFactory)
+        }
+    }
+
+    @Test
+    fun `a key whose plugin has no item with its id is not minted and is not held`() {
+        val crate = strictCrate(provider = KeyProvider.Nexo, providerItemId = "slate:key")
+
+        mockkObject(ItemFactory)
+        try {
+            every { ItemFactory.buildOutcome(any()) } returns
+                ItemBuildOutcome(null, CustomItems.Built.Reason.UNKNOWN_ID)
+
+            val refused = assertThrows<CrateConfigException> { KeyItems.mint(crate, 1) }
+
+            assertFalse(refused is ItemPluginLoadingException)
+            assertEquals(
+                "key.providerItemId of crate '${crate.id}': nexo:slate:key was not built: " +
+                    "Nexo has no item with that id (UNKNOWN_ID)",
+                refused.message,
+            )
+        } finally {
+            unmockkObject(ItemFactory)
+        }
+    }
+
+    @Test
+    fun `a craftengine key id without a namespace is not minted`() {
+        val crate = strictCrate(provider = KeyProvider.CraftEngine, providerItemId = "topaz")
+
+        val refused = assertThrows<CrateConfigException> { KeyItems.mint(crate, 1) }
+
+        assertTrue(refused.message!!.contains("craftengine:<namespace>:<id>"), refused.message)
     }
 
     @Test
@@ -214,17 +401,84 @@ class KeyServiceImplTest {
 
         mockkObject(ItemFactory)
         try {
-            every { ItemFactory.build(capture(request)) } returns item
+            every { ItemFactory.buildOutcome(capture(request)) } returns ItemBuildOutcome(item)
 
-            val minted = ItemsAdderPhysicalKeyProvider.mint(crate, 2)
+            val minted = KeyItems.mint(crate, 2)
 
             assertEquals(item, minted)
-            assertEquals("itemsadder", request.captured.provider)
-            assertEquals("itemsadder:keys/strict_key", request.captured.itemId)
+            assertEquals("itemsadder:keys/strict_key", request.captured.customItem?.text)
             assertEquals(2, request.captured.amount)
             assertEquals(true, request.captured.overlay.glint)
         } finally {
             unmockkObject(ItemFactory)
+        }
+    }
+
+    @Test
+    fun `oraxen, mmoitems and headdatabase physical keys are built through custom items`() {
+        val keys = listOf(
+            Triple(KeyProvider.Oraxen, "ruby_key", CustomItemReference(CustomItemPlugin.ORAXEN, "ruby_key")),
+            Triple(
+                KeyProvider.MMOItems,
+                "MISCELLANEOUS:CRATE_KEY",
+                CustomItemReference(CustomItemPlugin.MMOITEMS, "MISCELLANEOUS:CRATE_KEY"),
+            ),
+            Triple(KeyProvider.HeadDatabase, "hdb:1234", CustomItemReference(CustomItemPlugin.HEADDATABASE, "1234")),
+        )
+        val item = mockk<ItemStack>(relaxed = true)
+        val requests = mutableListOf<ItemBuildRequest>()
+
+        mockkObject(ItemFactory)
+        try {
+            every { ItemFactory.buildOutcome(capture(requests)) } returns ItemBuildOutcome(item)
+
+            keys.forEach { (provider, id, _) ->
+                assertEquals(item, KeyItems.mint(strictCrate(provider = provider, providerItemId = id), 3))
+            }
+
+            assertEquals(keys.map { it.third }, requests.map { it.customItem })
+            requests.forEach { request ->
+                assertNull(request.material)
+                assertEquals(3, request.amount)
+            }
+        } finally {
+            unmockkObject(ItemFactory)
+        }
+    }
+
+    @Test
+    fun `an oraxen, mmoitems or headdatabase key whose item is not built names the plugin and the reason`() {
+        val crate = strictCrate(provider = KeyProvider.HeadDatabase, providerItemId = "1234")
+
+        mockkObject(ItemFactory)
+        try {
+            every { ItemFactory.buildOutcome(any()) } returns
+                ItemBuildOutcome(null, CustomItems.Built.Reason.UNKNOWN_ID)
+
+            val refused = assertThrows<CrateConfigException> { KeyItems.mint(crate, 1) }
+
+            assertEquals(
+                "key.providerItemId of crate '${crate.id}': headdatabase:1234 was not built: " +
+                    "HeadDatabase has no item with that id (UNKNOWN_ID)",
+                refused.message,
+            )
+        } finally {
+            unmockkObject(ItemFactory)
+        }
+    }
+
+    @Test
+    fun `an oraxen, mmoitems or headdatabase key opens by its crate tag`() {
+        ensureSlateKeysInitialized()
+        listOf(KeyProvider.Oraxen, KeyProvider.MMOItems, KeyProvider.HeadDatabase).forEach { provider ->
+            val crate = strictCrate(provider = provider, providerItemId = "MISCELLANEOUS:CRATE_KEY")
+            val crateManager = mockk<CrateManager>()
+            val service = KeyServiceImpl(crateManager, mockk<StorageService>(relaxed = true), FakeDispatcher())
+            every { crateManager.byId(crate.id) } returns crate
+
+            val item = mockKeyItem(crate, amount = 1, material = Material.PLAYER_HEAD)
+
+            assertEquals(crate.id, service.getCrateForKey(item)?.id, provider.name)
         }
     }
 
@@ -242,9 +496,9 @@ class KeyServiceImplTest {
 
         mockkObject(ItemFactory)
         try {
-            every { ItemFactory.build(capture(request)) } returns item
+            every { ItemFactory.buildOutcome(capture(request)) } returns ItemBuildOutcome(item)
 
-            ItemsAdderPhysicalKeyProvider.mint(crate, 1)
+            KeyItems.mint(crate, 1)
 
             assertEquals(
                 CratePlaceholderResolver.render(crate.keyDefinition.name, crate),
@@ -282,13 +536,13 @@ class KeyServiceImplTest {
         val item = mockk<ItemStack>(relaxed = true)
         val meta = mockk<ItemMeta>(relaxed = true)
         val pdc = mockk<PersistentDataContainer>(relaxed = true)
-        val effectiveLore = lore ?: CratePlaceholderResolver.renderLore(crate.keyDefinition.lore, crate).map(ComponentUtil::parse)
+        val effectiveLore = lore ?: CratePlaceholderResolver.renderLore(crate.keyDefinition.lore, crate).map { SlateText.owner(it) }
 
         every { item.type } returns (material ?: crate.keyDefinition.material)
         every { item.amount } returns amount
         every { item.itemMeta } returns meta
         every { meta.persistentDataContainer } returns pdc
-        every { meta.displayName() } returns (displayName ?: ComponentUtil.parse(CratePlaceholderResolver.render(crate.keyDefinition.name, crate)))
+        every { meta.displayName() } returns (displayName ?: SlateText.owner(CratePlaceholderResolver.render(crate.keyDefinition.name, crate)))
         every { meta.lore() } returns effectiveLore
         every { meta.customModelData } returns crate.keyDefinition.customModelData.first().toInt()
 
@@ -355,15 +609,4 @@ class KeyServiceImplTest {
         ),
     )
 
-    private fun mainDispatcher(): BukkitMainDispatcher {
-        val scheduler = mockk<PlatformScheduler>()
-        every { scheduler.runGlobal(any()) } answers {
-            firstArg<() -> Unit>().invoke()
-            object : CancellableTask {
-                override fun cancel() {}
-                override val isCancelled: Boolean = false
-            }
-        }
-        return BukkitMainDispatcher(scheduler)
-    }
 }

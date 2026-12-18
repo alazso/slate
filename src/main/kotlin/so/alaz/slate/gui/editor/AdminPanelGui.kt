@@ -11,6 +11,7 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
@@ -18,14 +19,14 @@ import so.alaz.slate.message.MessageKeys
 /**
  * Admin Panel — opened via `/sla editor`.
  *
- * Implements GUI-REFACTOR.md §8:
+ * Layout:
  *   - Slot 4: Slate header showing plugin metadata
- *   - Row 1: managers (Crate / Key / Currency / Anchor)
+ *   - Row 1: managers (Crate / Key / Anchor)
  *   - Row 3: ops (Health / Debug / Reload / Backup) — each invokes real services through AdminActions
  *   - Slot 53: close
  */
 class AdminPanelGui : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_ADMIN_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_ADMIN_TITLE),
     rows = 6,
 ) {
     override suspend fun onBeforeOpen(player: Player) {
@@ -39,9 +40,6 @@ class AdminPanelGui : SlateGui(
         })
         slot(12, managerTile(Material.TRIPWIRE_HOOK, MessageKeys.GUI_ADMIN_KEY_MANAGER_NAME, MessageKeys.GUI_ADMIN_KEY_MANAGER_LORE) {
             SlateAPI.guiService()?.openGui(it, KeyManagerGui())
-        })
-        slot(14, managerTile(Material.GOLD_INGOT, MessageKeys.GUI_ADMIN_CURRENCY_MANAGER_NAME, MessageKeys.GUI_ADMIN_CURRENCY_MANAGER_LORE) {
-            SlateAPI.guiService()?.openGui(it, CurrencyManagerGui())
         })
         slot(16, managerTile(Material.LODESTONE, MessageKeys.GUI_ADMIN_ANCHOR_MANAGER_NAME, MessageKeys.GUI_ADMIN_ANCHOR_MANAGER_LORE) {
             SlateAPI.guiService()?.openGui(it, AnchorManagerGui())
@@ -142,7 +140,13 @@ class AdminPanelGui : SlateGui(
             meta.lore(GuiText.lore(MessageKeys.GUI_ADMIN_RELOAD_LORE))
         }
         return StaticSlot(item) { context ->
-            val result = AdminActions.reload()
+            val plugin = SlateAPI.plugin()
+            if (plugin == null) {
+                GuiSounds.denied(context.player)
+                CommandMessages.notInitialized(context.player)
+                return@StaticSlot
+            }
+            val result = AdminActions.reloadOnGlobalThread(plugin.globalDispatcher)
             val summary = result.crateSummary
             if (summary == null) {
                 GuiSounds.denied(context.player)
@@ -168,7 +172,13 @@ class AdminPanelGui : SlateGui(
             meta.lore(GuiText.lore(MessageKeys.GUI_ADMIN_BACKUP_LORE))
         }
         return StaticSlot(item) { context ->
-            when (val result = AdminActions.backup()) {
+            val storage = SlateAPI.plugin()?.storageService
+            if (storage == null) {
+                GuiSounds.denied(context.player)
+                CommandMessages.notInitialized(context.player)
+                return@StaticSlot
+            }
+            when (val result = AdminActions.backup(storage)) {
                 is AdminActions.BackupResult.Created -> {
                     GuiSounds.success(context.player)
                     CommandMessages.chat(
@@ -177,22 +187,17 @@ class AdminPanelGui : SlateGui(
                         mapOf("file" to result.file.fileName),
                     )
                 }
-                is AdminActions.BackupResult.SqliteOnly -> {
+                is AdminActions.BackupResult.ServerDatabase -> {
                     GuiSounds.denied(context.player)
-                    CommandMessages.chat(context.player, MessageKeys.BACKUP_SQLITE_ONLY)
-                }
-                is AdminActions.BackupResult.DatabaseMissing -> {
-                    GuiSounds.denied(context.player)
-                    CommandMessages.chat(context.player, MessageKeys.BACKUP_DB_MISSING)
+                    CommandMessages.chat(
+                        context.player,
+                        MessageKeys.BACKUP_SERVER_DATABASE,
+                        mapOf("database" to result.database),
+                    )
                 }
                 is AdminActions.BackupResult.Failed -> {
                     GuiSounds.denied(context.player)
-                    CommandMessages.raw(
-                        context.player,
-                        "<red>Backup failed:</red> <gray>{error}</gray>",
-                        mapOf("error" to (result.error.message ?: result.error.javaClass.simpleName)),
-                        withPrefix = true,
-                    )
+                    CommandMessages.chat(context.player, MessageKeys.BACKUP_FAILED)
                 }
             }
         }

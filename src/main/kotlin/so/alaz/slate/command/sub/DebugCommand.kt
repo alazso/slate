@@ -6,31 +6,33 @@ import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.bukkit.Material
 import org.bukkit.attribute.Attribute
+import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import org.bukkit.persistence.PersistentDataType
 import so.alaz.slate.SlateKeys
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
-import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemFactory
-import so.alaz.slate.item.ItemOverlay
-import so.alaz.slate.item.ItemProviderRegistry
+import so.alaz.slate.item.toItemBuildRequest
 import so.alaz.slate.key.PhysicalKeyUtil
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
 import so.alaz.slate.probability.ProbabilityVariableService
+import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.WorldRestrictionUtil
+import so.alaz.taffy.platform.CommandHelpers
+import so.alaz.taffy.platform.EntityUnavailableException
 
 object DebugCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("debug")
             .then(
                 Commands.literal("helditem")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_ITEM) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_ITEM))
                     .executes { context ->
                         val player = context.source.sender as? Player
                         if (player == null) {
@@ -69,7 +71,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("key")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_ITEM) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_ITEM))
                     .executes { context ->
                         val player = context.source.sender as? Player
                         if (player == null) {
@@ -119,15 +121,13 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("crate")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_CRATE) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_CRATE))
                     .executes { context ->
                         debugCrates(context.source, crateId = null)
                     }
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context ->
                                 debugCrates(context.source, StringArgumentType.getString(context, "crate"))
                             },
@@ -135,7 +135,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("player")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_PLAYER) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_PLAYER))
                     .executes { context ->
                         val player = context.source.sender as? Player
                         if (player == null) {
@@ -147,12 +147,10 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("eligibility")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_ELIGIBILITY) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_ELIGIBILITY))
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context ->
                                 debugEligibility(context.source, StringArgumentType.getString(context, "crate"))
                             },
@@ -160,12 +158,10 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("placeholder")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_PLACEHOLDER) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_PLACEHOLDER))
                     .then(
                         Commands.argument("crate", StringArgumentType.word())
-                            .suggests { context, builder ->
-                                CommandSuggestions.suggestCrateIds(context.source, builder)
-                            }
+                            .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                             .executes { context ->
                                 val crateId = StringArgumentType.getString(context, "crate")
                                 val vars = ProbabilityVariableService.crateVariables(crateId)
@@ -192,7 +188,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("database")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_DATABASE) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_DATABASE))
                     .executes { context ->
                         val cfg = SlateAPI.configManager()?.current
                         if (cfg == null) {
@@ -212,8 +208,13 @@ object DebugCommand {
                     },
             )
             .then(
+                Commands.literal("storage")
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_DATABASE))
+                    .executes { context -> debugStorage(context.source.sender) },
+            )
+            .then(
                 Commands.literal("scheduler")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_SCHEDULER) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_SCHEDULER))
                     .executes { context ->
                         val plugin = SlateAPI.plugin()
                         if (plugin == null) {
@@ -224,8 +225,8 @@ object DebugCommand {
                             context.source.sender,
                             MessageKeys.DEBUG_SCHEDULER_SUMMARY,
                             mapOf(
-                                "platform" to so.alaz.slate.scheduler.ServerPlatform.current,
-                                "dispatcher" to plugin.mainDispatcher::class.simpleName,
+                                "platform" to ServerPlatform.of(plugin.scheduler.mode()),
+                                "dispatcher" to plugin.globalDispatcher::class.simpleName,
                             ),
                         )
                         Command.SINGLE_SUCCESS
@@ -233,7 +234,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("integrations")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_INTEGRATIONS) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_INTEGRATIONS))
                     .executes { context ->
                         val sender = context.source.sender
                         val plugin = SlateAPI.plugin()
@@ -241,28 +242,24 @@ object DebugCommand {
                             CommandMessages.notInitialized(sender)
                             return@executes 0
                         }
-                        val plugins = listOf("PlaceholderAPI", "Nexo", "CraftEngine", "Oraxen", "ItemsAdder", "MMOItems")
-                        val pluginStates = plugins.joinToString(", ") { name ->
-                            val enabled = plugin.server.pluginManager.getPlugin(name)?.isEnabled == true
-                            "$name=${if (enabled) "on" else "off"}"
-                        }
-                        val providerStates = itemProviderStates()
                         val probeStates = resolverProbeStates()
-                        val economyService = SlateAPI.economyService()
-                        val currencyProviders = economyService?.providers()
-                            ?.joinToString(", ") { "${it.id}=${if (it.isAvailable()) "ready" else "down"}" }
-                            .orEmpty()
-                            .ifBlank { "none" }
-                        val defaultProvider = SlateAPI.configManager()?.current?.currency?.defaultProvider ?: "n/a"
-                        val defaultCurrency = SlateAPI.configManager()?.current?.currency?.defaultCurrency ?: "n/a"
-                        val states = "plugins[$pluginStates] providers[$providerStates] probes[$probeStates] currency[$currencyProviders default=$defaultProvider/$defaultCurrency]"
+                        val economy = if (SlateAPI.economy() != null) "ready" else "none"
+                        val states = "probes[$probeStates] economy[vault=$economy]"
                         CommandMessages.chat(sender, MessageKeys.DEBUG_INTEGRATIONS_SUMMARY, mapOf("states" to states))
+                        plugin.integrations.lines().forEach { line ->
+                            CommandMessages.chat(sender, MessageKeys.DEBUG_INTEGRATIONS_LINE, mapOf("line" to line))
+                        }
                         Command.SINGLE_SUCCESS
                     },
             )
             .then(
+                Commands.literal("metrics")
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_INTEGRATIONS))
+                    .executes { context -> debugMetrics(context.source.sender) },
+            )
+            .then(
                 Commands.literal("dump")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_DUMP) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_DUMP))
                     .executes { context ->
                         val crateManager = SlateAPI.crateManager()
                         if (crateManager == null) {
@@ -287,7 +284,7 @@ object DebugCommand {
             )
             .then(
                 Commands.literal("toggle")
-                    .requires { it.sender.hasPermission(SlatePermissions.ADMIN_DEBUG_TOGGLE) }
+                    .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_TOGGLE))
                     .executes { context ->
                         val config = SlateAPI.configManager()?.current
                         if (config == null) {
@@ -300,6 +297,42 @@ object DebugCommand {
                     },
             )
             .build()
+
+    /** Sends the lines of [so.alaz.slate.storage.TaffyStorage.diagnostics], which neither wait nor take a connection. */
+    private fun debugStorage(sender: CommandSender): Int {
+        val plugin = SlateAPI.plugin()
+        if (plugin == null) {
+            CommandMessages.notInitialized(sender)
+            return 0
+        }
+        CommandMessages.chat(sender, MessageKeys.DEBUG_STORAGE_HEADER)
+        plugin.storageService.diagnostics().forEach { line ->
+            CommandMessages.chat(
+                sender,
+                MessageKeys.DEBUG_STORAGE_LINE,
+                mapOf("label" to line.label(), "value" to line.value()),
+            )
+        }
+        return Command.SINGLE_SUCCESS
+    }
+
+    /** Sends the lines of [so.alaz.slate.metrics.StartedMetrics.diagnostics], which read cached state only. */
+    private fun debugMetrics(sender: CommandSender): Int {
+        val metrics = SlateAPI.plugin()?.metrics
+        if (metrics == null) {
+            CommandMessages.notInitialized(sender)
+            return 0
+        }
+        CommandMessages.chat(sender, MessageKeys.DEBUG_METRICS_HEADER)
+        metrics.diagnostics().forEach { line ->
+            CommandMessages.chat(
+                sender,
+                MessageKeys.DEBUG_METRICS_LINE,
+                mapOf("label" to line.label(), "value" to line.value()),
+            )
+        }
+        return Command.SINGLE_SUCCESS
+    }
 
     private fun debugCrates(source: CommandSourceStack, crateId: String?): Int {
         val crateManager = SlateAPI.crateManager()
@@ -333,7 +366,7 @@ object DebugCommand {
         CommandMessages.chat(
             source.sender,
             MessageKeys.DEBUG_CRATE_HEADER,
-            mapOf("crate" to crate.id, "name" to crate.name),
+            mapOf("crate" to crate.id, "name" to OwnerText(crate.name)),
         )
         CommandMessages.chat(
             source.sender,
@@ -412,8 +445,7 @@ object DebugCommand {
         val keyService = SlateAPI.keyService()
         val storage = SlateAPI.storageService()
         val scope = SlateAPI.pluginScope()
-        val plugin = SlateAPI.plugin()
-        if (crateManager == null || keyService == null || storage == null || scope == null || plugin == null) {
+        if (crateManager == null || keyService == null || storage == null || scope == null) {
             CommandMessages.notInitialized(player)
             return 0
         }
@@ -424,21 +456,26 @@ object DebugCommand {
         }
 
         CommandMessages.chat(player, MessageKeys.DEBUG_ELIGIBILITY_CHECKING, mapOf("crate" to crate.id))
+        val worldAllowed = WorldRestrictionUtil.isAllowed(player.world, crate.allowedWorlds)
+        val permitted = SlatePermissions.mayOpenCrate(player, crate.id)
         scope.launch {
-            val worldAllowed = WorldRestrictionUtil.isAllowed(player.world, crate.allowedWorlds)
             val cooldown = storage.getCooldown(player.uniqueId, crate.id)
             val opens = storage.countOpens(player.uniqueId, crate.id)
             val pity = storage.getPityCount(player.uniqueId, crate.id)
             val virtualKeys = keyService.getVirtualKeys(player.uniqueId, crate.id)
             val hasVirtual = keyService.hasKey(player, crate, so.alaz.slate.key.KeyType.Virtual)
-            val hasPhysical = keyService.hasKey(player, crate, so.alaz.slate.key.KeyType.Physical)
-            withContext(plugin.mainDispatcher) {
+            val hasPhysical = try {
+                keyService.hasKey(player, crate, so.alaz.slate.key.KeyType.Physical)
+            } catch (_: EntityUnavailableException) {
+                return@launch
+            }
+            CommandMessages.dispatchForSender(player) {
                 CommandMessages.chat(player, MessageKeys.DEBUG_ELIGIBILITY_HEADER, mapOf("crate" to crate.id))
                 CommandMessages.chat(
                     player,
                     MessageKeys.DEBUG_ELIGIBILITY_PERMISSION,
                     mapOf(
-                        "permission" to player.hasPermission("${SlatePermissions.OPEN_CRATE_PREFIX}${crate.id}"),
+                        "permission" to permitted,
                         "worldAllowed" to worldAllowed,
                     ),
                 )
@@ -457,55 +494,19 @@ object DebugCommand {
         return Command.SINGLE_SUCCESS
     }
 
-    private fun itemProviderStates(): String {
-        val providers = listOf("vanilla", "nexo", "craftengine", "oraxen", "itemsadder", "mmoitems")
-        return providers.joinToString(", ") { providerId ->
-            val provider = ItemProviderRegistry.provider(providerId)
-            val state = when {
-                provider == null -> "missing"
-                provider.isAvailable() -> "ready"
-                else -> "unavailable"
-            }
-            "$providerId=$state"
-        }
-    }
-
     private fun resolverProbeStates(): String {
         val crateManager = SlateAPI.crateManager() ?: return "crate-manager=unavailable"
         val crates = crateManager.all()
-        val keyTargets = crates.filter {
-            it.keyDefinition.provider != KeyProvider.Vanilla && !it.keyDefinition.providerItemId.isNullOrBlank()
-        }
-        val keyResolvable = keyTargets.count { crate ->
-            ItemFactory.canResolve(
-                ItemBuildRequest(
-                    provider = crate.keyDefinition.provider.providerId,
-                    material = crate.keyDefinition.material.name,
-                    itemId = crate.keyDefinition.providerItemId,
-                    amount = 1,
-                ),
-            )
+        val keyTargets = crates.mapNotNull { crate -> runCatching { crate.keyDefinition.customItem() }.getOrNull() }
+        val keyResolvable = keyTargets.count { customItem ->
+            ItemFactory.canResolve(ItemBuildRequest(customItem = customItem, amount = 1))
         }
 
         val rewardTargets = crates
             .flatMap { it.prizes }
             .flatMap { it.items }
-            .filter { !it.serialized.isNullOrBlank() || !it.itemId.isNullOrBlank() || !it.adapter.isNullOrBlank() }
-        val rewardResolvable = rewardTargets.count { reward ->
-            ItemFactory.canResolve(
-                ItemBuildRequest(
-                    provider = reward.adapter,
-                    material = reward.material,
-                    itemId = reward.itemId,
-                    serialized = reward.serialized,
-                    amount = 1,
-                    overlay = ItemOverlay(
-                        customModelData = reward.customModelData,
-                        pdc = reward.pdc,
-                    ),
-                ),
-            )
-        }
+            .filter { !it.serialized.isNullOrBlank() || it.customItem != null }
+        val rewardResolvable = rewardTargets.count { reward -> ItemFactory.canResolve(reward.toItemBuildRequest()) }
 
         return "keys=$keyResolvable/${keyTargets.size}, rewards=$rewardResolvable/${rewardTargets.size}"
     }

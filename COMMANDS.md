@@ -18,7 +18,7 @@ This document describes all currently registered command paths, flags, and permi
 
 | Command | Permission | Notes |
 |---|---|---|
-| `/sla help` | `slate.admin.help` | Shows condensed command help text. |
+| `/sla help [page]` | `slate.admin.help` | Lists every `/slate` command the sender has the permission for, read from the registered commands, 8 per page. |
 | `/sla version` | `slate.admin.version` | Shows plugin version. |
 | `/sla health` | `slate.admin.health` | Shows basic runtime health summary. |
 | `/sla reload` | `slate.admin.reload` | Reloads config + crates, clears probability cache. |
@@ -27,7 +27,7 @@ This document describes all currently registered command paths, flags, and permi
 
 | Command | Permission | Flags | Notes |
 |---|---|---|---|
-| `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. |
+| `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. A physical give whose key item plugin is still loading its items is held, also for an offline target, and given once that plugin has loaded them and the target is online. |
 | `/sla key take <player> <crate> <amount> [flags]` | `slate.admin.key.take` | `--virtual`, `--physical`, `--reason "<text>"` | Physical take requires target online. |
 | `/sla key set <player> <crate> <amount> [flags]` | `slate.admin.key.set` | `--virtual`, `--reason "<text>"` | Physical `set` is explicitly unsupported. |
 | `/sla key clear <player> [crate] [flags]` | `slate.admin.key.clear` | `--confirm`, `--reason "<text>"` | `--confirm` is required. Clears virtual keys. |
@@ -41,9 +41,7 @@ This document describes all currently registered command paths, flags, and permi
 | `/sla anchor remove` | `slate.admin.anchor.remove` | Player-only command; removes anchor at targeted block. |
 | `/sla anchor list` | `slate.admin.anchor.list` | Lists configured anchors (truncated output). |
 | `/sla anchor tp <crate>` | `slate.admin.anchor.tp` | Player-only command; teleports to the first stored anchor for the crate. |
-| `/sla anchor scan` | `slate.admin.anchor.scan` | Stub; not implemented yet. |
 | `/sla anchor refresh` | `slate.admin.anchor.refresh` | Rebuilds the in-memory anchor cache from storage. |
-| `/sla anchor repair` | `slate.admin.anchor.repair` | Stub; not implemented yet. |
 
 ### Probability: Crate Commands
 
@@ -107,8 +105,10 @@ Aggregate access accepted by this namespace:
 | `/sla debug eligibility <crate>` | `slate.admin.debug.eligibility` | Checks current player's open permission, world, keys, opens, pity, and cooldown for a crate. |
 | `/sla debug placeholder <crate> [reward]` | `slate.admin.debug.placeholder` | Dumps computed probability placeholder values. |
 | `/sla debug database` | `slate.admin.debug.database` | Shows current database type, pool size, and timeout. |
+| `/sla debug storage` | `slate.admin.debug.database` | Shows the database, whether storage is open, the connections of each pool in use and idle, the threads waiting for one and the pool's maximum, and the JDBC driver name and version. Shows no host, user, password or file path. |
 | `/sla debug scheduler` | `slate.admin.debug.scheduler` | Shows detected scheduler platform and dispatcher. |
-| `/sla debug integrations` | `slate.admin.debug.integrations` | Shows optional integration plugin enabled states. |
+| `/sla debug integrations` | `slate.admin.debug.integrations` | Shows the item resolution probes and whether a Vault economy is found (`economy[vault=ready]` or `economy[vault=none]`), then one line per integration: the Vault economy, WorldGuard, PlaceholderAPI and each custom item plugin. A line reads `<plugin> on`, or names the state with the reason and how to fix it, such as Vault with no economy plugin registered. |
+| `/sla debug metrics` | `slate.admin.debug.integrations` | Shows `metrics.enabled` as Slate read it at startup, then whether bStats runs, the FastStats SDK name and version with whether FastStats submits metrics and Slate's charts, and whether FastStats error tracking is on. Shows no token or server id. |
 | `/sla debug dump` | `slate.admin.debug.dump` | Dumps a truncated loaded-crate summary. |
 | `/sla debug toggle` | `slate.admin.debug.toggle` | Toggles debug mode in memory. |
 
@@ -116,12 +116,10 @@ Aggregate access accepted by this namespace:
 
 | Command | Permission | Status |
 |---|---|---|
-| `/sla session` | `slate.admin.session` | Shows basic session/coordination status. |
 | `/sla pity get <player> <crate>` | `slate.admin.pity` | Reads stored pity count for target player/crate. |
 | `/sla pity reset <player> <crate>` | `slate.admin.pity` | Resets pity count to 0 for target player/crate. |
-| `/sla migrate` | `slate.admin.migrate` | Shows migration dry-run/status guidance (migrations are startup-applied). |
-| `/sla backup` | `slate.admin.backup` | Creates sqlite backup file under `plugins/Slate/backups`. |
-| `/sla restore <backupFile>` | `slate.admin.restore` | Restores sqlite database from backup file. |
+| `/sla backup` | `slate.admin.backup` | Copies the running SQLite database to `plugins/Slate/backups/manual-admin-<time>.db` and keeps the newest 10 of those copies. On MySQL, MariaDB and PostgreSQL it names the database server's own tools instead. |
+| `/sla restore <backupFile>` | `slate.admin.restore` | Restores the SQLite database from a `manual-`, `data-` or `slate-<seconds>.db.bak` file in `plugins/Slate/backups` while the server runs, first copying the database as it is to `manual-pre-restore-<time>.db`. Database writes wait until it ends. Any other path is refused. On MySQL, MariaDB and PostgreSQL it names the database server's own tools instead. |
 | `/sla audit [limit]` | `slate.admin.audit` | Lists recent operation-ledger state transitions. |
 
 ---
@@ -130,13 +128,15 @@ Aggregate access accepted by this namespace:
 
 Base access for `/crates` is guarded by `slate.player.menu`.
 
+Every `slate.player.*` node defaults to every player, so a server without a permission plugin gives each player the commands below. `slate.preview.<crate>` and `slate.open.<crate>` are not registered with the server: Slate grants each one unless a permission plugin sets it, and refuses it when it is set to false. A `default` written for one of these nodes in Bukkit's `permissions.yml` is not read: to refuse a node without a permission plugin, list it as a `false` child of a `permissions.yml` node that the player holds. Every admin node defaults to operators only.
+
 | Command | Permission | Additional Permission Rule | Notes |
 |---|---|---|---|
 | `/crates` | `slate.player.menu` | _(none)_ | Prints usage hint. |
 | `/crates menu` | `slate.player.menu` | _(none)_ | Opens the crate menu GUI. |
 | `/crates list` | `slate.player.list` | _(none)_ | Lists loaded crate ids. |
-| `/crates preview <crate>` | `slate.player.preview` | Must also have `slate.preview.<crate>` | Opens configured preview GUI (falls back to text preview when GUI preview is disabled). |
-| `/crates open <crate> [amount]` | `slate.player.open` | Must also have `slate.open.<crate>` | Opens crate (bulk amount capped by config). |
+| `/crates preview <crate>` | `slate.player.preview` | `slate.preview.<crate>` not set to false (see above) | Opens configured preview GUI (falls back to text preview when GUI preview is disabled). |
+| `/crates open <crate> [amount]` | `slate.player.open` | `slate.open.<crate>` not set to false (see above) | Opens crate (bulk amount capped by config). |
 | `/crates claim` | `slate.player.claim` | _(none)_ | Attempts to deliver pending rewards. |
 | `/crates locate` | `slate.player.locate` | _(none)_ | Shows nearest anchor in current world. |
 | `/crates history [crate]` | `slate.player.history` | _(none)_ | Shows recent crate open history (optionally filtered by crate). |
@@ -160,7 +160,7 @@ Flags are currently parsed only for `/sla key ...` commands.
 | Flag | Applies To | Behavior |
 |---|---|---|
 | `--virtual` | `key give/take/set` | Forces virtual mode. |
-| `--physical` | `key give/take` | Forces physical mode (target must be online). |
+| `--physical` | `key give/take` | Forces physical mode (target must be online, except for a give held while the key item plugin is loading its items). |
 | `--silent` | `key give` (virtual path) | Passes silent mode to virtual key grant. |
 | `--confirm` | `key clear` | Required safety flag; command fails without it. |
 | `--reason "<text>"` | `key give/take/set/clear` | Optional reason text appended to response output. |
@@ -208,9 +208,7 @@ This is the current permission key set defined in `SlatePermissions`.
 | `slate.admin.anchor.remove` |
 | `slate.admin.anchor.list` |
 | `slate.admin.anchor.tp` |
-| `slate.admin.anchor.scan` |
 | `slate.admin.anchor.refresh` |
-| `slate.admin.anchor.repair` |
 | `slate.admin.debug.item` |
 | `slate.admin.debug.crate` |
 | `slate.admin.debug.player` |
@@ -247,9 +245,7 @@ This is the current permission key set defined in `SlatePermissions`.
 | `slate.tier.info` |
 | `slate.tier.rewards` |
 | `slate.admin.probability` |
-| `slate.admin.session` |
 | `slate.admin.pity` |
-| `slate.admin.migrate` |
 | `slate.admin.backup` |
 | `slate.admin.restore` |
 

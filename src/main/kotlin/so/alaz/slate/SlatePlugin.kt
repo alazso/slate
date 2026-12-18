@@ -1,18 +1,14 @@
 package so.alaz.slate
 
-import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
-import java.time.Duration
-import java.net.URI
+import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
-import org.bukkit.plugin.ServicePriority
 import org.bukkit.plugin.java.JavaPlugin
-import redis.clients.jedis.JedisPooled
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.config.ConfigManager
 import so.alaz.slate.config.ConfigValidator
@@ -22,36 +18,51 @@ import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.WorldGuardRegionAccessService
 import so.alaz.slate.display.DisplayFactory
 import so.alaz.slate.display.DisplayService
-import so.alaz.slate.economy.EconomyProviderResolver
-import so.alaz.slate.economy.EconomyCurrencyFormatter
-import so.alaz.slate.economy.SlateEconomyService
+import so.alaz.slate.crate.CrateAmountUnits
+import so.alaz.slate.economy.VaultStatus
+import so.alaz.slate.integration.IntegrationStatuses
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.listener.CrateInteractListener
 import so.alaz.slate.listener.DisplayLifecycleListener
-import so.alaz.slate.message.LocaleManager
-import so.alaz.slate.message.MessageService
+import so.alaz.slate.message.SlateMessages
+import so.alaz.slate.metrics.SlateMetrics
+import so.alaz.slate.metrics.StartedMetrics
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.PlayerCrateQueryService
 import so.alaz.slate.gui.GuiService
+import so.alaz.slate.gui.preview.PreviewGui
+import so.alaz.slate.item.ItemPluginLoads
+import so.alaz.slate.item.SlateCustomItems
+import so.alaz.slate.key.HeldKeyGives
 import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.opening.OpenService
+import so.alaz.slate.placeholder.PlaceholderQuitListener
+import so.alaz.slate.placeholder.PlaceholderResolverService
+import so.alaz.slate.placeholder.SlatePlaceholderHook
 import so.alaz.slate.prize.PrizeEngineImpl
 import so.alaz.slate.prize.StorageBackedPityTracker
-import so.alaz.slate.scheduler.BukkitMainDispatcher
-import so.alaz.slate.scheduler.PlatformScheduler
+import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.scheduler.ServerPlatform
-import so.alaz.slate.storage.DatabaseFactory
-import so.alaz.slate.storage.ExposedStorage
-import so.alaz.slate.storage.NoopClusterCoordinator
-import so.alaz.slate.storage.RedisClusterCoordinator
+import so.alaz.slate.scheduler.runOnPlayerThread
+import so.alaz.slate.storage.TaffyStorage
+import so.alaz.slate.storage.toStorageSettings
 import so.alaz.slate.util.LogUtil
+import so.alaz.slate.util.createPluginScope
+import so.alaz.taffy.hooks.EconomyProvider
+import so.alaz.taffy.hooks.VaultOptions
+import so.alaz.taffy.hooks.VaultWatch
+import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.platform.Scheduler
+import so.alaz.taffy.platform.Text
 
 class SlatePlugin : JavaPlugin() {
     private val supervisorJob = SupervisorJob()
-    val pluginScope: CoroutineScope = CoroutineScope(supervisorJob + Dispatchers.IO + CoroutineName("Slate"))
-    lateinit var mainDispatcher: BukkitMainDispatcher
+    val pluginScope: CoroutineScope = createPluginScope(supervisorJob)
+    lateinit var errorReports: ErrorReports
         private set
-    lateinit var platformScheduler: PlatformScheduler
+    lateinit var scheduler: Scheduler
+        private set
+    lateinit var globalDispatcher: GlobalDispatcher
         private set
 
     lateinit var configManager: ConfigManager
@@ -60,7 +71,8 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var crateEligibilityService: CrateEligibilityService
         private set
-    lateinit var storageService: ExposedStorage
+    val regionAccess = WorldGuardRegionAccessService()
+    lateinit var storageService: TaffyStorage
         private set
     lateinit var keyService: KeyServiceImpl
         private set
@@ -72,105 +84,141 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var guiService: GuiService
         private set
-    lateinit var localeManager: LocaleManager
+    lateinit var messages: SlateMessages
         private set
-    lateinit var messageService: MessageService
-        private set
-    lateinit var economyService: SlateEconomyService
-        private set
+    private lateinit var vaultWatch: VaultWatch
     lateinit var claimService: ClaimService
         private set
     lateinit var playerCrateQueryService: PlayerCrateQueryService
         private set
-    private var redisClient: JedisPooled? = null
-    private var placeholderExpansionHandle: Any? = null
+    internal lateinit var heldKeyGives: HeldKeyGives
+        private set
+
+    /** Answers the `%slate_*%` placeholders from a cache, for [so.alaz.slate.placeholder.SlatePlaceholderExpansion]. */
+    internal lateinit var placeholders: PlaceholderResolverService
+        private set
+    private lateinit var itemPluginLoads: ItemPluginLoads
+    private lateinit var openingPipeline: OpeningPipeline
+    private val placeholderHook = SlatePlaceholderHook()
+
+    /** The state of every integration, for `/slate debug integrations` and the startup log. */
+    lateinit var integrations: IntegrationStatuses
+        private set
+
+    /** Slate's FastStats metrics, started once per enable, for `/slate debug metrics`; null until they start. */
+    var metrics: StartedMetrics? = null
+        private set
 
     override fun onLoad() {
         SlateKeys.init(this)
     }
 
     override fun onEnable() {
-        platformScheduler = PlatformScheduler(this)
-        mainDispatcher = BukkitMainDispatcher(platformScheduler)
+        errorReports = ErrorReports()
+        scheduler = Scheduler(this, errorReports)
+        globalDispatcher = GlobalDispatcher(scheduler)
         configManager = ConfigManager(this, ConfigValidator())
-        localeManager = LocaleManager(this)
 
+        LogUtil.init(logger, errorReports) { configManager.current.debug }
+        val amountUnits = try {
+            CrateAmountUnits.start(dataFolder.toPath())
+        } catch (failure: IOException) {
+            LogUtil.error(
+                "Cannot write crates/${CrateAmountUnits.FILE_NAME}, which records the conversion of crate currency " +
+                    "amounts from the minor units of Slate 0.6.0, so nothing is upgraded: ${failure.message}",
+            )
+            server.pluginManager.disablePlugin(this)
+            return
+        }
         val configResult = configManager.load()
-        LogUtil.init(this) { configManager.current.debug }
-        LogUtil.info("Running on ${ServerPlatform.current}")
+        LogUtil.info("Running on ${ServerPlatform.of(scheduler.mode())}")
         if (!configResult.isValid) {
             configResult.errors.forEach(LogUtil::validationError)
             server.pluginManager.disablePlugin(this)
             return
         }
-        localeManager.load(configManager.current.language)
-        messageService = MessageService(localeManager) { configManager.current }
-
-        val db = DatabaseFactory.create(dataFolder, configManager.current.database)
-        storageService = ExposedStorage(db.dataSource, db.dialect)
-        runBlocking {
-            withTimeout(30.seconds) {
-                storageService.initialize()
+        messages = SlateMessages.load(
+            dataFolder.toPath(),
+            { getResource("${SlateMessages.FOLDER}/en.yml") },
+            logger,
+            Text(logger),
+            { configManager.current },
+        ) { player, task -> scheduler.runOnPlayerThread(player, task) }
+        if (configManager.current.addMissingLocaleKeys) {
+            val added = messages.addMissingKeys()
+            if (added.isNotEmpty()) {
+                LogUtil.info("Added ${added.size} message(s) to ${SlateMessages.FOLDER}/en.yml")
             }
         }
-        val activeEconomyProvider = EconomyProviderResolver(server, configManager.current.currency).resolve()
-        val currencyFormatter = EconomyCurrencyFormatter(configManager.current.currency.format)
-        economyService = SlateEconomyService(
-            activeProvider = activeEconomyProvider,
-            defaultProviderId = activeEconomyProvider.id,
-            defaultCurrencyId = configManager.current.currency.defaultCurrency,
-            formatter = currencyFormatter,
-        )
-        LogUtil.info(
-            "Economy provider selected: ${activeEconomyProvider.id} " +
-                "(available=${activeEconomyProvider.isAvailable()}, " +
-                "multiCurrency=${activeEconomyProvider.capabilities().supportsMultipleCurrencies})",
-        )
-        server.servicesManager.register(
-            SlateEconomyService::class.java,
-            economyService,
-            this,
-            ServicePriority.Normal,
+
+        val metricsSwitchedOn = configManager.current.metricsEnabled
+        val metricsBuilder = SlateMetrics.builder(this, errorReports, metricsSwitchedOn)
+        if (!startStorage()) {
+            metrics = StartedMetrics(metricsSwitchedOn, metricsBuilder.start())
+            server.pluginManager.disablePlugin(this)
+            return
+        }
+        val storageType = configManager.current.database.type.id
+        try {
+            startServices(amountUnits)
+        } catch (failure: Throwable) {
+            metrics = StartedMetrics(metricsSwitchedOn, metricsBuilder.start())
+            throw failure
+        }
+        SlateMetrics.charts(crateManager::all, storageType, openingPipeline::completedOpenings)
+            .forEach(metricsBuilder::addChart)
+        metrics = StartedMetrics(metricsSwitchedOn, metricsBuilder.start())
+    }
+
+    /** Starts the services, listeners and integrations that need storage, once [startStorage] has succeeded. */
+    private fun startServices(amountUnits: CrateAmountUnits) {
+        vaultWatch = EconomyProvider.watchVault(
+            VaultOptions.of(this, errorReports, scheduler.mode() == Scheduler.Mode.FOLIA)
+                .switchedOn(configManager.current.currency.vaultEnabled),
+            scheduler,
         )
 
-        crateManager = CrateManager(this, ConfigValidator()) { configManager.current }
-        crateEligibilityService = CrateEligibilityService(WorldGuardRegionAccessService())
-        keyService = KeyServiceImpl(crateManager, storageService, mainDispatcher)
+        itemPluginLoads = ItemPluginLoads(
+            runGlobal = scheduler::global,
+            recheck = { plugin -> if (this::crateManager.isInitialized) crateManager.recheckItems(plugin) else emptySet() },
+            redraw = { crateIds ->
+                if (this::guiService.isInitialized) {
+                    guiService.refreshOpen { gui -> gui is PreviewGui && gui.crateId in crateIds }
+                }
+            },
+            deliverHeld = ::deliverHeldKeyGives,
+        )
+        detectCustomItems()
+        detectRegions()
+        val vaultStatus = VaultStatus(
+            latest = vaultWatch::current,
+            switchedOnAtEnable = configManager.current.currency.vaultEnabled,
+            switchedOnInConfig = { configManager.current.currency.vaultEnabled },
+        )
+        integrations = IntegrationStatuses(
+            economy = vaultStatus::status,
+            regions = regionAccess::status,
+            placeholders = placeholderHook::status,
+            customItems = SlateCustomItems::statuses,
+        )
+        crateManager = CrateManager(this, ConfigValidator(), amountUnits) { configManager.current }
+        crateEligibilityService = CrateEligibilityService(regionAccess)
+        keyService = KeyServiceImpl(crateManager, storageService, scheduler)
         val prizeEngine = PrizeEngineImpl()
         val pityTracker = StorageBackedPityTracker(storageService)
-        val clusterCoordinator = if (configManager.current.cluster.redisEnabled) {
-            val cfg = configManager.current.cluster
-            val auth = if (cfg.redisPassword.isBlank()) "" else ":${cfg.redisPassword}@"
-            val client = JedisPooled(
-                URI.create("redis://$auth${cfg.redisHost}:${cfg.redisPort}/${cfg.redisDatabase}"),
-            )
-            redisClient = client
-            runCatching {
-                client.ping()
-            }.onFailure { error ->
-                LogUtil.warn("Redis setup warning: ${error.message}")
-            }
-            LogUtil.info("Cluster coordination enabled with Redis")
-            RedisClusterCoordinator(
-                jedis = client,
-                lockTtl = Duration.ofMillis(cfg.redisLockTtl.inWholeMilliseconds),
-                acquireTimeout = Duration.ofMillis(cfg.redisAcquireTimeout.inWholeMilliseconds),
-            )
-        } else {
-            NoopClusterCoordinator
-        }
-        val openingPipeline = OpeningPipeline(
+        openingPipeline = OpeningPipeline(
             keyService,
             prizeEngine,
             pityTracker,
             storageService,
-            platformScheduler,
+            scheduler,
             crateEligibilityService,
-            economyService,
+            economy = ::economy,
+            crateFile = crateManager::filePath,
         )
-        openService = OpenService(crateManager, keyService, openingPipeline, clusterCoordinator)
+        openService = OpenService(crateManager, keyService, openingPipeline)
         anchorService = AnchorService(storageService)
-        claimService = ClaimService(storageService, crateManager, platformScheduler)
+        claimService = ClaimService(storageService, crateManager, scheduler)
         playerCrateQueryService = PlayerCrateQueryService(
             storage = storageService,
             crateManager = crateManager,
@@ -187,19 +235,34 @@ class SlatePlugin : JavaPlugin() {
 
         val reloadSummary = crateManager.load()
         LogUtil.info("Loaded ${reloadSummary.cratesLoaded} crates (${reloadSummary.cratesFailed} failed)")
-        displayService = DisplayService(platformScheduler, crateManager, anchorService, DisplayFactory(), pluginScope)
+        displayService = DisplayService(
+            scheduler,
+            crateManager,
+            anchorService,
+            DisplayFactory(),
+            pluginScope,
+            messages::renderHologramLine,
+        )
         displayService.cleanupAllStaleDisplays()
         displayService.reloadDisplays()
-        guiService = GuiService(this, platformScheduler, pluginScope) { configManager.current }
+        guiService = GuiService(this, scheduler, scheduler, pluginScope) { configManager.current }
         guiService.register()
         server.pluginManager.registerEvents(
-            CrateInteractListener(pluginScope, keyService, openService, anchorService, platformScheduler) { configManager.current },
+            CrateInteractListener(pluginScope, keyService, openService, anchorService, scheduler) { configManager.current },
             this,
         )
         server.pluginManager.registerEvents(
             DisplayLifecycleListener(displayService),
             this,
         )
+        heldKeyGives = HeldKeyGives(
+            scope = pluginScope,
+            keyService = keyService,
+            crates = crateManager::byId,
+            onlinePlayer = { id -> server.getPlayer(id) },
+            loading = SlateCustomItems::loading,
+        )
+        server.pluginManager.registerEvents(heldKeyGives, this)
 
         SlateAPI.init(
             this,
@@ -213,39 +276,119 @@ class SlatePlugin : JavaPlugin() {
             displayService,
             guiService,
             pluginScope,
-            messageService,
-            economyService,
+            messages,
+            ::economy,
             claimService,
             playerCrateQueryService,
         )
 
-        registerPlaceholderExpansion()
+        placeholders = PlaceholderResolverService(
+            crates = crateManager::byId,
+            keys = keyService,
+            storage = storageService,
+            anchors = anchorService,
+            eligibility = crateEligibilityService,
+            dispatcher = scheduler,
+            scope = pluginScope,
+            logger = logger,
+            errors = errorReports,
+        )
+        val quitListener = PlaceholderQuitListener(placeholders) { scheduler.delayedGlobal(it, ONE_TICK) }
+        server.pluginManager.registerEvents(quitListener, this)
+        placeholderHook.register(this)
+        if (!scheduler.global { integrations.summaries().forEach(LogUtil::info) }) {
+            LogUtil.warn("The integration states are not logged on the first tick")
+        }
     }
 
+    /**
+     * The Vault economy crate costs and currency prizes move money through, as the [VaultWatch] found it last, or null
+     * when none is registered with Vault, `currency.vault.enabled` is false or Slate has not enabled. May be called
+     * from any thread.
+     */
+    fun economy(): EconomyProvider? = if (this::vaultWatch.isInitialized) vaultWatch.current().provider() else null
+
+    /** Disables every part [onEnable] built, through [shutDownSlate]. */
     override fun onDisable() {
-        unregisterPlaceholderExpansion()
-        if (this::displayService.isInitialized) {
-            displayService.removeAllOwnedDisplaysImmediate()
+        if (!this::errorReports.isInitialized) return
+        if (this::vaultWatch.isInitialized) vaultWatch.close()
+        shutDownSlate(
+            logger = logger,
+            errors = errorReports,
+            unregisterPlaceholders = placeholderHook::unregister,
+            clearPlaceholders = { if (this::placeholders.isInitialized) placeholders.clear() },
+            guiService = if (this::guiService.isInitialized) guiService else null,
+            displayService = if (this::displayService.isInitialized) displayService else null,
+            scheduler = if (this::scheduler.isInitialized) scheduler else null,
+            openingPipeline = if (this::openingPipeline.isInitialized) openingPipeline else null,
+            claimService = if (this::claimService.isInitialized) claimService else null,
+            closeHeldKeyGives = { if (this::heldKeyGives.isInitialized) heldKeyGives.close() },
+            closeCustomItems = SlateCustomItems::close,
+            storageService = if (this::storageService.isInitialized) storageService else null,
+            scope = supervisorJob,
+            metrics = metrics?.metrics,
+        )
+        LogUtil.flushRepeats()
+    }
+
+    /**
+     * Detects the custom item plugins through [SlateCustomItems.detect]. Once a plugin loads or reloads its items,
+     * [ItemPluginLoads.itemsLoaded] checks the crate items again, redraws the open previews of the crates that use it
+     * and gives the held physical key gives on the global region thread. Crate anchor displays are built from the
+     * crate file alone, with no custom item, so they are not redrawn. Call on the server thread while Slate is enabled.
+     */
+    internal fun detectCustomItems() {
+        SlateCustomItems.detect(this, errorReports) { plugin ->
+            if (this::itemPluginLoads.isInitialized) itemPluginLoads.itemsLoaded(plugin)
         }
-        if (this::guiService.isInitialized) {
-            guiService.closeAll()
+    }
+
+    /** Detects WorldGuard through [WorldGuardRegionAccessService.detect]. Call on the server thread while Slate is enabled. */
+    internal fun detectRegions() {
+        regionAccess.detect(this, errorReports)
+    }
+
+    /** Drops every value the placeholder cache keeps, so the next request of each placeholder reads it again. */
+    internal fun clearPlaceholderCache() {
+        if (this::placeholders.isInitialized) placeholders.clear()
+    }
+
+    /** Gives every held physical key give whose item plugin has loaded its items, through [HeldKeyGives.deliverReady]. */
+    internal fun deliverHeldKeyGives() {
+        if (this::heldKeyGives.isInitialized) heldKeyGives.deliverReady()
+    }
+
+    /**
+     * Starts [storageService] from the database config, waiting on the server thread up to [STORAGE_START_TIMEOUT].
+     * Returns false, with the reason logged, when the config does not give valid settings or storage does not start.
+     * A timeout and a failure [TaffyStorage.isDatabaseFailure] accepts are logged on one line and not reported; that
+     * line of a failure holds the lines of [TaffyStorage.diagnostics].
+     */
+    private fun startStorage(): Boolean {
+        val settings = try {
+            configManager.current.database.toStorageSettings()
+        } catch (invalid: IllegalArgumentException) {
+            LogUtil.error("Cannot start the database: ${invalid.message}")
+            return false
         }
-        runCatching {
+        storageService = TaffyStorage(this, errorReports, settings)
+        return try {
             runBlocking {
-                withTimeout(10.seconds) {
-                    if (this@SlatePlugin::storageService.isInitialized) {
-                        storageService.shutdown()
-                    }
-                    redisClient?.close()
+                withTimeout(STORAGE_START_TIMEOUT) {
+                    storageService.initialize()
                 }
             }
-        }.onFailure {
-            LogUtil.error("Error during shutdown", it)
-        }
-        runCatching {
-            supervisorJob.cancel()
-        }.onFailure {
-            LogUtil.warn("Coroutine scope cancellation warning: ${it.message}")
+            true
+        } catch (timeout: TimeoutCancellationException) {
+            LogUtil.error("Cannot start the database: it did not start within ${STORAGE_START_TIMEOUT.inWholeSeconds} seconds")
+            false
+        } catch (failure: Exception) {
+            if (TaffyStorage.isDatabaseFailure(failure)) {
+                LogUtil.error("Cannot start the database. ${storageService.diagnostics().joinToString(" ") { it.plain() }}")
+            } else {
+                LogUtil.error("storage", "Cannot start the database", failure)
+            }
+            false
         }
     }
 
@@ -268,43 +411,8 @@ class SlatePlugin : JavaPlugin() {
         LogUtil.info("Seeded ${defaultCrates.size} default crates into crates/")
     }
 
-    private fun registerPlaceholderExpansion() {
-        if (server.pluginManager.getPlugin("PlaceholderAPI") == null) {
-            LogUtil.info("PlaceholderAPI not detected; %slate_*% placeholders disabled")
-            return
-        }
-        val expansion = runCatching {
-            val expansionClass = Class.forName("so.alaz.slate.placeholder.SlatePlaceholderExpansion")
-            val constructor = expansionClass.getConstructor(SlatePlugin::class.java)
-            constructor.newInstance(this)
-        }.onFailure {
-            LogUtil.warn("PlaceholderAPI detected but Slate expansion class failed to load: ${it.message}")
-        }.getOrNull() ?: return
-
-        val registered = runCatching {
-            val registerMethod = expansion.javaClass.getMethod("register")
-            registerMethod.invoke(expansion) as? Boolean ?: false
-        }.onFailure {
-            LogUtil.warn("PlaceholderAPI detected but Slate expansion registration failed: ${it.message}")
-        }.getOrDefault(false)
-
-        if (!registered) {
-            LogUtil.warn("PlaceholderAPI detected but Slate expansion failed to register")
-            return
-        }
-
-        placeholderExpansionHandle = expansion
-        LogUtil.info("Registered PlaceholderAPI expansion: %slate_*%")
-    }
-
-    private fun unregisterPlaceholderExpansion() {
-        val expansion = placeholderExpansionHandle ?: return
-        runCatching {
-            val unregisterMethod = expansion.javaClass.getMethod("unregister")
-            unregisterMethod.invoke(expansion)
-        }.onFailure {
-            LogUtil.warn("Failed to unregister PlaceholderAPI expansion cleanly: ${it.message}")
-        }
-        placeholderExpansionHandle = null
+    private companion object {
+        val STORAGE_START_TIMEOUT = 30.seconds
+        val ONE_TICK: java.time.Duration = java.time.Duration.ofMillis(50)
     }
 }

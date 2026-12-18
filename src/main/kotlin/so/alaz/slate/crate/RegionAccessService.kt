@@ -1,55 +1,59 @@
 package so.alaz.slate.crate
 
-import org.bukkit.entity.Player
+import org.bukkit.Location
+import org.bukkit.plugin.Plugin
+import so.alaz.taffy.hooks.Detected
+import so.alaz.taffy.hooks.HookStatus
+import so.alaz.taffy.hooks.RegionProvider
+import so.alaz.taffy.platform.ErrorReports
 
+/** Region lookups for the region allow and deny lists of a crate. */
 interface RegionAccessService {
+    /** Whether lookups reach the region plugin now. */
     val available: Boolean
 
-    fun regionsAt(player: Player): Set<String>?
+    /**
+     * The ids of every region covering the block at [location], as the region plugin stores them, and empty while
+     * [available] is false or the lookup fails. A failed lookup is logged and reported by the region provider. Ids are
+     * compared with [String.equals] ignoring case, never after lowering them in a fixed locale. May be called from
+     * any thread.
+     */
+    fun regionsAt(location: Location): List<String>
 }
 
 object NoopRegionAccessService : RegionAccessService {
     override val available: Boolean = false
 
-    override fun regionsAt(player: Player): Set<String>? = null
+    override fun regionsAt(location: Location): List<String> = emptyList()
 }
 
+/**
+ * Region lookups through Taffy's [RegionProvider.worldGuard]. It holds no detection result before [detect] and is then
+ * not available.
+ */
 class WorldGuardRegionAccessService : RegionAccessService {
-    override val available: Boolean by lazy {
-        val plugin = org.bukkit.Bukkit.getPluginManager().getPlugin("WorldGuard")
-        plugin?.isEnabled == true
+    @Volatile
+    private var detected: Detected<RegionProvider>? = null
+
+    /**
+     * Detects WorldGuard for [owner] and holds the result in place of the one held. Call on the server thread while
+     * [owner] is enabled.
+     */
+    fun detect(owner: Plugin, errors: ErrorReports) {
+        detected = RegionProvider.worldGuard(owner, errors, true)
     }
 
-    override fun regionsAt(player: Player): Set<String>? {
-        if (!available) return null
-        return runCatching {
-            val worldGuardClass = Class.forName("com.sk89q.worldguard.WorldGuard")
-            val wgInstance = worldGuardClass.getMethod("getInstance").invoke(null)
-            val platform = wgInstance.javaClass.getMethod("getPlatform").invoke(wgInstance)
-            val container = platform.javaClass.getMethod("getRegionContainer").invoke(platform)
-
-            val bukkitAdapterClass = Class.forName("com.sk89q.worldedit.bukkit.BukkitAdapter")
-            val weWorld = bukkitAdapterClass.getMethod("adapt", org.bukkit.World::class.java).invoke(null, player.world)
-            val getMethod = container.javaClass.methods.firstOrNull {
-                it.name == "get" && it.parameterCount == 1
-            } ?: return@runCatching null
-            val regionManager = getMethod.invoke(container, weWorld)
-                ?: return@runCatching emptySet<String>()
-
-            val blockVectorClass = Class.forName("com.sk89q.worldedit.math.BlockVector3")
-            val atMethod = blockVectorClass.getMethod("at", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            val blockVector = atMethod.invoke(null, player.location.blockX, player.location.blockY, player.location.blockZ)
-
-            val applicable = regionManager.javaClass.getMethod("getApplicableRegions", blockVectorClass).invoke(regionManager, blockVector)
-            val iterator = applicable.javaClass.getMethod("iterator").invoke(applicable) as Iterator<*>
-            buildSet {
-                while (iterator.hasNext()) {
-                    val region = iterator.next() ?: continue
-                    val id = region.javaClass.getMethod("getId").invoke(region)?.toString()?.trim().orEmpty()
-                    if (id.isNotBlank()) add(id.lowercase())
-                }
-            }
-        }.getOrNull()
+    /** Holds [result] in place of the detection result held. */
+    internal fun hold(result: Detected<RegionProvider>?) {
+        detected = result
     }
+
+    /** The state of WorldGuard now, or null before [detect]. May be called from any thread. */
+    fun status(): HookStatus? = detected?.status()
+
+    override val available: Boolean
+        get() = detected?.provider()?.available() == true
+
+    override fun regionsAt(location: Location): List<String> =
+        detected?.provider()?.regionsAt(location).orEmpty()
 }
-

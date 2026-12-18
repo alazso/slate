@@ -10,25 +10,27 @@ import org.bukkit.Bukkit
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object AdminPityCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("pity")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_PITY) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_PITY))
             .then(
                 Commands.literal("get")
                     .then(
                         Commands.argument("player", StringArgumentType.word())
+                            .suggests { context, builder ->
+                                CommandHelpers.suggest(builder, CommandCandidates.playerNames(context.source.sender))
+                            }
                             .then(
                                 Commands.argument("crate", StringArgumentType.word())
-                                    .suggests { context, builder ->
-                                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                                    }
+                                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                                     .executes { context ->
                                         val sender = context.source.sender
                                         val playerName = StringArgumentType.getString(context, "player")
                                         val crate = StringArgumentType.getString(context, "crate")
-                                        val target = Bukkit.getOfflinePlayerIfCached(playerName)
+                                        val target = CommandHelpers.target(Bukkit.getServer(), playerName)
                                         if (target == null) {
                                             CommandMessages.chat(sender, MessageKeys.ADMIN_PITY_UNKNOWN_PLAYER, mapOf("player" to playerName))
                                             return@executes 0
@@ -58,16 +60,17 @@ object AdminPityCommand {
                 Commands.literal("reset")
                     .then(
                         Commands.argument("player", StringArgumentType.word())
+                            .suggests { context, builder ->
+                                CommandHelpers.suggest(builder, CommandCandidates.playerNames(context.source.sender))
+                            }
                             .then(
                                 Commands.argument("crate", StringArgumentType.word())
-                                    .suggests { context, builder ->
-                                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                                    }
+                                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                                     .executes { context ->
                                         val sender = context.source.sender
                                         val playerName = StringArgumentType.getString(context, "player")
                                         val crate = StringArgumentType.getString(context, "crate")
-                                        val target = Bukkit.getOfflinePlayerIfCached(playerName)
+                                        val target = CommandHelpers.target(Bukkit.getServer(), playerName)
                                         if (target == null) {
                                             CommandMessages.chat(sender, MessageKeys.ADMIN_PITY_UNKNOWN_PLAYER, mapOf("player" to playerName))
                                             return@executes 0

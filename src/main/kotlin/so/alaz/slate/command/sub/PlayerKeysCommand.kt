@@ -10,19 +10,18 @@ import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object PlayerKeysCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("keys")
-            .requires { it.sender.hasPermission(SlatePermissions.PLAYER_KEYS) }
+            .requires(CommandHelpers.permission(SlatePermissions.PLAYER_KEYS))
             .executes { context ->
                 execute(context, crateId = null)
             }
             .then(
                 Commands.argument("crate", StringArgumentType.word())
-                    .suggests { context, builder ->
-                        CommandSuggestions.suggestCrateIds(context.source, builder)
-                    }
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
                     .executes { context ->
                         execute(context, StringArgumentType.getString(context, "crate"))
                     },

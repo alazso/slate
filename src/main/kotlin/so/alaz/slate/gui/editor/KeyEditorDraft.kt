@@ -4,8 +4,10 @@ import org.bukkit.Material
 import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.KeyProvider
+import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemOverlay
+import so.alaz.slate.message.MessageKeys
 
 internal data class KeyEditorDraft(
     var name: String,
@@ -31,13 +33,32 @@ internal data class KeyEditorDraft(
                 glowing = key.glowing,
             )
         }
+
+        /** The provider after [current] in the order the key editor offers them, back to the first after the last. */
+        fun nextProvider(current: KeyProvider): KeyProvider {
+            val values = KeyProvider.entries
+            return values[(values.indexOf(current) + 1).mod(values.size)]
+        }
+    }
+
+    /**
+     * The message under which the provider tile describes [provider], and its values: `providers`, every provider the
+     * tile cycles through, and for an item plugin `form`, the form its item id is written in.
+     */
+    fun providerDetails(): Pair<String, Map<String, Any?>> {
+        val providers = KeyProvider.entries.joinToString(", ") { it.providerId }
+        val plugin = provider.plugin
+            ?: return MessageKeys.GUI_KEY_EDITOR_PROVIDER_VANILLA_LORE to mapOf("providers" to providers)
+        return MessageKeys.GUI_KEY_EDITOR_PROVIDER_LORE to
+            mapOf("providers" to providers, "form" to CustomItemReference.expectedForm(plugin))
     }
 
     fun toBuildRequest(includeTextOverlay: Boolean): ItemBuildRequest =
         ItemBuildRequest(
-            provider = if (provider == KeyProvider.Vanilla) "vanilla" else provider.providerId,
             material = material.name,
-            itemId = providerItemId,
+            customItem = provider.plugin?.let { plugin ->
+                runCatching { CustomItemReference.of(plugin, providerItemId.orEmpty()) }.getOrNull()
+            },
             amount = 1,
             overlay = ItemOverlay(
                 name = name.takeIf { includeTextOverlay && it.isNotBlank() },

@@ -5,16 +5,16 @@ import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
 object ClaimCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("claim")
-            .requires { it.sender.hasPermission(SlatePermissions.PLAYER_CLAIM) }
+            .requires(CommandHelpers.permission(SlatePermissions.PLAYER_CLAIM))
             .executes { context ->
                 val player = context.source.sender as? Player
                 if (player == null) {
@@ -40,7 +40,7 @@ object ClaimCommand {
         CommandMessages.chat(target, MessageKeys.CLAIM_PROCESSING)
         scope.launch {
             val summary = claimService.claimPending(target)
-            withContext(checkNotNull(SlateAPI.plugin()).mainDispatcher) {
+            CommandMessages.dispatchForSender(target) {
                 CommandMessages.chat(
                     target,
                     MessageKeys.CLAIM_RESULT,

@@ -2,6 +2,7 @@ package so.alaz.slate.display
 
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import net.kyori.adventure.text.Component
@@ -21,16 +22,20 @@ import so.alaz.slate.SlateKeys
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.anchor.AnchorService
 import so.alaz.slate.crate.anchor.CrateAnchor
-import so.alaz.slate.scheduler.PlatformScheduler
-import so.alaz.slate.util.ComponentUtil
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.Scheduler
 
+/**
+ * Spawns, updates and removes the display entities of crate anchors. [renderLine] renders one hologram line the owner
+ * wrote, for no viewer.
+ */
 class DisplayService(
-    private val scheduler: PlatformScheduler,
+    private val scheduler: Scheduler,
     private val crateManager: CrateManager,
     private val anchorService: AnchorService,
     private val factory: DisplayFactory,
     private val pluginScope: CoroutineScope,
+    private val renderLine: (String) -> Component,
 ) {
     private val groups = ConcurrentHashMap<UUID, DisplayGroup>()
     private val anchorDisplayGroups = ConcurrentHashMap<AnchorDisplayKey, UUID>()
@@ -58,7 +63,7 @@ class DisplayService(
         )
         groups[group.id] = group
 
-        scheduler.runAtLocation(spec.baseLocation) {
+        runAt(spec.baseLocation) {
             runCatching {
                 val world = spec.baseLocation.world
                 if (world == null) {
@@ -75,7 +80,7 @@ class DisplayService(
                 group.setEntityUuids(spawned.map { it.uniqueId })
             }.onFailure { error ->
                 groups.remove(group.id)
-                LogUtil.warn("Failed to spawn display for ${spec.ownerType}:${spec.ownerId}: ${error.message}")
+                LogUtil.error("display.spawn", "Failed to spawn display for ${spec.ownerType}:${spec.ownerId}", error)
             }
         }
         return group
@@ -89,7 +94,7 @@ class DisplayService(
     fun removeDisplayGroup(groupId: UUID) {
         val group = groups.remove(groupId) ?: return
         anchorKeyForGroup(group)?.let { anchorDisplayGroups.remove(it, group.id) }
-        scheduler.runAtLocation(group.baseLocation) {
+        runAt(group.baseLocation) {
             group.entityUuids.forEach { entityId ->
                 val entity = Bukkit.getEntity(entityId)
                 if (entity != null && isOwnedDisplay(entity)) {
@@ -133,26 +138,12 @@ class DisplayService(
     }
 
     fun reconcileAllAnchors() {
-        pluginScope.launch {
-            val anchors = anchorService.allAnchors()
-            scheduler.runGlobal {
-                anchors.forEach { anchor ->
-                    ensureAnchorDisplay(anchor)
-                }
-            }
-        }
+        reconcileAnchors { true }
     }
 
     fun reconcileWorld(world: World) {
-        pluginScope.launch {
-            val worldKey = world.key.asString()
-            val anchors = anchorService.allAnchors().filter { it.worldKey == worldKey }
-            scheduler.runGlobal {
-                anchors.forEach { anchor ->
-                    ensureAnchorDisplay(anchor)
-                }
-            }
-        }
+        val worldKey = world.key.asString()
+        reconcileAnchors { it.worldKey == worldKey }
     }
 
     fun reconcileChunk(
@@ -160,14 +151,37 @@ class DisplayService(
         chunkX: Int,
         chunkZ: Int,
     ) {
+        val worldKey = world.key.asString()
+        reconcileAnchors { anchor ->
+            anchor.worldKey == worldKey && (anchor.x shr 4) == chunkX && (anchor.z shr 4) == chunkZ
+        }
+    }
+
+    /**
+     * Ensures the display of every anchor [filter] accepts, each on the region thread owning its block. An anchor whose
+     * world is not loaded is skipped.
+     *
+     * The region tasks are queued from a task on the global region thread. That queue runs in order, so they are queued
+     * after the chunk tasks of a [cleanupAllStaleDisplays] called before this, which would otherwise remove the displays
+     * they spawn on Folia.
+     */
+    private fun reconcileAnchors(filter: (CrateAnchor) -> Boolean) {
         pluginScope.launch {
-            val worldKey = world.key.asString()
-            val anchors = anchorService.allAnchors().filter { anchor ->
-                anchor.worldKey == worldKey && (anchor.x shr 4) == chunkX && (anchor.z shr 4) == chunkZ
-            }
-            scheduler.runGlobal {
+            val anchors = runCatching { anchorService.allAnchors().filter(filter) }
+                .onFailure {
+                    if (it !is CancellationException) {
+                        LogUtil.error("display.reconcile", "Failed to read crate anchors", it)
+                    }
+                }
+                .getOrNull() ?: return@launch
+            scheduler.global {
                 anchors.forEach { anchor ->
-                    ensureAnchorDisplay(anchor)
+                    val world = NamespacedKey.fromString(anchor.worldKey)?.let(Bukkit::getWorld) ?: return@forEach
+                    runAt(Location(world, anchor.x.toDouble(), anchor.y.toDouble(), anchor.z.toDouble())) {
+                        runCatching { ensureAnchorDisplay(world, anchor) }.onFailure {
+                            LogUtil.error("display.reconcile", "Failed to reconcile the display of crate ${anchor.crateId}", it)
+                        }
+                    }
                 }
             }
         }
@@ -180,17 +194,17 @@ class DisplayService(
         ownerId: String? = null,
     ) {
         if (location.world == null) return
-        scheduler.runAtLocation(location) {
+        runAt(location) {
             removeNearbyOwnedDisplays(location, radius, ownerType, ownerId)
         }
     }
 
     fun cleanupAllStaleDisplays() {
-        scheduler.runGlobal {
+        scheduler.global {
             Bukkit.getWorlds().forEach { world ->
                 world.loadedChunks.forEach { chunk ->
                     val location = Location(world, chunk.x * 16.0 + 8.0, world.minHeight.toDouble(), chunk.z * 16.0 + 8.0)
-                    scheduler.runAtLocation(location) {
+                    runAt(location) {
                         chunk.entities
                             .filter { isOwnedDisplay(it) }
                             .forEach { it.remove() }
@@ -212,7 +226,7 @@ class DisplayService(
 
     private fun teleportDisplayGroup(groupId: UUID, location: Location) {
         val group = groups[groupId] ?: return
-        scheduler.runAtLocation(group.baseLocation) {
+        runAt(group.baseLocation) {
             group.entityUuids.forEach { entityId ->
                 val entity = Bukkit.getEntity(entityId) ?: return@forEach
                 if (isOwnedDisplay(entity)) {
@@ -236,12 +250,12 @@ class DisplayService(
 
     private fun updateDisplayGroupLines(groupId: UUID, lines: List<String>) {
         val group = groups[groupId] ?: return
-        scheduler.runAtLocation(group.baseLocation) {
+        runAt(group.baseLocation) {
             var lineIndex = 0
             group.entityUuids.forEach { entityId ->
                 val entity = Bukkit.getEntity(entityId) ?: return@forEach
                 if (entity is TextDisplay && isOwnedDisplay(entity) && lineIndex < lines.size) {
-                    entity.text(ComponentUtil.parseWithPapi(lines[lineIndex], null))
+                    entity.text(renderLine(lines[lineIndex]))
                     lineIndex++
                 }
             }
@@ -254,7 +268,7 @@ class DisplayService(
         return when (spec.type) {
             DisplayElementType.TEXT -> world.spawn(location, TextDisplay::class.java) { entity ->
                 configureDisplay(entity, group, spec, "text")
-                entity.text(spec.text?.let { ComponentUtil.parseWithPapi(it, null) } ?: Component.empty())
+                entity.text(spec.text?.let(renderLine) ?: Component.empty())
                 entity.alignment = spec.alignment
                 entity.isShadowed = spec.shadowed
                 entity.isSeeThrough = spec.seeThrough
@@ -312,15 +326,21 @@ class DisplayService(
             .forEach { it.remove() }
     }
 
+    /** Runs [task] on the region thread owning [location], or drops it when the world of [location] is not loaded. */
+    private fun runAt(location: Location, task: () -> Unit) {
+        if (location.isWorldLoaded) {
+            scheduler.region(location, task)
+        }
+    }
+
     private fun Location.sameBlock(other: Location): Boolean =
         world?.uid == other.world?.uid &&
             blockX == other.blockX &&
             blockY == other.blockY &&
             blockZ == other.blockZ
 
-    private fun ensureAnchorDisplay(anchor: CrateAnchor) {
-        val worldKey = NamespacedKey.fromString(anchor.worldKey)
-        val world = worldKey?.let(Bukkit::getWorld) ?: return
+    /** Spawns the display of [anchor] in [world] unless it is alive. Runs on the region thread owning the anchor's block. */
+    private fun ensureAnchorDisplay(world: World, anchor: CrateAnchor) {
         val chunkX = anchor.x shr 4
         val chunkZ = anchor.z shr 4
         if (!world.isChunkLoaded(chunkX, chunkZ)) return

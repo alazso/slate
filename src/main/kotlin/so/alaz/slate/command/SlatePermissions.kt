@@ -1,5 +1,10 @@
 package so.alaz.slate.command
 
+import io.papermc.paper.command.brigadier.CommandSourceStack
+import java.util.function.Predicate
+import org.bukkit.permissions.Permissible
+import so.alaz.taffy.platform.CommandHelpers
+
 object SlatePermissions {
     const val PLAYER_MENU = "slate.player.menu"
     const val PLAYER_LIST = "slate.player.list"
@@ -10,7 +15,6 @@ object SlatePermissions {
     const val PLAYER_HISTORY = "slate.player.history"
     const val PLAYER_PITY = "slate.player.pity"
     const val PLAYER_KEYS = "slate.player.keys"
-    const val PLAYER_CURRENCY_BALANCE = "slate.player.currency.balance"
     const val ANIMATION_SKIP = "slate.animation.skip"
 
     const val PREVIEW_CRATE_PREFIX = "slate.preview."
@@ -21,14 +25,6 @@ object SlatePermissions {
     const val ADMIN_HEALTH = "slate.admin.health"
     const val ADMIN_RELOAD = "slate.admin.reload"
     const val ADMIN_AUDIT = "slate.admin.audit"
-    const val ADMIN_CURRENCY = "slate.admin.currency"
-    const val ADMIN_CURRENCY_LIST = "slate.admin.currency.list"
-    const val ADMIN_CURRENCY_PROVIDERS = "slate.admin.currency.providers"
-    const val ADMIN_CURRENCY_BALANCE = "slate.admin.currency.balance"
-    const val ADMIN_CURRENCY_GIVE = "slate.admin.currency.give"
-    const val ADMIN_CURRENCY_TAKE = "slate.admin.currency.take"
-    const val ADMIN_CURRENCY_SET = "slate.admin.currency.set"
-    const val ADMIN_CURRENCY_HISTORY = "slate.admin.currency.history"
 
     const val ADMIN_KEY_GIVE = "slate.admin.key.give"
     const val ADMIN_KEY_TAKE = "slate.admin.key.take"
@@ -80,9 +76,33 @@ object SlatePermissions {
     const val TIER_INFO = "slate.tier.info"
     const val TIER_REWARDS = "slate.tier.rewards"
     const val ADMIN_PROBABILITY = "slate.admin.probability"
-    const val ADMIN_SESSION = "slate.admin.session"
     const val ADMIN_PITY = "slate.admin.pity"
-    const val ADMIN_MIGRATE = "slate.admin.migrate"
     const val ADMIN_BACKUP = "slate.admin.backup"
     const val ADMIN_RESTORE = "slate.admin.restore"
+
+    /**
+     * The requirement of a command node that passes when the sender holds any of [nodes], each tested through
+     * [CommandHelpers.permission].
+     */
+    fun anyOf(vararg nodes: String): Predicate<CommandSourceStack> {
+        require(nodes.isNotEmpty()) { "anyOf needs at least one permission node" }
+        return nodes.map(CommandHelpers::permission).reduce { either, other -> either.or(other) }
+    }
+
+    /** Whether [permissible] may open the crate [crateId]: see [holdsCrateNode] for `slate.open.<crate>`. */
+    fun mayOpenCrate(permissible: Permissible, crateId: String): Boolean =
+        holdsCrateNode(permissible, OPEN_CRATE_PREFIX + crateId)
+
+    /** Whether [permissible] may preview the crate [crateId]: see [holdsCrateNode] for `slate.preview.<crate>`. */
+    fun mayPreviewCrate(permissible: Permissible, crateId: String): Boolean =
+        holdsCrateNode(permissible, PREVIEW_CRATE_PREFIX + crateId)
+
+    /**
+     * Whether [permissible] holds the per-crate [node]. Per-crate nodes are not registered with the server, where an
+     * unregistered node defaults to operators only, so a node that no permission plugin or attachment sets for
+     * [permissible] is granted, and a node set to false is refused. Reads the permissions of [permissible], so call on
+     * the thread that owns it.
+     */
+    private fun holdsCrateNode(permissible: Permissible, node: String): Boolean =
+        !permissible.isPermissionSet(node) || permissible.hasPermission(node)
 }

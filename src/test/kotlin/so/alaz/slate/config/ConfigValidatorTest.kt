@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import so.alaz.taffy.platform.Durations
 
 class ConfigValidatorTest {
     private val validator = ConfigValidator()
@@ -25,6 +26,23 @@ class ConfigValidatorTest {
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
         assertTrue(result.errors.size >= 4)
+    }
+
+    @Test
+    fun `cooldown accepts every unit Durations reads`() {
+        listOf("0s", "250ms", "90s", "30m", "12h", "1d", "2H", " 45s ").forEach { cooldown ->
+            val result = validator.validate(createTempFile(suffix = ".yml").toFile(), crateWithCooldown(cooldown))
+            assertTrue(result.errors.none { it.keyPath == "cooldown" }, "$cooldown: ${result.errors}")
+        }
+    }
+
+    @Test
+    fun `cooldown rejects what Durations rejects and names the accepted form`() {
+        listOf("-5s", "+5s", "1.5h", "5 m", "90", "1h30m", "PT1H", "bad").forEach { cooldown ->
+            val result = validator.validate(createTempFile(suffix = ".yml").toFile(), crateWithCooldown(cooldown))
+            val error = result.errors.singleOrNull { it.keyPath == "cooldown" }
+            assertEquals("cooldown must be ${Durations.EXPECTED}", error?.message, cooldown)
+        }
     }
 
     @Test
@@ -87,37 +105,25 @@ class ConfigValidatorTest {
     }
 
     @Test
-    fun `root config accepts auto and vault as the default provider`() {
-        listOf("auto", "vault").forEach { value ->
-            val yaml = YamlConfiguration()
-            yaml.set("config-version", 1)
-            yaml.set("database.type", "sqlite")
-            yaml.set("maxBulkOpenAmount", 10)
-            yaml.set("currency.default-provider", value)
-            val result = validator.validate(File("config.yml"), yaml)
-            assertTrue(result.isValid, "default-provider $value: ${result.errors}")
-        }
-    }
-
-    @Test
-    fun `root config rejects ledger as the default provider`() {
+    fun `root config ignores the currency keys of an older config`() {
         val yaml = YamlConfiguration()
         yaml.set("config-version", 1)
         yaml.set("database.type", "sqlite")
         yaml.set("maxBulkOpenAmount", 10)
         yaml.set("currency.default-provider", "ledger")
+        yaml.set("currency.default-currency", "BadCurrency")
+        yaml.set("currency.format.standard", "mars")
         val result = validator.validate(File("config.yml"), yaml)
-        assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "currency.default-provider" })
+        assertTrue(result.isValid, result.errors.toString())
     }
 
     @Test
-    fun `shipped config passes validation and defaults to the vault currency`() {
+    fun `shipped config passes validation and keeps only the vault switch under currency`() {
         val stream = requireNotNull(javaClass.getResourceAsStream("/config.yml"))
         val yaml = InputStreamReader(stream, Charsets.UTF_8).use(YamlConfiguration::loadConfiguration)
         val result = validator.validate(File("config.yml"), yaml)
         assertTrue(result.isValid, result.errors.toString())
-        assertEquals(yaml.getString("currency.vault.currency-id"), yaml.getString("currency.default-currency"))
+        assertEquals(setOf("currency.vault", "currency.vault.enabled"), yaml.getConfigurationSection("currency")!!.getKeys(true).map { "currency.$it" }.toSet())
     }
 
     @Test
@@ -210,30 +216,180 @@ class ConfigValidatorTest {
     }
 
     @Test
-    fun `root config rejects unsupported currency format standard`() {
-        val file = File("config.yml")
-        val yaml = YamlConfiguration()
-        yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
-        yaml.set("currency.format.standard", "mars")
+    fun `a craftengine key id without a namespace is a load error naming the expected form`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.provider", "craftengine")
+        yaml.set("key.providerItemId", "topaz")
 
-        val result = validator.validate(file, yaml)
-        assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "currency.format.standard" })
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "key.providerItemId" }
+        assertEquals(
+            "key.providerItemId: 'craftengine:topaz' has no namespace; expected craftengine:<namespace>:<id>, " +
+                "such as craftengine:default:topaz",
+            error.message,
+        )
     }
 
     @Test
-    fun `root config requires custom pattern when format standard is custom`() {
-        val file = File("config.yml")
-        val yaml = YamlConfiguration()
-        yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
-        yaml.set("currency.format.standard", "custom")
-        yaml.set("currency.format.custom.pattern", "")
+    fun `a craftengine key id with a namespace passes`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.provider", "craftengine")
+        yaml.set("key.providerItemId", "craftengine:default:topaz")
 
-        val result = validator.validate(file, yaml)
-        assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "currency.format.custom.pattern" })
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.errors.none { it.keyPath.startsWith("key.") }, result.errors.toString())
+    }
+
+    @Test
+    fun `a key of every provider and alias passes in each id form`() {
+        val keys = listOf(
+            "nexo" to "ruby_key",
+            "itemsadder" to "keys:ruby_key",
+            "ia" to "ia:keys:ruby_key",
+            "oraxen" to "ruby_key",
+            "oraxen" to "oraxen:ruby_key",
+            "craftengine" to "default:ruby_key",
+            "mmoitems" to "MISCELLANEOUS:CRATE_KEY",
+            "mmoitems" to "mmoitems:MISCELLANEOUS:CRATE_KEY",
+            "headdatabase" to "1234",
+            "hdb" to "1234",
+            "hdb" to "hdb:1234",
+            "HeadDatabase" to "headdatabase:1234",
+        )
+        keys.forEach { (provider, id) ->
+            val yaml = crateWithCooldown("0s")
+            yaml.set("key.provider", provider)
+            yaml.set("key.providerItemId", id)
+
+            val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+            assertTrue(result.errors.none { it.keyPath.startsWith("key.") }, "$provider $id: ${result.errors}")
+        }
+    }
+
+    @Test
+    fun `an oraxen, mmoitems or headdatabase key without an id names the expected form`() {
+        val expected = mapOf(
+            "oraxen" to "oraxen:<id>",
+            "mmoitems" to "mmoitems:<TYPE>:<ID>",
+            "hdb" to "hdb:<id>",
+        )
+        expected.forEach { (provider, form) ->
+            val yaml = crateWithCooldown("0s")
+            yaml.set("key.provider", provider)
+
+            val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+            val error = result.errors.single { it.keyPath == "key.providerItemId" }
+            assertEquals(
+                "key.providerItemId is required when key.provider is '${provider.replace("hdb", "headdatabase")}'; expected $form",
+                error.message,
+            )
+        }
+    }
+
+    @Test
+    fun `an mmoitems key id without a type is a load error naming the expected form`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.provider", "mmoitems")
+        yaml.set("key.providerItemId", "CRATE_KEY")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "key.providerItemId" }
+        assertEquals(
+            "key.providerItemId: 'mmoitems:CRATE_KEY' has no item type; expected mmoitems:<TYPE>:<ID>, " +
+                "such as mmoitems:SWORD:CUTLASS",
+            error.message,
+        )
+    }
+
+    @Test
+    fun `an unknown key provider names every provider and alias`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.provider", "mythic")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "key.provider" }
+        assertEquals(
+            "key.provider must be one of: vanilla, nexo, itemsadder (or ia), oraxen, craftengine, mmoitems, " +
+                "headdatabase (or hdb)",
+            error.message,
+        )
+    }
+
+    @Test
+    fun `a reward craftengine id without a namespace is a load error naming the expected form`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("prizes.p1.items", listOf(mapOf("adapter" to "craftengine", "itemId" to "topaz")))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].itemId" }
+        assertTrue(error.message.contains("craftengine:<namespace>:<id>"), error.message)
+        assertTrue(result.errors.none { it.keyPath == "prizes.p1.items[0]" }, result.errors.toString())
+    }
+
+    @Test
+    fun `a reward mmoitems id without a type is a load error naming the expected form`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("prizes.p1.items", listOf(mapOf("itemId" to "mmoitems:CUTLASS")))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].itemId" }
+        assertEquals(
+            "prizes.p1.items[0].itemId: 'mmoitems:CUTLASS' has no item type; expected mmoitems:<TYPE>:<ID>, " +
+                "such as mmoitems:SWORD:CUTLASS",
+            error.message,
+        )
+    }
+
+    @Test
+    fun `reward items of every plugin in either form pass`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set(
+            "prizes.p1.items",
+            listOf(
+                mapOf("itemId" to "nexo:ruby"),
+                mapOf("itemId" to "ia:gems:ruby"),
+                mapOf("adapter" to "itemsadder", "itemId" to "gems:ruby"),
+                mapOf("itemId" to "oraxen:ruby"),
+                mapOf("adapter" to "craftengine", "itemId" to "default:topaz"),
+                mapOf("itemId" to "mmoitems:SWORD:CUTLASS"),
+                mapOf("itemId" to "hdb:1234"),
+            ),
+        )
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.errors.none { it.keyPath.startsWith("prizes.p1.items") }, result.errors.toString())
+    }
+
+    @Test
+    fun `a reward adapter that names no item plugin is an error under the adapter key path`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("prizes.p1.items", listOf(mapOf("adapter" to "mythic", "itemId" to "ruby")))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].adapter" }
+        assertTrue(error.message.contains("'mythic' names no item plugin"), error.message)
+        assertTrue(result.errors.none { it.keyPath == "prizes.p1.items[0].itemId" }, result.errors.toString())
+    }
+
+    @Test
+    fun `a reward itemId that names no plugin beside a material is ignored with a warning`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("prizes.p1.items", listOf(mapOf("material" to "DIAMOND", "itemId" to "gems:ruby")))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.errors.none { it.keyPath.startsWith("prizes.p1.items") }, result.errors.toString())
+        assertTrue(result.warnings.any { it.keyPath == "prizes.p1.items[0].itemId" }, result.warnings.toString())
     }
 
     @Test
@@ -351,6 +507,31 @@ class ConfigValidatorTest {
     }
 
     @Test
+    fun `animation warns about sound volume and pitch out of range`() {
+        val file = createTempFile(suffix = ".yml").toFile()
+        val yaml = YamlConfiguration()
+        yaml.set("name", "Demo")
+        yaml.set("key.material", "TRIPWIRE_HOOK")
+        yaml.set("prizes.p1.weight", 1)
+        yaml.set("prizes.p1.messages", listOf("ok"))
+        yaml.set("animation.enabled", true)
+        yaml.set("animation.template", "csgo")
+        yaml.set("animation.sound-tick-volume", -1.0)
+        yaml.set("animation.sound-tick-pitch", 1.2)
+        yaml.set("animation.sound-reveal-pitch", 2.5)
+        yaml.set("animation.sound-tick-pitch-rise", 4.0)
+        yaml.set("animation.sound-reveal-volume", "loud")
+
+        val result = validator.validate(file, yaml)
+        val warned = result.warnings.map { it.keyPath }.toSet()
+        assertTrue("animation.sound-tick-volume" in warned)
+        assertTrue("animation.sound-reveal-pitch" in warned)
+        assertTrue("animation.sound-tick-pitch-rise" in warned)
+        assertTrue("animation.sound-reveal-volume" in warned)
+        assertFalse("animation.sound-tick-pitch" in warned)
+    }
+
+    @Test
     fun `animation rejects non positive reveal tail ticks`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
@@ -398,32 +579,198 @@ class ConfigValidatorTest {
     }
 
     @Test
-    fun `root config rejects invalid currency ids`() {
-        val file = File("config.yml")
-        val yaml = YamlConfiguration()
-        yaml.set("config-version", 1)
-        yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
-        yaml.set("currency.default-provider", "slate")
-        yaml.set("currency.default-currency", "BadCurrency")
-        yaml.set("currency.internal.currencies.BadCurrency.name", "Bad")
-
-        val result = validator.validate(file, yaml)
-        assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "currency.default-currency" })
-    }
-
-    @Test
     fun `crate config validates currency costs and grants`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
         yaml.set("name", "Demo")
         yaml.set("key.material", "TRIPWIRE_HOOK")
-        yaml.set("costs", listOf(mapOf("type" to "currency", "provider" to "slate", "currency" to "astral_shards", "amount" to 25)))
+        yaml.set("costs", listOf(mapOf("type" to "currency", "provider" to "vault", "currency" to "money", "amount" to 25)))
         yaml.set("prizes.p1.weight", 1)
-        yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "provider" to "slate", "currency" to "astral_shards", "amount" to 100)))
+        yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "provider" to "default", "currency" to "money", "amount" to 100)))
 
         val result = validator.validate(file, yaml)
         assertTrue(result.isValid)
+    }
+
+    @Test
+    fun `crate config accepts a currency cost and grant with no provider, no currency and a decimal amount`() {
+        val yaml = currencyCrate(costAmount = "12.50", grantAmount = 0.0001)
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.isValid, result.errors.toString())
+    }
+
+    @Test
+    fun `crate config rejects a provider other than vault and names the key`() {
+        val yaml = currencyCrate()
+        yaml.set("costs", listOf(mapOf("type" to "currency", "provider" to "slate", "amount" to 25)))
+        yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "provider" to "playerpoints", "amount" to 100)))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertFalse(result.isValid)
+        val costError = result.errors.single { it.keyPath == "costs[0].provider" }
+        assertTrue(costError.message.contains("leave provider out, or set it to 'vault'"), costError.message)
+        assertTrue(result.errors.any { it.keyPath == "prizes.p1.grants[0].provider" })
+    }
+
+    @Test
+    fun `crate config rejects an amount that is not positive or rounds to zero and names the file and the key`() {
+        val file = createTempFile(suffix = ".yml").toFile()
+        listOf<Any>(0, -5, "0.00004", "abc", "NaN", 0.00004).forEach { amount ->
+            val yaml = currencyCrate()
+            yaml.set("costs", listOf(mapOf("type" to "currency", "amount" to amount)))
+            yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "amount" to amount)))
+
+            val result = validator.validate(file, yaml)
+
+            assertFalse(result.isValid, "amount $amount")
+            val costError = result.errors.single { it.keyPath == "costs[0].amount" }
+            assertEquals(file.path, costError.filePath, "amount $amount")
+            assertTrue(result.errors.any { it.keyPath == "prizes.p1.grants[0].amount" }, "amount $amount")
+        }
+    }
+
+    @Test
+    fun `crate config accepts an amount that rounds to above zero at four decimal places`() {
+        val yaml = currencyCrate(costAmount = "0.00006")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.errors.none { it.keyPath == "costs[0].amount" }, result.errors.toString())
+    }
+
+    private fun currencyCrate(costAmount: Any = 25, grantAmount: Any = 100): YamlConfiguration {
+        val yaml = YamlConfiguration()
+        yaml.set("name", "Demo")
+        yaml.set("key.material", "TRIPWIRE_HOOK")
+        yaml.set("costs", listOf(mapOf("type" to "currency", "amount" to costAmount)))
+        yaml.set("prizes.p1.weight", 1)
+        yaml.set("prizes.p1.grants", listOf(mapOf("type" to "currency", "amount" to grantAmount)))
+        return yaml
+    }
+
+    @Test
+    fun `root config with a leftover redis section still validates`() {
+        val file = File("config.yml")
+        val yaml = YamlConfiguration()
+        yaml.set("config-version", 1)
+        yaml.set("database.type", "sqlite")
+        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("cluster.redis.enabled", true)
+        yaml.set("cluster.redis.host", "")
+        yaml.set("cluster.redis.port", 0)
+
+        val result = validator.validate(file, yaml)
+        assertTrue(result.isValid)
+    }
+
+    @Test
+    fun `root config accepts the four database types and postgres in any letter case`() {
+        listOf("sqlite", "mysql", "mariadb", "postgresql", "postgres", "MySQL", "PostgreSQL", " mariadb ").forEach { type ->
+            val result = validator.validate(File("config.yml"), databaseConfig(type))
+            assertTrue(result.isValid, "$type: ${result.errors}")
+        }
+    }
+
+    @Test
+    fun `root config rejects an unknown database type with an error that names database type`() {
+        listOf("mysqll", "h2", "").forEach { type ->
+            val result = validator.validate(File("config.yml"), databaseConfig(type))
+
+            val error = result.errors.single()
+            assertEquals("database.type", error.keyPath, type)
+            assertEquals("database.type must be one of: sqlite, mysql, mariadb, postgresql", error.message, type)
+        }
+    }
+
+    @Test
+    fun `root config accepts every ssl mode and async threads up to the pool size`() {
+        listOf("disable", "prefer", "trust", "verify-full", "VERIFY-FULL").forEach { mode ->
+            val yaml = databaseConfig("mysql")
+            yaml.set("database.ssl-mode", mode)
+            yaml.set("database.poolSize", 3)
+            yaml.set("database.async-threads", 3)
+            val result = validator.validate(File("config.yml"), yaml)
+            assertTrue(result.isValid, "$mode: ${result.errors}")
+        }
+    }
+
+    @Test
+    fun `root config rejects server database values out of range with an error that names each key`() {
+        val yaml = databaseConfig("postgresql")
+        yaml.set("database.host", "")
+        yaml.set("database.port", 65536)
+        yaml.set("database.ssl-mode", "require")
+        yaml.set("database.connectionTimeoutMs", 249)
+        yaml.set("database.poolSize", 4)
+        yaml.set("database.async-threads", 5)
+
+        val errors = validator.validate(File("config.yml"), yaml).errors.associate { it.keyPath to it.message }
+
+        assertEquals(
+            mapOf(
+                "database.host" to "database.host is required for postgresql",
+                "database.port" to "database.port must be between 0 and 65535",
+                "database.ssl-mode" to "database.ssl-mode must be one of: disable, prefer, trust, verify-full",
+                "database.connectionTimeoutMs" to "database.connectionTimeoutMs must be >= 250",
+                "database.async-threads" to "database.async-threads must not be above database.poolSize (4)",
+            ),
+            errors,
+        )
+    }
+
+    @Test
+    fun `root config rejects an empty pool and no database threads`() {
+        val yaml = databaseConfig("mariadb")
+        yaml.set("database.poolSize", 0)
+        yaml.set("database.async-threads", 0)
+
+        val errors = validator.validate(File("config.yml"), yaml).errors.associate { it.keyPath to it.message }
+
+        assertEquals(
+            mapOf(
+                "database.poolSize" to "database.poolSize must be >= 1",
+                "database.async-threads" to "database.async-threads must be >= 1",
+            ),
+            errors,
+        )
+    }
+
+    @Test
+    fun `root config does not check the server keys of sqlite`() {
+        val yaml = databaseConfig("sqlite")
+        yaml.set("database.host", "")
+        yaml.set("database.port", -1)
+        yaml.set("database.ssl-mode", "require")
+        yaml.set("database.poolSize", 1)
+        yaml.set("database.async-threads", 2)
+
+        val result = validator.validate(File("config.yml"), yaml)
+        assertTrue(result.isValid, result.errors.toString())
+    }
+
+    private fun databaseConfig(type: String): YamlConfiguration {
+        val yaml = YamlConfiguration()
+        yaml.set("config-version", 2)
+        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("database.type", type)
+        yaml.set("database.host", "localhost")
+        yaml.set("database.port", 0)
+        yaml.set("database.name", "slate")
+        yaml.set("database.user", "slate")
+        yaml.set("database.password", "")
+        return yaml
+    }
+
+    private fun crateWithCooldown(cooldown: String): YamlConfiguration {
+        val yaml = YamlConfiguration()
+        yaml.set("name", "Demo")
+        yaml.set("cooldown", cooldown)
+        yaml.set("key.material", "TRIPWIRE_HOOK")
+        yaml.set("prizes.p1.weight", 1)
+        yaml.set("prizes.p1.messages", listOf("<green>ok</green>"))
+        return yaml
     }
 }

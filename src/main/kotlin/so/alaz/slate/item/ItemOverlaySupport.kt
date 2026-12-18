@@ -8,7 +8,7 @@ import org.bukkit.inventory.ItemFlag
 import org.bukkit.inventory.ItemStack
 import org.bukkit.inventory.meta.ItemMeta
 import org.bukkit.persistence.PersistentDataType
-import so.alaz.slate.util.ComponentUtil
+import so.alaz.slate.message.SlateText
 
 object ItemOverlaySupport {
     fun applyItemOverlay(item: ItemStack, overlay: ItemOverlay): ItemStack {
@@ -20,8 +20,8 @@ object ItemOverlaySupport {
             overlay.pdc.isNotEmpty()
         ) {
             item.editMeta { meta ->
-                overlay.name?.let { meta.displayName(ComponentUtil.parse(it)) }
-                overlay.lore?.let { meta.lore(it.map(ComponentUtil::parse)) }
+                overlay.name?.let { meta.displayName(SlateText.owner(it)) }
+                overlay.lore?.let { lines -> meta.lore(lines.map { SlateText.owner(it) }) }
                 overlay.itemModel?.let { setItemModel(meta, it) }
                 overlay.glint?.let { setGlintOverride(meta, it) }
                 overlay.pdc.forEach { (key, value) ->

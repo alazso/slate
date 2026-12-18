@@ -6,15 +6,83 @@ messages:
       unknown_crate: "<red>I couldn't find a crate named '{crate}'.</red>"
       unknown_reward: "<red>I couldn't find a reward named '{reward}'.</red>"
       unknown_tier: "<red>I couldn't find a tier named '{tier}'.</red>"
-      not_implemented: "<yellow>{feature} isn't available yet.</yellow>"
 
     help:
-      value: "<gray>Use /sla help [page] to view available commands.</gray>"
+      value: "<gray>Use /slate help [page] to view available commands.</gray>"
       header: "<gold>Slate Help</gold> <dark_gray>-</dark_gray> <gray>Page {page}/{totalPages}</gray>"
       line: "<yellow>{command}</yellow> <dark_gray>-</dark_gray> <gray>{description}</gray>"
-      footer: "<gray>Tip: use /sla help {nextPage} for the next page.</gray>"
+      footer: "<gray>Tip: use /slate help {nextPage} for the next page.</gray>"
       empty: "<yellow>You don't have access to any help entries.</yellow>"
       page_invalid: "<red>Page {page} doesn't exist. Showing page {resolvedPage} instead.</red>"
+      commands:
+        reload: "Reload config.yml, the locale files and the crate files."
+        help: "List the commands you can use."
+        version: "Show the Slate version."
+        health: "Show how many crates are loaded and whether debug mode is on."
+        key:
+          give: "Give a player virtual keys, or physical keys with --physical."
+          take: "Take virtual keys from a player, or physical keys with --physical."
+          set: "Set a player's virtual key balance."
+          clear: "Clear a player's virtual keys for one crate or every crate. Needs --confirm."
+          balance: "Show a player's virtual keys."
+        anchor:
+          set: "Place a crate at the block you look at."
+          remove: "Remove the crate at the block you look at."
+          list: "List the placed crates."
+          tp: "Teleport to a placed crate."
+          refresh: "Reload the placed crates and their displays from storage."
+        debug:
+          helditem: "Show the data of the item you hold."
+          key: "Show whether the item you hold is a key, and of which crate."
+          crate: "Show the loaded crates, or the details of one."
+          player: "Show your player details and permissions."
+          eligibility: "Show whether you can open a crate, and what stops you."
+          placeholder: "Show the probability placeholders of a crate or of one of its rewards."
+          database: "Show the database settings."
+          storage: "Show the database state, its connection pools and the JDBC driver in use."
+          scheduler: "Show the server platform and the scheduler Slate uses."
+          integrations: "Show which optional plugins and providers are available."
+          metrics: "Show whether metrics are on and whether FastStats submits metrics, Slate's charts and errors."
+          dump: "Show a summary of the loaded crates."
+          toggle: "Turn debug mode on or off until the next reload or restart."
+        crate:
+          list: "List the loaded crates."
+          info: "Show a crate's selection mode and its numbers of rewards and tiers."
+          create: "Create a crate file with one reward."
+          clone: "Copy a crate file under a new id."
+          rename: "Rename a crate's file and id."
+          delete: "Delete a crate file. Needs --confirm."
+          remove: "Delete a crate file. Needs --confirm."
+          get: "Show a value of a crate file."
+          set: "Change a value of a crate file and reload the crate."
+          unset: "Remove a value from a crate file and reload the crate."
+          addreward:
+            hand: "Add the item you hold as a reward."
+            inventory: "Add each item in your inventory as a reward."
+            item: "Add an item written as in /give as a reward."
+          editor: "Open the crate editor, or the editor of one crate."
+          chances: "Show the chance of each reward."
+          validate: "Check a crate file for errors."
+          simulate: "Roll a crate many times and show how often each reward came up."
+        reward:
+          weight: "Set a reward's weight in a weighted crate."
+          chance: "Set a reward's chance in percent."
+          tier: "Move a reward to another tier."
+        tier:
+          list: "List a crate's tiers."
+          create: "Create a tier."
+          delete: "Delete a tier that no reward uses."
+          rename: "Rename a tier and the rewards' references to it."
+          weight: "Set a tier's weight."
+          info: "Show a tier's name, weight, chance and number of rewards."
+          rewards: "List a tier's rewards and their chances."
+        pity:
+          get: "Show a player's pity count for a crate."
+          reset: "Reset a player's pity count for a crate."
+        backup: "Back up the SQLite database."
+        restore: "Restore the SQLite database from a backup."
+        audit: "List recent crate openings and their state."
+        editor: "Open the admin panel."
 
     version:
       value: "<green>Slate version:</green> <gray>{version}</gray>"
@@ -56,6 +124,8 @@ messages:
         insufficient_currency: "<yellow>You don't have enough currency to open this crate.</yellow>"
         cancelled_by_event: "<yellow>The crate opening was cancelled.</yellow>"
         delivery_failed: "<yellow>The reward could not be delivered. It has been queued for recovery.</yellow>"
+        player_unavailable: "<yellow>The player is no longer available. No key was used.</yellow>"
+        payment_failed: "<yellow>The payment for this crate did not go through, so it was not opened. Staff have been told if anything was taken.</yellow>"
 
     claim:
       processing: "<gray>Checking your pending rewards...</gray>"
@@ -99,29 +169,13 @@ messages:
       clear_confirm_required: "<red>Safety check: add --confirm to run this command.</red>"
       virtual_received: "<green>Received {amount} virtual key(s) for {crate}.</green>"
 
-    currency:
-      unknown_provider: "<red>Unknown currency provider '{provider}'.</red>"
-      unknown_currency: "<red>Unknown currency '{currency}'.</red>"
-      invalid_amount: "<red>Amount is invalid.</red>"
-      invalid_target: "<red>Couldn't resolve that target player or UUID.</red>"
-      balance_result: "<green>{player}</green> <gray>{currency} balance:</gray> <yellow>{balance}</yellow>"
-      give_success: "<green>Granted {amount} {currency} to {player}.</green>"
-      take_success: "<green>Removed {amount} {currency} from {player}.</green>"
-      set_success: "<green>Set {currency} for {player} to {amount}.</green>"
-      insufficient_funds: "<yellow>Insufficient funds for this operation.</yellow>"
-      provider_unavailable: "<red>Provider '{provider}' is unavailable.</red>"
-      transaction_failed: "<red>Currency transaction failed:</red> <gray>{error}</gray>"
-      history_empty: "<yellow>No currency transactions found.</yellow>"
-      history_line: "<gray>{id}</gray> <dark_gray>|</dark_gray> <gray>{type}</gray> <dark_gray>|</dark_gray> <gray>{currency}</gray> <dark_gray>|</dark_gray> <gray>{amount}</gray> <dark_gray>|</dark_gray> <gray>{status}</gray>"
-      provider_list: "<green>Currency providers:</green> <gray>{providers}</gray>"
-      currency_list: "<green>Currencies:</green> <gray>{currencies}</gray>"
-
     player_keys:
       total: "<green>Your virtual keys: {total}</green> <dark_gray>|</dark_gray> <gray>{body}</gray>"
       single: "<green>{crate}</green> <gray>virtual keys: {amount}</gray>"
 
     reload:
       complete: "<green>Reload complete.</green> <gray>Updated: {updated} | Retained: {retained} | Failed: {failed} | Removed: {removed} | Active crates: {activeCrates} | {configState}</gray> <yellow>{failedFiles}</yellow>"
+      failed: "<red>The reload failed. The console log has the reason.</red>"
 
     admin_pity:
       unknown_player: "<red>Unknown player '{player}'.</red>"
@@ -129,26 +183,27 @@ messages:
       reset_result: "<green>Pity reset:</green> <gray>{player} {crate} = 0</gray>"
 
     backup:
-      sqlite_only: "<yellow>Backup command currently supports sqlite mode only.</yellow>"
-      db_missing: "<yellow>No sqlite database file found yet.</yellow>"
+      server_database: "<yellow>Slate keeps its data on a {database} server. Back it up with the database server's own tools.</yellow>"
       created: "<green>Backup created:</green> <gray>{file}</gray>"
+      failed: "<red>The backup failed. The console log has the reason.</red>"
 
     restore:
-      sqlite_only: "<yellow>Restore command currently supports sqlite mode only.</yellow>"
+      server_database: "<yellow>Slate keeps its data on a {database} server. Restore it with the database server's own tools.</yellow>"
+      outside_backups: "<red>{file} is not a file name in plugins/Slate/backups. Give the name of a file in that folder.</red>"
+      not_a_backup: "<red>{file} is not a backup Slate restores. Give the name of a manual-, data- or slate- backup file in plugins/Slate/backups.</red>"
       backup_missing: "<red>Backup file not found: {file}</red>"
-      complete: "<green>Database restored from</green> <gray>{file}</gray> <yellow>(restart plugin/server to ensure clean handles)</yellow>"
-
-    migrate:
-      dry_run: "<green>Migration dry-run:</green> <gray>Migrations are applied automatically on startup. Current schema includes open operation ledger tables (V004).</gray>"
+      not_sqlite: "<red>{file} is not a SQLite database.</red>"
+      started: "<yellow>Restoring the database from</yellow> <gray>{file}</gray><yellow>. Crate openings and other database work wait until the restore ends.</yellow>"
+      restored: "<green>Restored the database from</green> <gray>{file}</gray><green>. The database it replaced is saved as</green> <gray>{previous}</gray><green>.</green>"
+      busy: "<yellow>Another restore is running, so this one did not start.</yellow>"
+      not_restored: "<red>The database was not restored from {file} and is as it was. The console log has the reason.</red>"
+      stopped: "<red>The restore from {file} failed and Slate's database could not start again. The console log has the reason. Restart the server.</red>"
 
     audit:
       loading: "<gray>Loading audit operations...</gray>"
       empty: "<yellow>No open operations found.</yellow>"
       header: "<green>Recent operations ({count}):</green>"
       row: "<gray>{operationId} crate={crate} state={state} prize={prize} err={error}</gray>"
-
-    session:
-      summary: "<green>Session:</green> <gray>pluginScopeActive=true, operations are coordinated by local+cluster locks.</gray>"
 
     crate:
       chances_header: "<green>Chance table for '{crate}'</green> <gray>| Mode: {mode} | Layout: {structure} | Total: {total}</gray>"
@@ -162,8 +217,8 @@ messages:
       sim_done: "<green>Simulation complete for '{crate}' ({rolls} rolls).</green>"
       sim_line: "<gray>{line}</gray>"
       created: "<green>Created crate '{crate}'.</green>"
-      cloned: "<green>Cloned crate '{source}' -> '{target}'.</green>"
-      renamed: "<green>Renamed crate '{old}' -> '{new}'.</green>"
+      cloned: "<green>Cloned crate '{source}' → '{target}'.</green>"
+      renamed: "<green>Renamed crate '{old}' → '{new}'.</green>"
       deleted: "<green>Deleted crate '{crate}'.</green>"
       confirm_required: "<red>Add --confirm to continue.</red>"
       path_value: "<gray>{path} = {value}</gray>"
@@ -185,7 +240,7 @@ messages:
       list: "<green>Tiers for '{crate}':</green> <gray>{list}</gray>"
       created: "<green>Tier '{tier}' created in '{crate}'.</green>"
       deleted: "<green>Tier '{tier}' deleted from '{crate}'.</green>"
-      renamed: "<green>Tier renamed:</green> <gray>{oldTier} -> {newTier} (crate: {crate})</gray>"
+      renamed: "<green>Tier renamed:</green> <gray>{oldTier} → {newTier} (crate: {crate})</gray>"
       weight_set: "<green>Tier weight updated.</green> <gray>{tier} = {weight} (crate: {crate})</gray>"
       info: "<green>Tier '{tier}'</green> <gray>Name: {name} | Weight: {weight} | Chance: {chance} | Rewards: {rewards}</gray>"
       rewards_header: "<green>Rewards in tier '{tier}':</green>"
@@ -203,8 +258,13 @@ messages:
       key_match: "<green>Looks good. This item should open '{crate}' as a physical key.</green>"
       key_mismatch: "<red>This item is not currently recognized as a usable physical key.</red> <gray>Expected crate: {crate}</gray>"
       database_summary: "<green>Database:</green> <gray>type={type} pool={pool} timeoutMs={timeoutMs}</gray>"
-      scheduler_summary: "<green>Scheduler:</green> <gray>platform={platform} mainDispatcher={dispatcher}</gray>"
+      storage_header: "<green>Storage:</green>"
+      storage_line: "<gray>{label}:</gray> <white>{value}</white>"
+      scheduler_summary: "<green>Scheduler:</green> <gray>platform={platform} globalDispatcher={dispatcher}</gray>"
       integrations_summary: "<green>Integrations:</green> <gray>{states}</gray>"
+      integrations_line: "<gray>{line}</gray>"
+      metrics_header: "<green>Metrics:</green>"
+      metrics_line: "<gray>{label}:</gray> <white>{value}</white>"
       dump_header: "<green>Loaded crates:</green> <gray>{count}</gray>"
       dump_line: "<gray>{crate} rewards={rewards} mode={mode}</gray>"
       crates_header: "<green>Crates:</green> <gray>loaded={count}</gray>"
@@ -244,6 +304,9 @@ messages:
         lore: "<dark_gray>{count} entries</dark_gray>"
       no_data: "<gray>Nothing to show.</gray>"
       denied_hotbar: "<red>You can't do that right now.</red>"
+      missing_item:
+        name: "<red>{item}</red>"
+        lore: "<gray>{reason}</gray>"
 
     menu:
       title: "<gold>Crates</gold>"
@@ -296,13 +359,13 @@ messages:
         lore: "<gray>Keys:</gray> <green>{availableKeys}</green><gray>/</gray><yellow>{requiredKeys}</yellow>\n<gray>{costSummary}</gray>\n<dark_gray>Click to open one</dark_gray>"
       open_blocked:
         name: "<red>Cannot Open</red>"
-        lore: "<red>{reason}</red>\n<gray>Keys:</gray> <yellow>{availableKeys}</yellow><gray>/{requiredKeys}</yellow>\n<gray>{costSummary}</gray>"
+        lore: "<red>{reason}</red>\n<gray>Keys:</gray> <yellow>{availableKeys}</yellow><gray>/</gray><yellow>{requiredKeys}</yellow>\n<gray>{costSummary}</gray>"
       bulk:
         name: "<gold>Bulk Open</gold>"
         lore: "<gray>Choose how many crates to open at once.</gray>\n<dark_gray>Click to open the bulk menu</dark_gray>"
       tier_header: "<aqua>Tier Previews</aqua>"
       tier_tile:
-        name: "<{tierColor}>{tierName}</{tierColor}>"
+        name: "<tier_color>{tierName}</tier_color>"
         lore: "<gray>Drop chance:</gray> <yellow>{tierChance}</yellow>\n<gray>Rewards in tier:</gray> <yellow>{rewardCount}</yellow>"
       open_ready_hotbar: "<green>Opening {crate}...</green>"
 
@@ -411,9 +474,6 @@ messages:
       key_manager:
         name: "<yellow>Key Manager</yellow>"
         lore: "<gray>Give, take, set or clear keys.</gray>\n<dark_gray>Click to open</dark_gray>"
-      currency_manager:
-        name: "<yellow>Currency Manager</yellow>"
-        lore: "<gray>Adjust currency balances.</gray>\n<dark_gray>Click to open</dark_gray>"
       anchor_manager:
         name: "<aqua>Anchor Manager</aqua>"
         lore: "<gray>Browse, teleport to, or remove anchors.</gray>\n<dark_gray>Click to open</dark_gray>"
@@ -439,7 +499,7 @@ messages:
         lore: "<gray>ID:</gray> <yellow>{id}</yellow>\n<gray>State:</gray> <yellow>{state}</yellow>\n<gray>Rewards:</gray> <yellow>{rewards}</yellow>\n<dark_gray>Left-click: edit | Right-click: clone | Shift-Right-click: delete</dark_gray>"
       create:
         name: "<green>Create Crate</green>"
-        lore: "<gray>Prompts for an id, then writes a stub.</gray>"
+        lore: "<gray>Prompts for an id, then creates a crate with one default reward.</gray>"
       validate:
         name: "<aqua>Validate All</aqua>"
         lore: "<gray>Runs validation across every loaded crate.</gray>"
@@ -471,37 +531,6 @@ messages:
         lore: "<gray>{player} on {crate}</gray>\n<yellow>{amount}</yellow> virtual key(s)"
       result: "<green>{action}:</green> <gray>{result}</gray>"
 
-    currency_manager:
-      title: "<gold>Currency Manager</gold>"
-      provider:
-        name: "<yellow>Provider: {provider}</yellow>"
-        lore: "<gray>Click to cycle providers.</gray>"
-      currency:
-        name: "<yellow>Currency: {currency}</yellow>"
-        lore: "<gray>Click to cycle currencies.</gray>"
-      player:
-        name: "<yellow>Player: {player}</yellow>"
-        lore: "<gray>Click to enter player name in chat.</gray>"
-      give:
-        name: "<green>Give Currency</green>"
-        lore: "<gray>Click then type an amount.</gray>"
-      take:
-        name: "<yellow>Take Currency</yellow>"
-        lore: "<gray>Click then type an amount.</gray>"
-      set:
-        name: "<gold>Set Balance</gold>"
-        lore: "<gray>Click then type an amount.</gray>"
-      balance:
-        name: "<aqua>Balance</aqua>"
-        lore: "<gray>{player}'s {currency} on {provider}</gray>\n<yellow>{balance}</yellow>"
-      result: "<green>{action}:</green> <gray>{result}</gray>"
-      no_provider:
-        name: "<red>No economy providers</red>"
-        lore: "<gray>Install Vault with an economy plugin and set currency.vault.enabled to true in config.yml.</gray>"
-      no_currency:
-        name: "<red>No currencies for {provider}</red>"
-        lore: "<gray>Install Vault with an economy plugin and set currency.vault.enabled to true in config.yml.</gray>"
-
     anchor_manager:
       title: "<gold>Anchor Manager</gold>"
       tile:
@@ -520,6 +549,8 @@ messages:
     editor:
       title: "<gold>{crate} Editor</gold>"
       tab:
+        name: "<aqua>{tab}</aqua>"
+        lore: "<gray>Click to switch tab.</gray>"
         general:
           name: "<gold>General</gold>"
           lore: "<gray>Name, lifecycle, cooldown, max pulls.</gray>"
@@ -565,9 +596,6 @@ messages:
       header:
         name: "<gold>{name}</gold> <dark_gray>({id})</dark_gray>"
         lore: "<gray>State:</gray> <yellow>{state}</yellow>\n<gray>Tiers:</gray> <yellow>{tiers}</yellow>\n<gray>Rewards:</gray> <yellow>{rewards}</yellow>\n<gray>Costs:</gray> <yellow>{costs}</yellow>"
-      tab:
-        name: "<aqua>{tab}</aqua>"
-        lore: "<gray>Click to switch tab.</gray>"
       field:
         name: "<yellow>{label}:</yellow> <white>{value}</white>"
         lore: "<dark_gray>Click to edit</dark_gray>"
@@ -579,11 +607,34 @@ messages:
       empty:
         name: "<gray>{text}</gray>"
       cost:
-        name: "<gold>{provider}:{currency}</gold>"
+        name: "<gold>Cost {index}</gold>"
         lore: "<gray>Amount:</gray> <yellow>{amount}</yellow>\n<dark_gray>Left-click: edit | Shift-Right-click: remove</dark_gray>"
       reward:
         name: "<gold>{name}</gold>"
         lore: "<gray>Tier:</gray> <yellow>{tier}</yellow>\n<gray>Weight:</gray> <yellow>{weight}</yellow>"
+      general:
+        name_updated: "<green>Crate name set to {name}.</green>"
+        state_updated: "<green>Crate state set to {state}.</green>"
+        required_keys_updated: "<green>Required keys set to {amount}.</green>"
+        cooldown_updated: "<green>Cooldown set to {duration}.</green>"
+        max_pulls_updated: "<green>Max pulls set to {amount}.</green>"
+        allowed_worlds_updated: "<green>Allowed worlds set to {worlds}.</green>"
+      costs:
+        added: "<green>Cost added: {entry}.</green>"
+        edited: "<green>Cost {index} set to {amount}.</green>"
+        removed: "<green>Cost {index} removed.</green>"
+      eligibility:
+        permissions_updated: "<green>{scope} permissions set to {permissions}.</green>"
+        regions_updated: "<green>{scope} regions set to {regions}.</green>"
+        worldguard_toggled: "<green>WorldGuard region checks: {state}.</green>"
+      animation:
+        toggled: "<green>Animation: {state}.</green>"
+        template: "<green>Animation template set to {template}.</green>"
+        duration: "<green>Animation duration set to {ticks} ticks.</green>"
+        tick_interval: "<green>Animation tick interval set to {ticks} ticks.</green>"
+        decoys: "<green>Decoy count set to {count}.</green>"
+        spin_speed: "<green>Spin speed set to {speed}.</green>"
+        sound: "<green>{which} sound set to {sound}.</green>"
 
     reward_editor:
       title: "<gold>Reward Editor</gold> <dark_gray>({crate})</dark_gray>"
@@ -612,5 +663,10 @@ messages:
       save_lore: "<gray>Writes draft to YAML and reloads.</gray>"
       save_ok: "<green>Reward saved & reloaded ({crate}).</green>"
 
-  hotbar: {}
-  title: {}
+    key_editor:
+      provider:
+        lore: "<gray>Providers:</gray> <white>{providers}</white>\n<gray>Item id:</gray> <white>{form}</white>"
+        vanilla_lore: "<gray>Providers:</gray> <white>{providers}</white>\n<gray>Built from the key material.</gray>"
+
+    animation:
+      title: "<gold>Opening...</gold>"

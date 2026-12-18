@@ -1,40 +1,34 @@
 package so.alaz.slate.command.sub
 
+import net.kyori.adventure.text.Component
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.opening.FailureReason
 import so.alaz.slate.opening.OpeningResult
 
+/** The reason an opening failed, rendered for no viewer, to be supplied as a value of another message. */
 internal object OpenFailureMessages {
-    fun reason(failure: OpeningResult.Failure): String {
+    fun reason(failure: OpeningResult.Failure): Component {
         val placeholders = mapOf(
             "required" to failure.requiredKeys.orEmptyAmount(),
             "available" to failure.availableKeys.orEmptyAmount(),
         )
         val key = failure.reason.messageKey()
-        return SlateAPI.messageService()?.resolve(key, placeholders) ?: failure.fallbackText()
+        return SlateAPI.messages()?.render(key, placeholders) ?: Component.text(failure.fallbackText())
     }
 
-    fun reason(reason: FailureReason): String {
+    fun reason(reason: FailureReason): Component {
         val key = reason.messageKey()
-        return SlateAPI.messageService()?.resolve(key) ?: reason.fallbackText()
+        return SlateAPI.messages()?.render(key) ?: Component.text(reason.fallbackText())
     }
 
-    fun stoppedSuffix(failure: OpeningResult.Failure): String {
-        val renderedReason = reason(failure)
-        return SlateAPI.messageService()?.resolve(
-            MessageKeys.OPEN_STOPPED_SUFFIX,
-            mapOf("reason" to renderedReason),
-        ) ?: " - Stopped: $renderedReason"
-    }
+    fun stoppedSuffix(failure: OpeningResult.Failure): Component = suffix(reason(failure))
 
-    fun stoppedSuffix(reason: FailureReason): String {
-        val renderedReason = reason(reason)
-        return SlateAPI.messageService()?.resolve(
-            MessageKeys.OPEN_STOPPED_SUFFIX,
-            mapOf("reason" to renderedReason),
-        ) ?: " - Stopped: $renderedReason"
-    }
+    fun stoppedSuffix(reason: FailureReason): Component = suffix(reason(reason))
+
+    private fun suffix(reason: Component): Component =
+        SlateAPI.messages()?.render(MessageKeys.OPEN_STOPPED_SUFFIX, mapOf("reason" to reason))
+            ?: Component.text(" - Stopped: ").append(reason)
 
     private fun FailureReason.messageKey(): String = when (this) {
         FailureReason.NO_KEY -> MessageKeys.OPEN_FAILED_REASON_NO_KEY
@@ -51,6 +45,8 @@ internal object OpenFailureMessages {
         FailureReason.INSUFFICIENT_CURRENCY -> MessageKeys.OPEN_FAILED_REASON_INSUFFICIENT_CURRENCY
         FailureReason.CANCELLED_BY_EVENT -> MessageKeys.OPEN_FAILED_REASON_CANCELLED_BY_EVENT
         FailureReason.DELIVERY_FAILED -> MessageKeys.OPEN_FAILED_REASON_DELIVERY_FAILED
+        FailureReason.PLAYER_UNAVAILABLE -> MessageKeys.OPEN_FAILED_REASON_PLAYER_UNAVAILABLE
+        FailureReason.PAYMENT_FAILED -> MessageKeys.OPEN_FAILED_REASON_PAYMENT_FAILED
     }
 
     private fun FailureReason.fallbackText(): String = when (this) {
@@ -68,6 +64,8 @@ internal object OpenFailureMessages {
         FailureReason.INSUFFICIENT_CURRENCY -> "You don't have enough currency for this crate."
         FailureReason.CANCELLED_BY_EVENT -> "The crate opening was cancelled."
         FailureReason.DELIVERY_FAILED -> "The reward could not be delivered. It has been queued for recovery."
+        FailureReason.PLAYER_UNAVAILABLE -> "The player is no longer available."
+        FailureReason.PAYMENT_FAILED -> "The payment for this crate did not go through, so it was not opened. Staff have been told if anything was taken."
     }
 
     private fun OpeningResult.Failure.fallbackText(): String =

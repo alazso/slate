@@ -1,10 +1,12 @@
 package so.alaz.slate.gui.menu
 
+import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.crate.CrateDefinition
+import so.alaz.slate.crate.CrateOpenEligibility
 import so.alaz.slate.crate.CrateState
 import so.alaz.slate.crate.CrateVisibility
 import so.alaz.slate.gui.GuiClickContext
@@ -12,20 +14,24 @@ import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
+import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForCrateKey
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.message.OwnerText
+import so.alaz.slate.message.SlateText
 import so.alaz.slate.opening.FailureReason
 import so.alaz.slate.opening.OpenPreflightResult
 import so.alaz.slate.player.PendingSummary
 import so.alaz.slate.player.PityProgressEntry
+import so.alaz.slate.scheduler.runForPlayer
 
 /**
  * Main player hub. Always reachable via `/crates menu`.
  *
- * Implements GUI-REFACTOR.md §1:
+ * Layout:
  *   - Info head (player skull) at slot 4 with key/lifetime/pending counts
  *   - 7×3 paginated crate grid at slots 10..16, 19..25, 28..34
  *   - Pagination arrows at slot 39/41 with a page indicator at slot 40
@@ -34,7 +40,7 @@ import so.alaz.slate.player.PityProgressEntry
 class CrateMenuGui(
     private val player: Player,
 ) : SlateGui(
-    title = GuiText.raw(MessageKeys.GUI_MENU_TITLE),
+    title = GuiTitle.message(MessageKeys.GUI_MENU_TITLE),
     rows = 6,
 ) {
     private var page: Int = 0
@@ -51,12 +57,21 @@ class CrateMenuGui(
         val keyService = SlateAPI.keyService()
         val openService = SlateAPI.openService()
 
-        filteredCrates = crateManager.all()
-            .filter { eligibility.visibilityFor(player, it) == CrateVisibility.VISIBLE }
-            .sortedBy { it.id }
-        totalPages = ((filteredCrates.size + GRID_SLOTS.size - 1) / GRID_SLOTS.size).coerceAtLeast(1)
-        if (page >= totalPages) page = totalPages - 1
-        if (page < 0) page = 0
+        val dispatcher = SlateAPI.scheduler() ?: return
+        val crates = crateManager.all()
+        val requestedPage = page
+        val view = dispatcher.runForPlayer(player) {
+            val visible = crates.filter { eligibility.visibilityFor(player, it) == CrateVisibility.VISIBLE }
+                .sortedBy { it.id }
+            val pages = ((visible.size + GRID_SLOTS.size - 1) / GRID_SLOTS.size).coerceAtLeast(1)
+            val shownPage = requestedPage.coerceIn(0, pages - 1)
+            val shown = visible.drop(shownPage * GRID_SLOTS.size).take(GRID_SLOTS.size)
+            CrateMenuView(visible, pages, shownPage, shown.associateWith { eligibility.canOpen(player, it) })
+        }
+        filteredCrates = view.visible
+        totalPages = view.pages
+        page = view.page
+        val openable = view.openable
 
         val keyWallet = queryService.keyWallet(player)
         val pending = queryService.pendingSummary(player)
@@ -65,11 +80,10 @@ class CrateMenuGui(
 
         slot(4, infoHead(player, keyWallet.totalVirtualKeys, lifetime, pending))
 
-        val pageStart = page * GRID_SLOTS.size
-        val pageCrates = filteredCrates.drop(pageStart).take(GRID_SLOTS.size)
+        val pageCrates = openable.keys.toList()
         for ((index, crate) in pageCrates.withIndex()) {
             val keys = keyService?.getVirtualKeys(player.uniqueId, crate.id) ?: 0
-            val preflight = openService?.preflightById(player, crate.id)
+            val preflight = openService?.preflightById(player, crate.id, 1, openable[crate])
             slot(GRID_SLOTS[index], crateTile(crate, keys, preflight))
         }
         for (index in pageCrates.size until GRID_SLOTS.size) {
@@ -102,7 +116,7 @@ class CrateMenuGui(
         }
     }
 
-    private fun infoHead(player: Player, totalKeys: Int, lifetime: Int, pending: PendingSummary): StaticSlot {
+    private suspend fun infoHead(player: Player, totalKeys: Int, lifetime: Int, pending: PendingSummary): StaticSlot {
         val item = ItemStack(Material.PLAYER_HEAD)
         val placeholders = mapOf(
             "player" to player.name,
@@ -110,9 +124,13 @@ class CrateMenuGui(
             "lifetimeOpens" to lifetime,
             "pendingCount" to pending.count,
         )
+        val (name, lore) = GuiText.forViewer(player) { viewer ->
+            GuiText.component(viewer, MessageKeys.GUI_MENU_HEAD_NAME, placeholders) to
+                GuiText.lore(viewer, MessageKeys.GUI_MENU_HEAD_LORE, placeholders)
+        }
         item.editMeta { meta ->
-            meta.displayName(GuiText.component(player, MessageKeys.GUI_MENU_HEAD_NAME, placeholders))
-            meta.lore(GuiText.lore(player, MessageKeys.GUI_MENU_HEAD_LORE, placeholders))
+            meta.displayName(name)
+            meta.lore(lore)
             if (meta is org.bukkit.inventory.meta.SkullMeta) {
                 meta.owningPlayer = player
             }
@@ -130,13 +148,13 @@ class CrateMenuGui(
         val ready = preflight is OpenPreflightResult.Ready
         val blockedReason = (preflight as? OpenPreflightResult.Blocked)?.reason
         val placeholders = mapOf(
-            "name" to crate.name,
+            "name" to OwnerText(crate.name),
             "id" to crate.id,
             "status" to status,
             "availableKeys" to keys,
             "requiredKeys" to crate.requiredKeys,
             "costSummary" to costSummary(crate),
-            "blockedReason" to (blockedReason?.let(::failureLabel) ?: ""),
+            "blockedReason" to (blockedReason?.let(::failureLabel) ?: Component.empty()),
         )
         val loreKey = when {
             ready -> MessageKeys.GUI_MENU_TILE_LORE_READY
@@ -159,33 +177,29 @@ class CrateMenuGui(
         }
     }
 
-    private fun statusFor(crate: CrateDefinition, preflight: OpenPreflightResult?): String {
+    private fun statusFor(crate: CrateDefinition, preflight: OpenPreflightResult?): Component {
         val cooldownRemaining = (preflight as? OpenPreflightResult.Blocked)
             ?.takeIf { it.reason == FailureReason.ON_COOLDOWN }
             ?.cooldownRemainingMillis ?: 0L
         if (cooldownRemaining > 0L) {
-            return GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_COOLDOWN, mapOf("remaining" to formatDuration(cooldownRemaining)))
+            return GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_COOLDOWN, mapOf("remaining" to formatDuration(cooldownRemaining)))
         }
         return when (crate.lifecycle.state) {
-            CrateState.ARCHIVED -> GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_ARCHIVED)
-            CrateState.DISABLED -> GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_DISABLED)
-            CrateState.HIDDEN -> GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_DISABLED)
+            CrateState.ARCHIVED -> GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_ARCHIVED)
+            CrateState.DISABLED -> GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_DISABLED)
+            CrateState.HIDDEN -> GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_DISABLED)
             CrateState.SEASONAL ->
-                if (crate.lifecycle.isOpenInSeason(java.time.Instant.now())) GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_SEASONAL)
-                else GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_OUT_OF_SEASON)
-            else -> GuiText.raw(MessageKeys.GUI_MENU_TILE_STATUS_ACTIVE)
+                if (crate.lifecycle.isOpenInSeason(java.time.Instant.now())) GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_SEASONAL)
+                else GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_OUT_OF_SEASON)
+            else -> GuiText.component(MessageKeys.GUI_MENU_TILE_STATUS_ACTIVE)
         }
     }
 
     private fun costSummary(crate: CrateDefinition): String {
-        val economy = SlateAPI.economyService()
+        val economy = SlateAPI.economy()
         val costs = crate.costs.filterIsInstance<so.alaz.slate.crate.CrateCost.CurrencyCost>()
         if (costs.isEmpty()) return "—"
-        return costs.joinToString(", ") { cost ->
-            val rendered = economy?.formatAmount(cost.amount, cost.provider, cost.currency)
-                ?: cost.amount.asPersistedString()
-            "$rendered ${cost.currency}"
-        }
+        return costs.joinToString(", ") { cost -> so.alaz.slate.economy.MoneyAmounts.format(economy, cost.amount) }
     }
 
     private fun prevArrow(): StaticSlot {
@@ -281,8 +295,12 @@ class CrateMenuGui(
 
     private fun pityButton(closest: PityProgressEntry?): StaticSlot {
         val item = ItemStack(Material.EXPERIENCE_BOTTLE)
-        val summary = closest?.let { "${it.crate.name} ${it.current}/${it.required}" }
-            ?: GuiText.raw(MessageKeys.GUI_COMMON_NO_DATA)
+        val summary = closest?.let {
+            SlateText.code(
+                "<name> <current>/<required>",
+                mapOf("name" to OwnerText(it.crate.name), "current" to it.current, "required" to it.required),
+            )
+        } ?: GuiText.component(MessageKeys.GUI_COMMON_NO_DATA)
         val placeholders = mapOf("closestSummary" to summary)
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_MENU_PITY_NAME, placeholders))
@@ -294,7 +312,7 @@ class CrateMenuGui(
         }
     }
 
-    private fun failureLabel(reason: FailureReason): String =
+    private fun failureLabel(reason: FailureReason): Component =
         so.alaz.slate.command.sub.CommandMessages.openFailureReason(reason)
 
     private fun ItemStack.withBlankName(): ItemStack = apply {
@@ -330,3 +348,14 @@ class CrateMenuGui(
         }
     }
 }
+
+/**
+ * The crates [CrateMenuGui] shows, read on the player's thread: every visible crate, the page count, the page shown,
+ * and the eligibility of each crate on that page, in display order.
+ */
+private data class CrateMenuView(
+    val visible: List<CrateDefinition>,
+    val pages: Int,
+    val page: Int,
+    val openable: Map<CrateDefinition, CrateOpenEligibility>,
+)

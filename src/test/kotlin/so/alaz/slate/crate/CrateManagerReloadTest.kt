@@ -3,6 +3,12 @@ package so.alaz.slate.crate
 import io.mockk.every
 import io.mockk.mockk
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.logging.Logger
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import org.bukkit.plugin.java.JavaPlugin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -13,6 +19,9 @@ import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.display.DisplayFactory
+import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.Durations
+import so.alaz.taffy.platform.ErrorReports
 
 class CrateManagerReloadTest {
     private val tempDir = Files.createTempDirectory("slate-crate-reload-test")
@@ -27,6 +36,7 @@ class CrateManagerReloadTest {
     fun `reload retains last known good when file becomes invalid`() {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
         cratesDir.toFile().mkdirs()
 
         val crateFile = cratesDir.resolve("alpha.yml")
@@ -57,6 +67,7 @@ class CrateManagerReloadTest {
     fun `reload parses crate display config`() {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
         cratesDir.toFile().mkdirs()
         cratesDir.resolve("alpha.yml").toFile().writeText(
             validCrateYaml() + """
@@ -91,6 +102,7 @@ class CrateManagerReloadTest {
     fun `reload parses lifecycle version and requirements`() {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
         cratesDir.toFile().mkdirs()
         cratesDir.resolve("alpha.yml").toFile().writeText(
             validCrateYaml() + """
@@ -129,6 +141,7 @@ class CrateManagerReloadTest {
     fun `reload parses preview and animation config`() {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
         cratesDir.toFile().mkdirs()
         cratesDir.resolve("alpha.yml").toFile().writeText(
             validCrateYaml() + """
@@ -140,6 +153,11 @@ class CrateManagerReloadTest {
                   duration-ticks: 60
                   spin-speed-multiplier: 2.0
                   reveal-tail-ticks: 6
+                  sound-tick-volume: 0.5
+                  sound-tick-pitch: 0.8
+                  sound-tick-pitch-rise: 0.6
+                  sound-reveal-volume: 1.5
+                  sound-reveal-pitch: 3.0
                   skip-permission: slate.animation.skip
                   decoy-count: 10
                 preview:
@@ -165,6 +183,11 @@ class CrateManagerReloadTest {
         assertEquals(60, crate?.animation?.durationTicks)
         assertEquals(2.0, crate?.animation?.spinSpeedMultiplier)
         assertEquals(6, crate?.animation?.revealTailTicks)
+        assertEquals(0.5f, crate?.animation?.soundTickVolume)
+        assertEquals(0.8f, crate?.animation?.soundTickPitch)
+        assertEquals(0.6f, crate?.animation?.soundTickPitchRise)
+        assertEquals(1.5f, crate?.animation?.soundRevealVolume)
+        assertEquals(2.0f, crate?.animation?.soundRevealPitch)
         assertEquals(true, crate?.preview?.enabled)
         assertEquals(6, crate?.preview?.rows)
         assertEquals(14, crate?.preview?.contentSlots?.size)
@@ -174,6 +197,7 @@ class CrateManagerReloadTest {
     fun `reload parses left click interaction aliases`() {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
         cratesDir.toFile().mkdirs()
         cratesDir.resolve("alpha.yml").toFile().writeText(
             validCrateYaml() + """
@@ -197,9 +221,108 @@ class CrateManagerReloadTest {
     }
 
     @Test
+    fun `a 1d cooldown loads`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
+        cratesDir.toFile().mkdirs()
+        cratesDir.resolve("alpha.yml").toFile().writeText(validCrateYaml().replace("cooldown: 0s", "cooldown: 1d"))
+
+        val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+        val summary = manager.reload()
+
+        assertEquals(1, summary.cratesLoaded)
+        assertEquals(1.days, manager.byId("alpha")?.cooldown)
+    }
+
+    @Test
+    fun `crate files with s, m and h cooldowns load unchanged`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
+        cratesDir.toFile().mkdirs()
+        val cooldowns = mapOf(
+            "seconds" to ("45s" to 45.seconds),
+            "minutes" to ("30m" to 30.minutes),
+            "hours" to ("12h" to 12.hours),
+            "upper" to ("2H" to 2.hours),
+        )
+        cooldowns.forEach { (id, cooldown) ->
+            cratesDir.resolve("$id.yml").toFile()
+                .writeText(validCrateYaml().replace("cooldown: 0s", "cooldown: ${cooldown.first}"))
+        }
+
+        val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+        val summary = manager.reload()
+
+        assertEquals(cooldowns.size, summary.cratesLoaded)
+        assertEquals(0, summary.filesFailed)
+        cooldowns.forEach { (id, cooldown) ->
+            assertEquals(cooldown.second, manager.byId(id)?.cooldown, id)
+            assertTrue(cratesDir.resolve("$id.yml").toFile().readLines().contains("cooldown: ${cooldown.first}"), id)
+        }
+    }
+
+    @Test
+    fun `bundled crate cooldowns load as written`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
+        cratesDir.toFile().mkdirs()
+        bundledDefaultCrates.forEach { fileName ->
+            val stream = checkNotNull(javaClass.classLoader.getResourceAsStream("crates/$fileName"))
+            cratesDir.resolve(fileName).toFile().writeText(stream.reader().readText())
+        }
+
+        val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+        manager.reload()
+
+        val expected = mapOf(
+            "nebula_vault" to 2.seconds,
+            "inferno_cache" to 3.seconds,
+            "gilded_jackpot" to 1.seconds,
+            "deepsea_slots" to 2.seconds,
+            "shadow_contract" to 2.seconds,
+            "verdant_choice" to 1.seconds,
+        )
+        expected.forEach { (id, cooldown) -> assertEquals(cooldown, manager.byId(id)?.cooldown, id) }
+    }
+
+    @Test
+    fun `a cooldown written in milliseconds loads`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
+        cratesDir.toFile().mkdirs()
+        cratesDir.resolve("alpha.yml").toFile().writeText(validCrateYaml().replace("cooldown: 0s", "cooldown: 5400000ms"))
+
+        val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+        val summary = manager.reload()
+
+        assertEquals(1, summary.cratesLoaded)
+        assertEquals(90.minutes, manager.byId("alpha")?.cooldown)
+    }
+
+    @Test
+    fun `a crate whose cooldown Durations rejects fails to load and names the accepted form`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
+        cratesDir.toFile().mkdirs()
+        val crateFile = cratesDir.resolve("alpha.yml").toFile()
+        crateFile.writeText(validCrateYaml().replace("cooldown: 0s", "cooldown: -5s"))
+
+        val summary = CrateManager(plugin, ConfigValidator()) { PluginConfig() }.reload()
+
+        assertEquals(1, summary.filesFailed)
+        assertEquals("cooldown must be ${Durations.EXPECTED}", summary.fileOutcomes[crateFile.path]?.details)
+    }
+
+    @Test
     fun `docs demo crate stays loadable`() {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
         cratesDir.toFile().mkdirs()
         cratesDir.resolve("astral.yml").toFile().writeText(exampleAstralLikeCrateYaml())
 
@@ -219,6 +342,7 @@ class CrateManagerReloadTest {
     fun `all bundled default crates are loadable`() {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
         cratesDir.toFile().mkdirs()
         bundledDefaultCrates.forEach { fileName ->
             val resourcePath = "crates/$fileName"
@@ -245,6 +369,7 @@ class CrateManagerReloadTest {
     fun `crate display name placeholder uses configured name when filename and id differ`() {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
         cratesDir.toFile().mkdirs()
         cratesDir.resolve("astral_reliquary.yml").toFile().writeText(
             validCrateYaml() + """
@@ -270,6 +395,43 @@ class CrateManagerReloadTest {
             "<gold>Astral Reliquary</gold>",
             crate?.copy(name = crate.id)?.let { DisplayFactory().renderCratePlaceholders(it, "{crate_name}") },
         )
+    }
+
+    @Test
+    fun `a crate whose key provider is not installed loads with a warning and without an error report`() {
+        val reported = CopyOnWriteArrayList<String>()
+        val reports = ErrorReports().apply { install { source, _ -> reported += source } }
+        LogUtil.init(Logger.getAnonymousLogger().apply { useParentHandlers = false }, reports)
+        try {
+            val plugin = mockk<JavaPlugin>()
+            every { plugin.dataFolder } returns tempDir.toFile()
+            every { plugin.logger } returns Logger.getAnonymousLogger()
+            cratesDir.toFile().mkdirs()
+            val crateFile = cratesDir.resolve("alpha.yml").toFile()
+            crateFile.writeText(
+                validCrateYaml().replace(
+                    "  material: TRIPWIRE_HOOK",
+                    "  material: TRIPWIRE_HOOK\n  provider: itemsadder\n  providerItemId: itemsadder:keys/alpha",
+                ),
+            )
+
+            val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+            val summary = manager.reload()
+
+            assertEquals(0, summary.filesFailed)
+            assertNotNull(manager.byId("alpha"))
+            val warning = summary.cratePerFileResults[crateFile.path]?.warnings.orEmpty().single()
+            assertEquals("key.providerItemId", warning.keyPath)
+            assertEquals(
+                "itemsadder:keys/alpha was not built: " +
+                    "ItemsAdder is not installed, not enabled or not visible to Slate (PLUGIN_OFF); " +
+                    "menus show a placeholder in its place",
+                warning.message,
+            )
+            assertEquals(emptyList<String>(), reported.toList())
+        } finally {
+            LogUtil.init(Logger.getLogger("Slate"), ErrorReports().apply { clear() })
+        }
     }
 
     private val bundledDefaultCrates = listOf(

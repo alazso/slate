@@ -24,20 +24,20 @@ internal object EditorMutationSupport {
         val editable = EditorCrateAccess.loadForEdit(crateId)
         if (editable == null) {
             GuiSounds.denied(player)
-            CommandMessages.raw(player, "<red>Crate file for $crateId could not be loaded.</red>", withPrefix = true)
+            CommandMessages.raw(player, "<red>Crate file for {crate} could not be loaded.</red>", mapOf("crate" to crateId), withPrefix = true)
             return false
         }
         val mutability = EditorCrateAccess.mutability(editable.crate)
         if (!mutability.allowed) {
             GuiSounds.denied(player)
-            CommandMessages.raw(player, "<red>${mutability.warning ?: "Crate is immutable."}</red>", withPrefix = true)
+            CommandMessages.raw(player, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "Crate is immutable.")), withPrefix = true)
             return false
         }
         val decision = block(editable.file, editable.yaml)
         if (decision is MutationDecision.Abort) {
             if (decision.warningMessage != null) {
                 GuiSounds.denied(player)
-                CommandMessages.raw(player, "<red>${decision.warningMessage}</red>", withPrefix = true)
+                CommandMessages.raw(player, "<red>{warning}</red>", mapOf("warning" to decision.warningMessage), withPrefix = true)
             }
             return false
         }
@@ -45,12 +45,12 @@ internal object EditorMutationSupport {
             EditorCrateAccess.saveAndReload(editable.file, editable.yaml)
         if (!result.success) {
             GuiSounds.denied(player)
-            CommandMessages.raw(player, "<red>${result.message ?: "Save failed."}</red>", withPrefix = true)
+            CommandMessages.raw(player, "<red>{error}</red>", mapOf("error" to (result.message ?: "Save failed.")), withPrefix = true)
             return false
         }
         GuiSounds.success(player)
         if (successHotbarKey != null) {
-            SlateAPI.messageService()?.hotbar(player, successHotbarKey, successPlaceholders)
+            SlateAPI.messages()?.sendActionBar(player, successHotbarKey, successPlaceholders)
         }
         return true
     }

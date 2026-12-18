@@ -8,12 +8,20 @@ import org.bukkit.Material
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.Sound
-import so.alaz.slate.currency.service.CurrencyValidation
+import so.alaz.slate.economy.MoneyAmounts
+import so.alaz.slate.item.CustomItemReference
+import so.alaz.slate.item.InvalidItemReferenceException
+import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.crate.KeyProvider
+import so.alaz.slate.crate.PrizeItems
 import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
-import so.alaz.slate.util.parseSimpleDurationOrNull
+import so.alaz.taffy.hooks.CustomItemPlugin
+import so.alaz.taffy.platform.Durations
+
+/** The shortest `database.connectionTimeoutMs` Taffy's connection pool accepts. */
+private const val MIN_CONNECTION_TIMEOUT_MS = 250L
 
 class ConfigValidator {
     fun validate(file: File, config: YamlConfiguration): ValidationResult {
@@ -29,11 +37,6 @@ class ConfigValidator {
         val configuredId = config.getString("id")
         if (configuredId != null && configuredId != expectedId) {
             warnings += ValidationWarning(file.path, "id", "id does not match filename; filename will be used")
-        }
-
-        val crateVersion = config.getInt("crate-version", 1)
-        if (crateVersion < 1) {
-            errors += ValidationError(file.path, "crate-version", "crate-version must be >= 1")
         }
 
         val state = config.getString("state", "active")
@@ -57,12 +60,8 @@ class ConfigValidator {
         val maxPulls = config.getInt("maxPulls", -1)
         if (maxPulls < -1) errors += ValidationError(file.path, "maxPulls", "maxPulls must be -1 or greater")
 
-        val cooldownRaw = config.getString("cooldown", "0s").orEmpty()
-        val cooldown = cooldownRaw.parseSimpleDurationOrNull()
-        if (cooldown == null) {
-            errors += ValidationError(file.path, "cooldown", "cooldown must be a valid duration")
-        } else if (cooldown.inWholeMilliseconds < 0) {
-            errors += ValidationError(file.path, "cooldown", "cooldown cannot be negative")
+        if (Durations.parseOrNull(config.getString("cooldown", "0s")) == null) {
+            errors += ValidationError(file.path, "cooldown", "cooldown must be ${Durations.EXPECTED}")
         }
 
         val mode = SelectionMode.parse(config.getString("selection.mode"))
@@ -133,8 +132,7 @@ class ConfigValidator {
                 }
 
                 val itemsRaw = config.getList("$path.items").orEmpty()
-                val itemErrors = validatePrizeItems(file.path, path, itemsRaw)
-                errors += itemErrors
+                errors += validatePrizeItems(file.path, path, itemsRaw, warnings)
                 val commands = config.getStringList("$path.commands")
                 val messages = config.getStringList("$path.messages")
                 val grantErrors = validateCurrencyEntries(
@@ -252,40 +250,7 @@ class ConfigValidator {
             errors += ValidationError(file.path, "config-version", "config-version must be >= 1")
         }
 
-        val dbType = config.getString("database.type", "sqlite")!!.lowercase()
-        if (dbType !in setOf("sqlite", "postgres")) {
-            errors += ValidationError(file.path, "database.type", "database.type must be sqlite or postgres")
-        }
-
-        if (dbType == "postgres") {
-            if (config.getString("database.host").isNullOrBlank()) {
-                errors += ValidationError(file.path, "database.host", "database.host is required for postgres")
-            }
-            if (config.getString("database.name").isNullOrBlank()) {
-                errors += ValidationError(file.path, "database.name", "database.name is required for postgres")
-            }
-            if (config.getString("database.user").isNullOrBlank()) {
-                errors += ValidationError(file.path, "database.user", "database.user is required for postgres")
-            }
-        }
-
-        if (config.getBoolean("cluster.redis.enabled", false)) {
-            if (config.getString("cluster.redis.host").isNullOrBlank()) {
-                errors += ValidationError(file.path, "cluster.redis.host", "cluster.redis.host is required when redis is enabled")
-            }
-            if (config.getInt("cluster.redis.port", 6379) !in 1..65535) {
-                errors += ValidationError(file.path, "cluster.redis.port", "cluster.redis.port must be between 1 and 65535")
-            }
-            if (config.getInt("cluster.redis.database", 0) < 0) {
-                errors += ValidationError(file.path, "cluster.redis.database", "cluster.redis.database must be >= 0")
-            }
-            if (config.getLong("cluster.redis.lockTtlMs", 5_000L) <= 0) {
-                errors += ValidationError(file.path, "cluster.redis.lockTtlMs", "cluster.redis.lockTtlMs must be > 0")
-            }
-            if (config.getLong("cluster.redis.acquireTimeoutMs", 5_000L) <= 0) {
-                errors += ValidationError(file.path, "cluster.redis.acquireTimeoutMs", "cluster.redis.acquireTimeoutMs must be > 0")
-            }
-        }
+        validateDatabase(file, config, errors)
 
         val clickCooldownMs = config.getLong("gui.click-cooldown-ms", 100L)
         if (clickCooldownMs < 0L) {
@@ -328,93 +293,67 @@ class ConfigValidator {
                 "anchors.break-confirmation.window-seconds must be > 0",
             )
         }
+    }
 
-        val defaultProvider = config.getString("currency.default-provider", "auto").orEmpty()
-        if (defaultProvider !in setOf("auto", "vault")) {
+    /**
+     * Checks that `database.type` names a [DatabaseType]. For a server type it also checks that the host, the
+     * database name and the user are set, the port is 0 to 65535, `ssl-mode` names a [DatabaseSslMode], the pool
+     * holds 1 or more connections, the connection timeout is 250 milliseconds or more and `async-threads` is 1 to
+     * `poolSize`. SQLite reads none of those keys, so they are not checked for it.
+     */
+    private fun validateDatabase(
+        file: File,
+        config: YamlConfiguration,
+        errors: MutableList<ValidationError>,
+    ) {
+        val type = DatabaseType.parse(config.getString("database.type", DatabaseType.SQLITE.id).orEmpty())
+        if (type == null) {
             errors += ValidationError(
                 file.path,
-                "currency.default-provider",
-                "currency.default-provider must be one of: auto, vault",
+                "database.type",
+                "database.type must be one of: ${DatabaseType.IDS.joinToString()}",
             )
-        } else if (defaultProvider != "auto" && !CurrencyValidation.isValidProviderId(defaultProvider)) {
-            errors += ValidationError(file.path, "currency.default-provider", "currency.default-provider must be a valid identifier")
+            return
         }
-        val defaultCurrency = config.getString("currency.default-currency", "money").orEmpty()
-        if (!CurrencyValidation.isValidCurrencyId(defaultCurrency)) {
-            errors += ValidationError(file.path, "currency.default-currency", "currency.default-currency must be lowercase snake_case")
+        if (!type.isServer) {
+            return
         }
-        val vaultCurrencyId = config.getString("currency.vault.currency-id", "money").orEmpty()
-        if (!CurrencyValidation.isValidCurrencyId(vaultCurrencyId)) {
-            errors += ValidationError(file.path, "currency.vault.currency-id", "currency.vault.currency-id must be lowercase snake_case")
-        }
-        val vaultDecimals = config.getInt("currency.vault.decimals", 2)
-        if (vaultDecimals !in 0..9) {
-            errors += ValidationError(file.path, "currency.vault.decimals", "currency.vault.decimals must be between 0 and 9")
-        }
-        val formatStandard = config.getString("currency.format.standard", "us").orEmpty().lowercase()
-        if (formatStandard !in setOf("us", "uk", "eu", "jp", "in", "ch", "custom")) {
-            errors += ValidationError(
-                file.path,
-                "currency.format.standard",
-                "currency.format.standard must be one of: us, uk, eu, jp, in, ch, custom",
-            )
-        }
-        val symbolPlacement = config.getString("currency.format.symbol-placement", "prefix").orEmpty().lowercase()
-        if (symbolPlacement !in setOf("prefix", "suffix")) {
-            errors += ValidationError(
-                file.path,
-                "currency.format.symbol-placement",
-                "currency.format.symbol-placement must be prefix or suffix",
-            )
-        }
-        val minFractionDigits = config.getInt("currency.format.min-fraction-digits", 2)
-        val maxFractionDigits = config.getInt("currency.format.max-fraction-digits", 2)
-        if (minFractionDigits !in 0..9) {
-            errors += ValidationError(
-                file.path,
-                "currency.format.min-fraction-digits",
-                "currency.format.min-fraction-digits must be between 0 and 9",
-            )
-        }
-        if (maxFractionDigits !in 0..9) {
-            errors += ValidationError(
-                file.path,
-                "currency.format.max-fraction-digits",
-                "currency.format.max-fraction-digits must be between 0 and 9",
-            )
-        }
-        if (minFractionDigits > maxFractionDigits) {
-            errors += ValidationError(
-                file.path,
-                "currency.format.min-fraction-digits",
-                "currency.format.min-fraction-digits must be <= currency.format.max-fraction-digits",
-            )
-        }
-        if (formatStandard == "custom") {
-            val pattern = config.getString("currency.format.custom.pattern").orEmpty()
-            if (pattern.isBlank()) {
-                errors += ValidationError(
-                    file.path,
-                    "currency.format.custom.pattern",
-                    "currency.format.custom.pattern is required when currency.format.standard is custom",
-                )
+        for (key in listOf("database.host", "database.name", "database.user")) {
+            if (config.getString(key).isNullOrBlank()) {
+                errors += ValidationError(file.path, key, "$key is required for ${type.id}")
             }
-            val decimalSeparator = config.getString("currency.format.custom.decimal-separator", ".").orEmpty()
-            val groupingSeparator = config.getString("currency.format.custom.grouping-separator", ",").orEmpty()
-            if (decimalSeparator.length != 1) {
-                errors += ValidationError(
-                    file.path,
-                    "currency.format.custom.decimal-separator",
-                    "currency.format.custom.decimal-separator must be a single character",
-                )
-            }
-            if (groupingSeparator.length != 1) {
-                errors += ValidationError(
-                    file.path,
-                    "currency.format.custom.grouping-separator",
-                    "currency.format.custom.grouping-separator must be a single character",
-                )
-            }
+        }
+        if (config.getInt("database.port", 0) !in 0..65535) {
+            errors += ValidationError(file.path, "database.port", "database.port must be between 0 and 65535")
+        }
+        val sslMode = config.getString("database.ssl-mode")
+        if (sslMode != null && DatabaseSslMode.parse(sslMode) == null) {
+            errors += ValidationError(
+                file.path,
+                "database.ssl-mode",
+                "database.ssl-mode must be one of: ${DatabaseSslMode.IDS.joinToString()}",
+            )
+        }
+        val poolSize = config.getInt("database.poolSize", 10)
+        if (poolSize < 1) {
+            errors += ValidationError(file.path, "database.poolSize", "database.poolSize must be >= 1")
+        }
+        if (config.getLong("database.connectionTimeoutMs", 30_000L) < MIN_CONNECTION_TIMEOUT_MS) {
+            errors += ValidationError(
+                file.path,
+                "database.connectionTimeoutMs",
+                "database.connectionTimeoutMs must be >= $MIN_CONNECTION_TIMEOUT_MS",
+            )
+        }
+        val asyncThreads = config.getInt("database.async-threads", 2)
+        if (asyncThreads < 1) {
+            errors += ValidationError(file.path, "database.async-threads", "database.async-threads must be >= 1")
+        } else if (poolSize >= 1 && asyncThreads > poolSize) {
+            errors += ValidationError(
+                file.path,
+                "database.async-threads",
+                "database.async-threads must not be above database.poolSize ($poolSize)",
+            )
         }
     }
 
@@ -430,16 +369,23 @@ class ConfigValidator {
             errors += ValidationError(
                 file.path,
                 "key.provider",
-                "key.provider must be one of: vanilla, nexo, craftengine, itemsadder",
+                "key.provider must be one of: ${KeyProvider.accepted()}",
             )
         }
         val providerItemId = config.getString("key.providerItemId")?.trim().orEmpty()
-        if (provider != null && provider != KeyProvider.Vanilla && providerItemId.isBlank()) {
+        val keyPlugin = provider?.plugin
+        if (keyPlugin != null && providerItemId.isBlank()) {
             errors += ValidationError(
                 file.path,
                 "key.providerItemId",
-                "key.providerItemId is required when key.provider is '$provider'",
+                "key.providerItemId is required when key.provider is '${provider.providerId}'; expected ${CustomItemReference.expectedForm(keyPlugin)}",
             )
+        } else if (keyPlugin != null) {
+            try {
+                CustomItemReference.of(keyPlugin, providerItemId)
+            } catch (invalid: InvalidItemReferenceException) {
+                errors += ValidationError(file.path, "key.providerItemId", "key.providerItemId: ${invalid.message}")
+            }
         }
         if (provider == KeyProvider.Vanilla && providerItemId.isNotBlank()) {
             warnings += ValidationWarning(
@@ -495,7 +441,12 @@ class ConfigValidator {
         }
     }
 
-    private fun validatePrizeItems(filePath: String, prizePath: String, itemsRaw: List<*>): List<ValidationError> {
+    private fun validatePrizeItems(
+        filePath: String,
+        prizePath: String,
+        itemsRaw: List<*>,
+        warnings: MutableList<ValidationWarning>,
+    ): List<ValidationError> {
         val errors = mutableListOf<ValidationError>()
         itemsRaw.forEachIndexed { index, entry ->
             val path = "$prizePath.items[$index]"
@@ -515,11 +466,30 @@ class ConfigValidator {
                     if (amount <= 0) {
                         errors += ValidationError(filePath, "$path.amount", "amount must be > 0")
                     }
-                    if (material.isBlank() && serialized.isBlank() && (adapter.isBlank() || itemId.isBlank())) {
+                    var refused = false
+                    val customItem = try {
+                        PrizeItems.customItemOf(adapter, itemId)
+                    } catch (invalid: InvalidItemReferenceException) {
+                        val unknownAdapter = adapter.isNotBlank() &&
+                            !adapter.trim().equals("vanilla", ignoreCase = true) &&
+                            CustomItemPlugin.byKey(adapter) == null
+                        val keyPath = if (unknownAdapter) "$path.adapter" else "$path.itemId"
+                        errors += ValidationError(filePath, keyPath, "$keyPath: ${invalid.message}")
+                        refused = true
+                        null
+                    }
+                    if (!refused && customItem == null && itemId.isNotBlank() && adapter.isBlank()) {
+                        warnings += ValidationWarning(
+                            filePath,
+                            "$path.itemId",
+                            "itemId '$itemId' names no item plugin and is ignored; write it as <plugin>:<id>, such as nexo:ruby",
+                        )
+                    }
+                    if (!refused && material.isBlank() && serialized.isBlank() && customItem == null) {
                         errors += ValidationError(
                             filePath,
                             path,
-                            "item map requires serialized, material, or adapter+itemId",
+                            "item map requires serialized, material, or itemId as <plugin>:<id>",
                         )
                     }
                     if (material.isNotBlank() && Material.matchMaterial(material) == null) {
@@ -680,6 +650,31 @@ class ConfigValidator {
             }
             validateSound(file, config.getString("animation.sound-tick"), "animation.sound-tick", warnings)
             validateSound(file, config.getString("animation.sound-reveal"), "animation.sound-reveal", warnings)
+            val minPitch = CrateAnimationConfig.MIN_PITCH.toDouble()
+            val maxPitch = CrateAnimationConfig.MAX_PITCH.toDouble()
+            val soundRanges = listOf(
+                Triple("animation.sound-tick-volume", 0.0..Double.MAX_VALUE, 1.0),
+                Triple("animation.sound-reveal-volume", 0.0..Double.MAX_VALUE, 1.0),
+                Triple("animation.sound-tick-pitch", minPitch..maxPitch, 1.0),
+                Triple("animation.sound-reveal-pitch", minPitch..maxPitch, 1.0),
+                Triple("animation.sound-tick-pitch-rise", (minPitch - maxPitch)..(maxPitch - minPitch), 0.0),
+            )
+            soundRanges.forEach { (path, range, default) ->
+                if (!config.contains(path)) return@forEach
+                val value = config.get(path) as? Number
+                when {
+                    value == null ->
+                        warnings += ValidationWarning(file.path, path, "$path must be a number; using $default")
+                    value.toDouble() !in range -> {
+                        val limits = if (range.endInclusive == Double.MAX_VALUE) {
+                            "0 or more"
+                        } else {
+                            "between ${range.start} and ${range.endInclusive}"
+                        }
+                        warnings += ValidationWarning(file.path, path, "$path must be $limits; the nearest limit is used")
+                    }
+                }
+            }
         }
 
         if (config.contains("preview")) {
@@ -745,6 +740,12 @@ class ConfigValidator {
         }
     }
 
+    /**
+     * Checks each entry of a `costs` or `grants` list: its `type` is `currency`, its `provider`, when set, names the
+     * Vault economy as [MoneyAmounts.isVault] reads it, its `currency`, when set, is lowercase snake_case, and its
+     * `amount` is a number above zero once rounded to [MoneyAmounts.CHECK_SCALE] decimal places, in major units such
+     * as `12.50`.
+     */
     private fun validateCurrencyEntries(
         filePath: String,
         list: List<Map<*, *>>,
@@ -759,19 +760,39 @@ class ConfigValidator {
                 errors += ValidationError(filePath, "$path.type", "only 'currency' is supported currently")
                 return@forEachIndexed
             }
-            val provider = entry["provider"]?.toString()?.ifBlank { "slate" } ?: "slate"
-            if (!CurrencyValidation.isValidProviderId(provider)) {
-                errors += ValidationError(filePath, "$path.provider", "provider must be a valid identifier")
+            val provider = entry["provider"]?.toString()
+            if (!MoneyAmounts.isVault(provider)) {
+                errors += ValidationError(
+                    filePath,
+                    "$path.provider",
+                    "provider '${provider?.trim()}' is not supported; leave provider out, or set it to 'vault', to " +
+                        "use the economy registered with Vault",
+                )
             }
             val currency = entry["currency"]?.toString()?.trim().orEmpty()
-            if (!CurrencyValidation.isValidCurrencyId(currency)) {
+            if (currency.isNotEmpty() && !CURRENCY_ID.matches(currency)) {
                 errors += ValidationError(filePath, "$path.currency", "currency must be lowercase snake_case")
             }
-            val amount = (entry["amount"] as? Number)?.toLong()
-            if (amount == null || amount <= 0L) {
-                errors += ValidationError(filePath, "$path.amount", "$amountLabel amount must be > 0")
+            val raw = entry["amount"]
+            val amount = MoneyAmounts.parse(raw)
+            when {
+                amount == null -> errors += ValidationError(
+                    filePath,
+                    "$path.amount",
+                    "$amountLabel amount ${raw?.let { "'$it' " }.orEmpty()}must be a number of money, such as 12.50",
+                )
+                !MoneyAmounts.isPositive(amount) -> errors += ValidationError(
+                    filePath,
+                    "$path.amount",
+                    "$amountLabel amount ${amount.toPlainString()} must be above 0 at ${MoneyAmounts.CHECK_SCALE} " +
+                        "decimal places",
+                )
             }
         }
         return errors
+    }
+
+    private companion object {
+        val CURRENCY_ID = Regex("^[a-z][a-z0-9_]*$")
     }
 }

@@ -55,8 +55,23 @@ object ItemUtil {
         PersistentDataType.LONG_ARRAY,
     )
 
-    fun expandPrizeItem(item: PrizeItem): List<ItemStack>? {
-        val baseStack = ItemFactory.build(item.toItemBuildRequest()) ?: return null
+    /**
+     * Builds [item] of the prize [prizeId] and splits it into stacks no larger than the item's max stack size.
+     *
+     * @throws IllegalStateException naming the item, the prize and, for a custom item, why it was not built
+     */
+    fun expandPrizeItem(item: PrizeItem, prizeId: String): List<ItemStack> {
+        val outcome = ItemFactory.buildOutcome(item.toItemBuildRequest())
+        val baseStack = outcome.item ?: run {
+            val customItem = item.customItem
+            throw IllegalStateException(
+                if (customItem != null) {
+                    "Prize item ${ItemFactory.describeMiss(customItem, outcome.customItemMiss)} in prize '$prizeId'"
+                } else {
+                    "Invalid prize item '${item.material}' in prize '$prizeId'"
+                },
+            )
+        }
         val maxStack = baseStack.type.maxStackSize.coerceAtLeast(1)
         val stacks = mutableListOf<ItemStack>()
         var remaining = baseStack.amount

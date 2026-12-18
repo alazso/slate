@@ -2,57 +2,34 @@ package so.alaz.slate.gui.editor
 
 import org.bukkit.entity.Player
 import org.bukkit.configuration.ConfigurationSection
-import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.crate.CrateCost
-import so.alaz.slate.currency.domain.CurrencyAmount
+import so.alaz.slate.crate.CrateFileUpgrades
+import so.alaz.slate.economy.MoneyAmounts
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 
 /**
  * Mutations for the crate "Costs" tab.
  *
- * Stored YAML shape (under `costs:`):
+ * Stored YAML shape (under `costs:`), the amount in the money of the Vault economy, written as
+ * [CrateFileUpgrades.yamlNumber] writes it: a YAML number when it reads back exactly, and its digits in text otherwise.
  *   - type: currency
- *     provider: slate
- *     currency: coins
- *     amount: "1000"
+ *     amount: 12.5
  */
 internal object CostMutationSupport {
 
     suspend fun promptAddCurrency(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(
-            context,
-            "Enter cost as provider:currency:amount (e.g. slate:coins:1000).",
-            SlateAPI.messageService(),
-        ) ?: return false
-        val parts = raw.split(':')
-        if (parts.size != 3) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Expected provider:currency:amount.</red>", withPrefix = true)
-            return false
-        }
-        val provider = parts[0].trim()
-        val currency = parts[1].trim()
-        val amount = runCatching { CurrencyAmount.fromPersistedString(parts[2].trim()) }.getOrNull()
-        if (provider.isBlank() || currency.isBlank() || amount == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid cost entry.</red>", withPrefix = true)
-            return false
-        }
+        val raw = EditorPromptSupport.prompt(context, "Enter the cost in money, such as 12.50.") ?: return false
+        val amount = readAmount(context, raw) ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
             successHotbarKey = "messages.gui.editor.costs.added",
-            successPlaceholders = mapOf("entry" to "$provider:$currency:${amount.asPersistedString()}"),
+            successPlaceholders = mapOf("entry" to amount.toPlainString()),
         ) { _, yaml ->
             val existing = readCosts(yaml).toMutableList()
-            existing.add(mapOf(
-                "type" to "currency",
-                "provider" to provider,
-                "currency" to currency,
-                "amount" to amount.asPersistedString(),
-            ))
+            existing.add(mapOf("type" to "currency", "amount" to CrateFileUpgrades.yamlNumber(amount)))
             writeCosts(yaml, existing)
             EditorMutationSupport.MutationDecision.Apply
         }
@@ -76,29 +53,42 @@ internal object CostMutationSupport {
     }
 
     suspend fun promptEditAmount(context: GuiClickContext, crateId: String, index: Int): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter new amount (minor units).", SlateAPI.messageService()) ?: return false
-        val amount = runCatching { CurrencyAmount.fromPersistedString(raw.trim()) }.getOrNull()
-        if (amount == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid amount.</red>", withPrefix = true)
-            return false
-        }
+        val raw = EditorPromptSupport.prompt(context, "Enter the new cost in money, such as 12.50.") ?: return false
+        val amount = readAmount(context, raw) ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
             successHotbarKey = "messages.gui.editor.costs.edited",
-            successPlaceholders = mapOf("index" to index, "amount" to amount.asPersistedString()),
+            successPlaceholders = mapOf("index" to index, "amount" to amount.toPlainString()),
         ) { _, yaml ->
             val existing = readCosts(yaml).toMutableList()
             if (index < 0 || index >= existing.size) {
                 return@applyMutation EditorMutationSupport.MutationDecision.Abort("Cost index out of range.")
             }
             val updated = existing[index].toMutableMap()
-            updated["amount"] = amount.asPersistedString()
+            updated["amount"] = CrateFileUpgrades.yamlNumber(amount)
             existing[index] = updated
             writeCosts(yaml, existing)
             EditorMutationSupport.MutationDecision.Apply
         }
+    }
+
+    /**
+     * The amount [raw] gives, when it is a number above zero at [MoneyAmounts.CHECK_SCALE] decimal places. Otherwise
+     * tells the player and gives null.
+     */
+    private fun readAmount(context: GuiClickContext, raw: String): java.math.BigDecimal? {
+        val amount = MoneyAmounts.parse(raw.trim())
+        if (amount == null || !MoneyAmounts.isPositive(amount)) {
+            GuiSounds.denied(context.player)
+            CommandMessages.raw(
+                context.player,
+                "<red>Enter an amount of money above 0, such as 12.50.</red>",
+                withPrefix = true,
+            )
+            return null
+        }
+        return amount
     }
 
     fun currencyCosts(costs: List<CrateCost>): List<CrateCost.CurrencyCost> =

@@ -1,6 +1,6 @@
 # Agency-pick demo crate — nature / druid grove theme.
 id: verdant_choice
-crate-version: 1
+config-version: 1
 state: active
 language: en
 name: <gradient:#15803d:#84cc16><bold>Verdant Choice</bold></gradient>
@@ -13,8 +13,7 @@ allowedWorlds:
 
 requirements:
   permissions:
-    open:
-      - slate.crate.verdant_choice.open
+    open: []
     preview: []
     list: []
   regions:

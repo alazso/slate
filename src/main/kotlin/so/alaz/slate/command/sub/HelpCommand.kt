@@ -2,30 +2,98 @@ package so.alaz.slate.command.sub
 
 import com.mojang.brigadier.Command
 import com.mojang.brigadier.arguments.IntegerArgumentType
+import com.mojang.brigadier.tree.CommandNode
 import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
+import net.kyori.adventure.text.Component
+import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.message.MessageKeys
+import so.alaz.taffy.platform.CommandHelpers
 
+/**
+ * `/slate help [page]`: lists, a page at a time, the commands below the `/slate` node that the sender may run, read
+ * from the command tree each time it runs.
+ */
 object HelpCommand {
+    /** The text in front of every usage the help lists. */
+    const val PREFIX = "/slate"
+
     private const val PAGE_SIZE = 8
 
-    fun node(): LiteralCommandNode<CommandSourceStack> =
+    /** The `help` node, which lists the commands below the node [root] returns, the node it is registered under. */
+    fun node(root: () -> CommandNode<CommandSourceStack>): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("help")
-            .requires { it.sender.hasPermission(SlatePermissions.ADMIN_HELP) }
-            .executes { context -> execute(context.source, 1) }
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_HELP))
+            .executes { context -> execute(context.source, root(), 1) }
             .then(
                 Commands.argument("page", IntegerArgumentType.integer(1))
                     .executes { context ->
-                        execute(context.source, IntegerArgumentType.getInteger(context, "page"))
+                        execute(context.source, root(), IntegerArgumentType.getInteger(context, "page"))
                     },
             )
             .build()
 
-    private fun execute(source: CommandSourceStack, requestedPage: Int): Int {
+    /**
+     * The commands below [root] that [source] may run, in the order the tree holds them. A node is listed only when
+     * its requirement and that of every node between it and [root] pass for [source].
+     *
+     * An entry ends at the first node of its path that runs a command, and its usage is [PREFIX], the usage text of
+     * each node along the path, then that of the nodes below the last one: in brackets, as optional, and separated by
+     * `|` when there are several. Below a node that runs no command, a single child follows it, and several are shown
+     * as alternatives in parentheses. A node on the path that runs no command and has several children starts one
+     * entry for each child instead.
+     */
+    internal fun entries(root: CommandNode<CommandSourceStack>, source: CommandSourceStack): List<HelpEntry> {
+        val entries = mutableListOf<HelpEntry>()
+        usable(root, source).forEach { collect(it, source, listOf(PREFIX), emptyList(), entries) }
+        return entries
+    }
+
+    private fun collect(
+        node: CommandNode<CommandSourceStack>,
+        source: CommandSourceStack,
+        before: List<String>,
+        path: List<String>,
+        into: MutableList<HelpEntry>,
+    ) {
+        val names = if (node is LiteralCommandNode) path + node.literal else path
+        if (node.command != null) {
+            into += HelpEntry((before + commandUsage(node, source)).joinToString(" "), names)
+            return
+        }
+        usable(node, source).forEach { collect(it, source, before + node.usageText, names, into) }
+    }
+
+    /** The usage of [node], which runs a command, then the usages below it that [source] may use, as optional. */
+    private fun commandUsage(node: CommandNode<CommandSourceStack>, source: CommandSourceStack): String {
+        val below = usable(node, source).mapNotNull { usage(it, source) }
+        return if (below.isEmpty()) node.usageText else "${node.usageText} [${below.joinToString("|")}]"
+    }
+
+    /** The usage of [node] and the nodes below it that [source] may use, or null when none of them runs a command. */
+    private fun usage(node: CommandNode<CommandSourceStack>, source: CommandSourceStack): String? {
+        if (node.command != null) return commandUsage(node, source)
+        val below = usable(node, source).mapNotNull { usage(it, source) }
+        return when (below.size) {
+            0 -> null
+            1 -> "${node.usageText} ${below.single()}"
+            else -> "${node.usageText} (${below.joinToString("|")})"
+        }
+    }
+
+    private fun usable(node: CommandNode<CommandSourceStack>, source: CommandSourceStack): List<CommandNode<CommandSourceStack>> =
+        node.children.filter { it.canUse(source) }
+
+    private fun execute(source: CommandSourceStack, root: CommandNode<CommandSourceStack>, requestedPage: Int): Int {
         val sender = source.sender
-        val visible = allEntries().filter { sender.hasPermission(it.permission) }
+        val messages = SlateAPI.messages()
+        if (messages == null) {
+            CommandMessages.notInitialized(sender)
+            return 0
+        }
+        val visible = entries(root, source)
         if (visible.isEmpty()) {
             CommandMessages.chat(sender, MessageKeys.HELP_EMPTY)
             return Command.SINGLE_SUCCESS
@@ -43,18 +111,19 @@ object HelpCommand {
 
         val start = (page - 1) * PAGE_SIZE
         val end = minOf(start + PAGE_SIZE, visible.size)
-        val entries = visible.subList(start, end)
 
         CommandMessages.chat(
             sender,
             MessageKeys.HELP_HEADER,
             mapOf("page" to page, "totalPages" to totalPages),
         )
-        entries.forEach { entry ->
+        visible.subList(start, end).forEach { entry ->
+            val key = entry.descriptionKey
+            val description = if (messages.has(key)) messages.render(key) else Component.empty()
             CommandMessages.chat(
                 sender,
                 MessageKeys.HELP_LINE,
-                mapOf("command" to entry.syntax, "description" to entry.description),
+                mapOf("command" to entry.usage, "description" to description),
             )
         }
         if (page < totalPages) {
@@ -66,38 +135,14 @@ object HelpCommand {
         }
         return Command.SINGLE_SUCCESS
     }
+}
 
-    private fun allEntries(): List<HelpEntry> = listOf(
-        HelpEntry("/sla reload", SlatePermissions.ADMIN_RELOAD, "Reload config, locales, and crate definitions."),
-        HelpEntry("/sla health", SlatePermissions.ADMIN_HEALTH, "Show plugin runtime health status."),
-        HelpEntry("/sla version", SlatePermissions.ADMIN_VERSION, "Show current plugin version."),
-        HelpEntry("/sla key give <player> <crate> <amount> [flags]", SlatePermissions.ADMIN_KEY_GIVE, "Give virtual or physical keys."),
-        HelpEntry("/sla key take <player> <crate> <amount> [flags]", SlatePermissions.ADMIN_KEY_TAKE, "Take virtual or physical keys."),
-        HelpEntry("/sla key set <player> <crate> <amount> [flags]", SlatePermissions.ADMIN_KEY_SET, "Set virtual key balance."),
-        HelpEntry("/sla key clear <player> [crate] --confirm", SlatePermissions.ADMIN_KEY_CLEAR, "Clear virtual key balances."),
-        HelpEntry("/sla key balance <player> [crate]", SlatePermissions.ADMIN_KEY_BALANCE, "View virtual key balances."),
-        HelpEntry("/sla anchor set <crate>", SlatePermissions.ADMIN_ANCHOR_SET, "Set targeted block as crate anchor."),
-        HelpEntry("/sla anchor remove", SlatePermissions.ADMIN_ANCHOR_REMOVE, "Remove anchor at targeted block."),
-        HelpEntry("/sla anchor list", SlatePermissions.ADMIN_ANCHOR_LIST, "List current anchors."),
-        HelpEntry("/sla crate chances <crate>", SlatePermissions.CRATE_CHANCES, "Show calculated chance table."),
-        HelpEntry("/sla crate validate <crate>", SlatePermissions.CRATE_VALIDATE, "Validate crate configuration."),
-        HelpEntry("/sla crate simulate <crate> <rolls>", SlatePermissions.CRATE_SIMULATE, "Run probability simulation."),
-        HelpEntry("/sla reward weight <crate> <reward> <weight>", SlatePermissions.REWARD_WEIGHT, "Set reward weight."),
-        HelpEntry("/sla reward chance <crate> <reward> <chance>", SlatePermissions.REWARD_CHANCE, "Set reward chance."),
-        HelpEntry("/sla reward tier <crate> <reward> <tier>", SlatePermissions.REWARD_TIER, "Move reward to tier."),
-        HelpEntry("/sla tier list <crate>", SlatePermissions.TIER_LIST, "List tiers for a crate."),
-        HelpEntry("/sla tier create <crate> <tier>", SlatePermissions.TIER_CREATE, "Create a new tier."),
-        HelpEntry("/sla tier delete <crate> <tier>", SlatePermissions.TIER_DELETE, "Delete a tier (if unused)."),
-        HelpEntry("/sla tier rename <crate> <old> <new>", SlatePermissions.TIER_RENAME, "Rename a tier."),
-        HelpEntry("/sla tier weight <crate> <tier> <weight>", SlatePermissions.TIER_WEIGHT, "Set tier weight."),
-        HelpEntry("/sla tier info <crate> <tier>", SlatePermissions.TIER_INFO, "Show tier details."),
-        HelpEntry("/sla tier rewards <crate> <tier>", SlatePermissions.TIER_REWARDS, "List rewards in tier."),
-        HelpEntry("/sla debug key", SlatePermissions.ADMIN_DEBUG_ITEM, "Inspect held key diagnostics."),
-    )
-
-    private data class HelpEntry(
-        val syntax: String,
-        val permission: String,
-        val description: String,
-    )
+/**
+ * One line of `/slate help`: the [usage] of a command, and the [path] of literal names below `/slate` that leads to
+ * it.
+ */
+internal data class HelpEntry(val usage: String, val path: List<String>) {
+    /** The key of the command's description in the locale files. */
+    val descriptionKey: String
+        get() = MessageKeys.HELP_COMMAND_PREFIX + path.joinToString(".")
 }
