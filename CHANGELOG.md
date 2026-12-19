@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Taking virtual keys (`/slate key take` and the key manager menu) and counting pity on an opening change the stored value with one update relative to it, on every database, so a give, take or opening running at the same time is never lost and a take never brings back a key that an opening consumed at the same time. A take larger than the balance still leaves 0.
+
 ## [0.7.0] - 2026-12-18
 
 ### Added

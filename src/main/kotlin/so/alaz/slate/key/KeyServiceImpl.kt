@@ -111,8 +111,7 @@ class KeyServiceImpl(
     }
 
     override suspend fun takeVirtualKeys(uuid: UUID, crateId: String, amount: Int) {
-        val current = getVirtualKeys(uuid, crateId)
-        storageService.setVirtualKeys(uuid, crateId, (current - amount).coerceAtLeast(0))
+        storageService.takeVirtualKeys(uuid, crateId, amount)
     }
 
     override suspend fun setVirtualKeys(uuid: UUID, crateId: String, amount: Int) {

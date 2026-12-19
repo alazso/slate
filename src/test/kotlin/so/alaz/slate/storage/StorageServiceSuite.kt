@@ -16,6 +16,7 @@ import kotlin.io.path.name
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.bukkit.command.CommandSender
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -32,13 +33,18 @@ import so.alaz.slate.SlatePlugin
 import so.alaz.slate.admin.AdminActions
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlateCommands
+import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
+import so.alaz.slate.prize.StorageBackedPityTracker
 import so.alaz.taffy.platform.DiagnosticReport
+import so.alaz.taffy.platform.Dispatcher
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.StorageSettings
+import so.alaz.taffy.test.RaceRunner
 
 /** The [TaffyStorage] suite, run by a subclass on the database its [databases] make, one new database per test. */
 @Tag("database")
@@ -156,6 +162,115 @@ abstract class StorageServiceSuite {
             storage.addVirtualKeys(playerId, "gamma", Int.MAX_VALUE)
             storage.addVirtualKeys(playerId, "gamma", Int.MAX_VALUE)
             assertEquals(Int.MAX_VALUE, storage.getVirtualKeys(playerId, "gamma"))
+        }
+    }
+
+    @Test
+    fun `takeVirtualKeys takes from the stored balance and leaves zero when it holds fewer`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.setVirtualKeys(playerId, "alpha", 7)
+            storage.takeVirtualKeys(playerId, "alpha", 3)
+            assertEquals(4, storage.getVirtualKeys(playerId, "alpha"))
+
+            storage.takeVirtualKeys(playerId, "alpha", 0)
+            storage.takeVirtualKeys(playerId, "alpha", -2)
+            assertEquals(4, storage.getVirtualKeys(playerId, "alpha"))
+
+            storage.takeVirtualKeys(playerId, "alpha", 10)
+            assertEquals(0, storage.getVirtualKeys(playerId, "alpha"))
+
+            storage.takeVirtualKeys(playerId, "beta", 1)
+            assertEquals(0, storage.getVirtualKeys(playerId, "beta"))
+        }
+    }
+
+    @Test
+    fun `incrementPityCount counts up from zero and stops at the largest int`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            assertEquals(1, storage.incrementPityCount(playerId, "alpha"))
+            assertEquals(2, storage.incrementPityCount(playerId, "alpha"))
+            assertEquals(2, storage.getPityCount(playerId, "alpha"))
+
+            storage.setPityCount(playerId, "alpha", 0)
+            assertEquals(1, storage.incrementPityCount(playerId, "alpha"))
+
+            storage.setPityCount(playerId, "beta", Int.MAX_VALUE)
+            assertEquals(Int.MAX_VALUE, storage.incrementPityCount(playerId, "beta"))
+            assertEquals(0, storage.getPityCount(playerId, "gamma"))
+        }
+    }
+
+    @Test
+    fun `concurrent gives, takes and opens of one balance end at the exact total`() = runTest {
+        val playerId = UUID.randomUUID()
+        val crateId = "legendary"
+        withStorage { storage ->
+            val keys = KeyServiceImpl(mockk<CrateManager>(), storage, mockk<Dispatcher>())
+            val pity = StorageBackedPityTracker(storage)
+            keys.setVirtualKeys(playerId, crateId, RACE_START)
+
+            val pityCounts = RaceRunner.race(RACE_CONTENDERS * 3) { index ->
+                runBlocking {
+                    when (index % 3) {
+                        0 -> {
+                            keys.giveVirtualKeys(playerId, crateId, RACE_GIVE)
+                            null
+                        }
+                        1 -> {
+                            keys.takeVirtualKeys(playerId, crateId, RACE_TAKE)
+                            null
+                        }
+                        else -> {
+                            assertTrue(storage.tryConsumeVirtualKeys(playerId, crateId, 1))
+                            pity.increment(playerId, crateId)
+                        }
+                    }
+                }
+            }.filterNotNull()
+
+            val expected = RACE_START + RACE_CONTENDERS * (RACE_GIVE - RACE_TAKE - 1)
+            assertEquals(expected, keys.getVirtualKeys(playerId, crateId))
+            assertEquals(RACE_CONTENDERS, pity.current(playerId, crateId))
+            assertEquals((1..RACE_CONTENDERS).toList(), pityCounts.sorted())
+        }
+    }
+
+    @Test
+    fun `concurrent gives to a balance that has no row yet lose no key`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            val keys = KeyServiceImpl(mockk<CrateManager>(), storage, mockk<Dispatcher>())
+
+            RaceRunner.race(RACE_CONTENDERS) { runBlocking { keys.giveVirtualKeys(playerId, "fresh", RACE_GIVE) } }
+
+            assertEquals(RACE_CONTENDERS * RACE_GIVE, keys.getVirtualKeys(playerId, "fresh"))
+        }
+    }
+
+    @Test
+    fun `a take never restores a key that an open consumed at the same time`() = runTest {
+        val playerId = UUID.randomUUID()
+        val crateId = "legendary"
+        val start = RACE_CONTENDERS / 2
+        withStorage { storage ->
+            val keys = KeyServiceImpl(mockk<CrateManager>(), storage, mockk<Dispatcher>())
+            keys.setVirtualKeys(playerId, crateId, start)
+
+            val opened = RaceRunner.race(RACE_CONTENDERS * 2) { index ->
+                runBlocking {
+                    if (index % 2 == 0) {
+                        storage.tryConsumeVirtualKeys(playerId, crateId, 1)
+                    } else {
+                        keys.takeVirtualKeys(playerId, crateId, 1)
+                        false
+                    }
+                }
+            }.count { it }
+
+            assertEquals(0, keys.getVirtualKeys(playerId, crateId))
+            assertTrue(opened <= start) { "$opened opens consumed keys from a balance of $start" }
         }
     }
 
@@ -484,6 +599,11 @@ abstract class StorageServiceSuite {
     }
 
     private companion object {
+        const val RACE_CONTENDERS = 100
+        const val RACE_START = 1_000
+        const val RACE_GIVE = 5
+        const val RACE_TAKE = 2
+
         val DATABASE_NAMES = mapOf(
             Dialect.SQLITE to "SQLite",
             Dialect.MYSQL to "MySQL",

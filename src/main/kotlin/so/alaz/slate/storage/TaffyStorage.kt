@@ -256,6 +256,11 @@ class TaffyStorage(
         }
     }
 
+    override suspend fun takeVirtualKeys(uuid: UUID, crateId: String, amount: Int) {
+        if (amount <= 0) return
+        write { tx -> tx.update(TAKE_VIRTUAL_KEYS) { it.intValue(amount).intValue(amount).uuid(uuid).text(crateId) } }
+    }
+
     override suspend fun getPityCount(uuid: UUID, crateId: String): Int = read { tx ->
         tx.queryOne(
             "SELECT count FROM pity WHERE uuid = ? AND crate_id = ?",
@@ -266,10 +271,22 @@ class TaffyStorage(
 
     override suspend fun setPityCount(uuid: UUID, crateId: String, count: Int) {
         write { tx ->
-            tx.update(tx.dialect().upsert("pity", listOf("uuid", "crate_id", "count"), PLAYER_CRATE, listOf("count"))) {
+            tx.update(tx.dialect().upsert("pity", PITY_COLUMNS, PLAYER_CRATE, listOf("count"))) {
                 it.uuid(uuid).text(crateId).intValue(count.coerceAtLeast(0))
             }
         }
+    }
+
+    override suspend fun incrementPityCount(uuid: UUID, crateId: String): Int = write { tx ->
+        tx.update(tx.dialect().insertOrIgnore("pity", PITY_COLUMNS, PLAYER_CRATE)) {
+            it.uuid(uuid).text(crateId).intValue(0)
+        }
+        tx.update(INCREMENT_PITY) { it.uuid(uuid).text(crateId) }
+        tx.queryOne(
+            "SELECT count FROM pity WHERE uuid = ? AND crate_id = ?",
+            { it.uuid(uuid).text(crateId) },
+            { it.int("count") },
+        ).orElseThrow()
     }
 
     override suspend fun logOpen(uuid: UUID, crateId: String, prizeId: String, prizeName: String, keyType: KeyType) {
@@ -807,12 +824,22 @@ class TaffyStorage(
 
         private val PLAYER_CRATE = listOf("uuid", "crate_id")
         private val VIRTUAL_KEY_COLUMNS = listOf("uuid", "crate_id", "amount")
+        private val PITY_COLUMNS = listOf("uuid", "crate_id", "count")
 
         /** Adds a whole number to a stored key balance, held between 0 and [Int.MAX_VALUE]. */
         private const val ADD_VIRTUAL_KEYS =
             "UPDATE virtual_keys SET amount = CASE WHEN amount + ? < 0 THEN 0 " +
                 "WHEN amount + ? > ${Int.MAX_VALUE} THEN ${Int.MAX_VALUE} ELSE amount + ? END " +
                 "WHERE uuid = ? AND crate_id = ?"
+
+        /** Takes a whole number from a stored key balance, leaving 0 when the balance holds fewer. */
+        private const val TAKE_VIRTUAL_KEYS =
+            "UPDATE virtual_keys SET amount = CASE WHEN amount <= ? THEN 0 ELSE amount - ? END " +
+                "WHERE uuid = ? AND crate_id = ?"
+
+        /** Adds 1 to a stored pity count below [Int.MAX_VALUE]. */
+        private const val INCREMENT_PITY =
+            "UPDATE pity SET count = count + 1 WHERE uuid = ? AND crate_id = ? AND count < ${Int.MAX_VALUE}"
 
         private const val INSERT_STEP =
             "INSERT INTO open_operation_steps (operation_id, state, message, created_at) VALUES (?, ?, ?, ?)"

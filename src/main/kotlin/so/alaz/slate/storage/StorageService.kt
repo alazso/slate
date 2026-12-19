@@ -10,7 +10,21 @@ interface StorageService {
     suspend fun setVirtualKeys(uuid: UUID, crateId: String, amount: Int)
     suspend fun addVirtualKeys(uuid: UUID, crateId: String, amount: Int)
     suspend fun tryConsumeVirtualKeys(uuid: UUID, crateId: String, amount: Int): Boolean
+
+    /**
+     * Takes [amount] virtual keys of [crateId] from [uuid] in one statement, leaving 0 when the balance holds fewer.
+     * An [amount] of 0 or less changes nothing.
+     */
+    suspend fun takeVirtualKeys(uuid: UUID, crateId: String, amount: Int)
+
     suspend fun getPityCount(uuid: UUID, crateId: String): Int
+
+    /**
+     * Adds 1 to the pity count of [uuid] on [crateId], starting from 0 when none is stored, in one transaction that
+     * changes the count relative to the stored value, and returns the new count. The count stops at [Int.MAX_VALUE].
+     */
+    suspend fun incrementPityCount(uuid: UUID, crateId: String): Int
+
     suspend fun setPityCount(uuid: UUID, crateId: String, count: Int)
     suspend fun logOpen(uuid: UUID, crateId: String, prizeId: String, prizeName: String, keyType: KeyType)
     suspend fun addPendingPrize(uuid: UUID, crateId: String, prizeId: String)

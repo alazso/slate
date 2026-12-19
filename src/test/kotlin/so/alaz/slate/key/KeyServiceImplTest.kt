@@ -1,7 +1,11 @@
 package so.alaz.slate.key
 
+import io.mockk.Runs
 import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.confirmVerified
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
@@ -169,6 +173,19 @@ class KeyServiceImplTest {
 
         assertTrue(consumed)
         verify(exactly = 0) { player.inventory }
+    }
+
+    @Test
+    fun `virtual take delegates to one relative storage take`() = runTest {
+        val storage = mockk<StorageService>()
+        val service = KeyServiceImpl(mockk<CrateManager>(), storage, FakeDispatcher())
+        val playerId = UUID.randomUUID()
+        coEvery { storage.takeVirtualKeys(playerId, "legendary", 4) } just Runs
+
+        service.takeVirtualKeys(playerId, "legendary", 4)
+
+        coVerify(exactly = 1) { storage.takeVirtualKeys(playerId, "legendary", 4) }
+        confirmVerified(storage)
     }
 
     @Test
