@@ -5,6 +5,10 @@ import kotlin.time.Duration.Companion.ZERO
 import so.alaz.slate.display.CrateDisplayConfig
 import so.alaz.slate.probability.SelectionDefinition
 
+/**
+ * A crate as its file defines it. [contentHash] is the lowercase hexadecimal SHA-256 of the bytes of that file as they
+ * were when the crate was loaded, or null for a crate that was not loaded from a file.
+ */
 data class CrateDefinition(
     val id: String,
     val crateVersion: Int = 1,
@@ -26,6 +30,7 @@ data class CrateDefinition(
     val tiers: Map<String, PrizeTier> = emptyMap(),
     val selection: SelectionDefinition = SelectionDefinition(),
     val display: CrateDisplayConfig = CrateDisplayConfig(),
+    val contentHash: String? = null,
 )
 
 data class PityConfig(

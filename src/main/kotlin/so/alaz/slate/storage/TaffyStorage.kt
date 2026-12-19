@@ -1,6 +1,7 @@
 package so.alaz.slate.storage
 
 import java.io.IOException
+import java.math.BigDecimal
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,6 +33,7 @@ import so.alaz.taffy.platform.Redaction
 import so.alaz.taffy.storage.Baseline
 import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.Migration
+import so.alaz.taffy.storage.MoneyColumn
 import so.alaz.taffy.storage.Row
 import so.alaz.taffy.storage.Storage
 import so.alaz.taffy.storage.StorageException
@@ -250,7 +252,7 @@ class TaffyStorage(
     override suspend fun tryConsumeVirtualKeys(uuid: UUID, crateId: String, amount: Int): Boolean {
         if (amount <= 0) return true
         return write { tx ->
-            tx.update("UPDATE virtual_keys SET amount = amount - ? WHERE uuid = ? AND crate_id = ? AND amount >= ?") {
+            tx.update(CONSUME_VIRTUAL_KEYS) {
                 it.intValue(amount).uuid(uuid).text(crateId).intValue(amount)
             } > 0
         }
@@ -347,60 +349,43 @@ class TaffyStorage(
         }
     }
 
-    /**
-     * Returns the most recently updated operation with the same request id, player and crate when
-     * [OpenOperationCreate.requestId] is set and such an operation exists. Otherwise inserts the operation in state
-     * [OpenOperationState.CREATED] with its `operation created` step, or, when an operation with the same
-     * [OpenOperationCreate.operationId] already exists, returns that operation and writes nothing.
-     */
-    override suspend fun createOrGetOpenOperation(request: OpenOperationCreate): OpenOperation = write { tx ->
-        val existing = request.requestId?.let { requestId ->
-            tx.queryOne(
-                "SELECT $OPERATION_COLUMNS FROM open_operations WHERE request_id = ? AND uuid = ? AND crate_id = ? " +
-                    "ORDER BY updated_at DESC LIMIT 1",
-                { it.text(requestId).uuid(request.uuid).text(request.crateId) },
-                { it.toOpenOperation() },
-            ).orElse(null)
+    override suspend fun recordOpenOperation(create: OpenOperationCreate, debitVirtualKeys: Boolean): OpenOperation? =
+        write { tx ->
+            if (debitVirtualKeys && create.keysDebited > 0) {
+                val debited = tx.update(CONSUME_VIRTUAL_KEYS) {
+                    it.intValue(create.keysDebited).uuid(create.uuid).text(create.crateId).intValue(create.keysDebited)
+                }
+                if (debited == 0) return@write null
+            }
+            val now = Instant.ofEpochMilli(tx.now().toEpochMilli())
+            val reservations = ReceiptJson.reservations(create.limitReservations)
+            tx.update(INSERT_OPERATION) {
+                it.text(create.operationId).text(create.requestId).uuid(create.uuid).text(create.crateId)
+                    .text(create.keyType.serialized).text(create.state.name).text(null).text(create.errorMessage)
+                    .time(now).time(now)
+                    .text(create.playerName).text(create.contentHash).intValue(create.selectorVersion)
+                    .intValue(create.keysDebited).money(BigDecimal.ZERO).text(reservations)
+            }
+            tx.update(INSERT_STEP) { it.text(create.operationId).text(create.state.name).text(create.step).time(now) }
+            OpenOperation(
+                operationId = create.operationId,
+                requestId = create.requestId,
+                uuid = create.uuid,
+                crateId = create.crateId,
+                keyType = create.keyType,
+                state = create.state,
+                prizeId = null,
+                errorMessage = create.errorMessage,
+                createdAt = now,
+                updatedAt = now,
+                playerName = create.playerName,
+                contentHash = create.contentHash,
+                selectorVersion = create.selectorVersion,
+                keysDebited = create.keysDebited,
+                amountCharged = BigDecimal.ZERO.setScale(MoneyColumn.SCALE),
+                limitReservations = create.limitReservations,
+            )
         }
-        if (existing != null) return@write existing
-        val now = Instant.ofEpochMilli(tx.now().toEpochMilli())
-        val inserted = tx.update(
-            tx.dialect().insertOrIgnore(
-                "open_operations",
-                listOf(
-                    "operation_id", "request_id", "uuid", "crate_id", "key_type", "state",
-                    "prize_id", "error_message", "created_at", "updated_at",
-                ),
-                listOf("operation_id"),
-            ),
-        ) {
-            it.text(request.operationId).text(request.requestId).uuid(request.uuid).text(request.crateId)
-                .text(request.keyType.serialized).text(OpenOperationState.CREATED.name).text(null).text(null)
-                .time(now).time(now)
-        }
-        if (inserted == 0) {
-            return@write tx.queryOne(
-                "SELECT $OPERATION_COLUMNS FROM open_operations WHERE operation_id = ?" + tx.dialect().forUpdate(),
-                { it.text(request.operationId) },
-                { it.toOpenOperation() },
-            ).orElseThrow()
-        }
-        tx.update(INSERT_STEP) {
-            it.text(request.operationId).text(OpenOperationState.CREATED.name).text("operation created").time(now)
-        }
-        OpenOperation(
-            operationId = request.operationId,
-            requestId = request.requestId,
-            uuid = request.uuid,
-            crateId = request.crateId,
-            keyType = request.keyType,
-            state = OpenOperationState.CREATED,
-            prizeId = null,
-            errorMessage = null,
-            createdAt = now,
-            updatedAt = now,
-        )
-    }
 
     override suspend fun findOpenOperationByRequest(requestId: String, uuid: UUID, crateId: String): OpenOperation? =
         read { tx ->
@@ -422,6 +407,19 @@ class TaffyStorage(
         tx.update(
             "UPDATE open_operations SET state = ?, prize_id = ?, error_message = ?, updated_at = ? WHERE operation_id = ?",
         ) { it.text(state.name).text(prizeId).text(errorMessage).time(tx.now()).text(operationId) }
+        tx.queryOne(
+            "SELECT $OPERATION_COLUMNS FROM open_operations WHERE operation_id = ?",
+            { it.text(operationId) },
+            { it.toOpenOperation() },
+        ).orElseThrow { NoSuchElementException("no open operation $operationId") }
+    }
+
+    override suspend fun updateOpenReceipt(operationId: String, update: OpenReceiptUpdate): OpenOperation = write { tx ->
+        tx.update(UPDATE_RECEIPT) {
+            it.money(update.amountCharged).intValue(update.pityBefore).intValue(update.pityAfter)
+                .text(update.rollValue?.toString()).integer(update.rollSeed).text(update.effectiveChance?.toString())
+                .text(update.deliverySteps?.let(ReceiptJson::steps)).time(tx.now()).text(operationId)
+        }
         tx.queryOne(
             "SELECT $OPERATION_COLUMNS FROM open_operations WHERE operation_id = ?",
             { it.text(operationId) },
@@ -716,6 +714,18 @@ class TaffyStorage(
         errorMessage = text("error_message"),
         createdAt = instant("created_at"),
         updatedAt = instant("updated_at"),
+        playerName = text("player_name"),
+        contentHash = text("content_hash"),
+        selectorVersion = intValue("selector_version"),
+        keysDebited = intValue("keys_debited"),
+        amountCharged = money("amount_charged"),
+        pityBefore = intValue("pity_before"),
+        pityAfter = intValue("pity_after"),
+        limitReservations = ReceiptJson.reservations(text("limit_reservations")),
+        rollValue = text("roll_value")?.toDouble(),
+        rollSeed = integer("roll_seed"),
+        effectiveChance = text("effective_chance")?.toDouble(),
+        deliverySteps = ReceiptJson.steps(text("delivery_steps")),
     )
 
     private fun Row.toOpenHistoryEntry() = OpenHistoryEntry(
@@ -764,6 +774,7 @@ class TaffyStorage(
             Migration(5, "open_operation_id_lengths"),
             Migration(6, "open_log_indexes"),
             Migration(7, "currency"),
+            Migration(8, "open_receipts"),
         )
 
         /**
@@ -844,8 +855,26 @@ class TaffyStorage(
         private const val INSERT_STEP =
             "INSERT INTO open_operation_steps (operation_id, state, message, created_at) VALUES (?, ?, ?, ?)"
 
+        /** Takes a whole number of keys from a stored key balance that holds at least that many. */
+        private const val CONSUME_VIRTUAL_KEYS =
+            "UPDATE virtual_keys SET amount = amount - ? WHERE uuid = ? AND crate_id = ? AND amount >= ?"
+
         private const val OPERATION_COLUMNS =
-            "operation_id, request_id, uuid, crate_id, key_type, state, prize_id, error_message, created_at, updated_at"
+            "operation_id, request_id, uuid, crate_id, key_type, state, prize_id, error_message, created_at, updated_at, " +
+                "player_name, content_hash, selector_version, keys_debited, amount_charged, pity_before, pity_after, " +
+                "limit_reservations, roll_value, roll_seed, effective_chance, delivery_steps"
+
+        private const val INSERT_OPERATION =
+            "INSERT INTO open_operations (operation_id, request_id, uuid, crate_id, key_type, state, prize_id, " +
+                "error_message, created_at, updated_at, player_name, content_hash, selector_version, keys_debited, " +
+                "amount_charged, limit_reservations) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+
+        private const val UPDATE_RECEIPT =
+            "UPDATE open_operations SET amount_charged = COALESCE(?, amount_charged), " +
+                "pity_before = COALESCE(?, pity_before), pity_after = COALESCE(?, pity_after), " +
+                "roll_value = COALESCE(?, roll_value), roll_seed = COALESCE(?, roll_seed), " +
+                "effective_chance = COALESCE(?, effective_chance), delivery_steps = COALESCE(?, delivery_steps), " +
+                "updated_at = ? WHERE operation_id = ?"
 
         private const val OPEN_LOG_COLUMNS = "uuid, crate_id, prize_id, prize_name, key_type, opened_at"
 

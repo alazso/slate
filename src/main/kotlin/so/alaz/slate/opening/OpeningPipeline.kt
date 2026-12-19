@@ -30,8 +30,13 @@ import so.alaz.slate.prize.PityTracker
 import so.alaz.slate.prize.PrizeEngine
 import so.alaz.slate.probability.ProbabilityVariableService
 import so.alaz.slate.scheduler.runForPlayer
+import so.alaz.slate.probability.ProbabilityEngine
+import so.alaz.slate.storage.DeliveryStep
+import so.alaz.slate.storage.DeliveryStepStatus
+import so.alaz.slate.storage.LimitReservation
 import so.alaz.slate.storage.OpenOperationCreate
 import so.alaz.slate.storage.OpenOperationState
+import so.alaz.slate.storage.OpenReceiptUpdate
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.LogUtil
@@ -235,28 +240,32 @@ class OpeningPipeline(
         checkCooldown: Boolean,
         writeCooldown: Boolean,
     ): OpeningResult {
-        val operation = storageService.createOrGetOpenOperation(
-            OpenOperationCreate(
-                operationId = requestId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
-                requestId = requestId,
-                uuid = player.uniqueId,
-                crateId = crate.id,
-                keyType = keyType,
-            ),
-        )
-        when (operation.state) {
-            OpenOperationState.DELIVERED -> return OpeningResult.Success(operation.prizeId ?: "__delivered__")
-            OpenOperationState.RECOVERABLE -> return OpeningResult.Failure(FailureReason.DELIVERY_FAILED)
-            OpenOperationState.FAILED -> return OpeningResult.Failure(FailureReason.CANCELLED_BY_EVENT)
-            else -> Unit
+        val request = requestId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        storageService.findOpenOperationByRequest(request, player.uniqueId, crate.id)?.let { existing ->
+            return when (existing.state) {
+                OpenOperationState.DELIVERED -> OpeningResult.Success(existing.prizeId ?: "__delivered__")
+                OpenOperationState.RECOVERABLE -> OpeningResult.Failure(FailureReason.DELIVERY_FAILED)
+                OpenOperationState.FAILED -> OpeningResult.Failure(FailureReason.CANCELLED_BY_EVENT)
+                OpenOperationState.CREATED,
+                OpenOperationState.KEY_CONSUMED,
+                OpenOperationState.PRIZE_SELECTED,
+                -> OpeningResult.Failure(FailureReason.ALREADY_OPENING)
+            }
         }
+        val operation = ReceiptDraft(
+            operationId = UUID.randomUUID().toString(),
+            requestId = request,
+            player = player,
+            crate = crate,
+            keyType = keyType,
+        )
 
         val session = OpeningSession(player, crate, keyType)
         val settled = arrayOfNulls<KeyGate>(1)
         val gate = try {
-            reserve(operation.operationId, player, crate, keyType, checkCooldown) { settled[0] = it }
+            reserve(operation, checkCooldown) { settled[0] = it }
         } catch (unavailable: EntityUnavailableException) {
-            withContext(NonCancellable) { failOperation(operation.operationId, "player unavailable") }
+            withContext(NonCancellable) { refuse(operation, "player unavailable") }
             throw unavailable
         } catch (cancelled: CancellationException) {
             // A key consumed and charged before the cancellation reached this frame still leads to its prize.
@@ -264,7 +273,7 @@ class OpeningPipeline(
                 is KeyGate.Consumed -> reached
                 is KeyGate.Refused -> throw cancelled
                 null -> {
-                    withContext(NonCancellable) { failOperation(operation.operationId, "cancelled before the key was consumed") }
+                    withContext(NonCancellable) { refuse(operation, "cancelled before the key was consumed") }
                     throw cancelled
                 }
             }
@@ -312,11 +321,18 @@ class OpeningPipeline(
             }
         }
 
-        val deliveryFailure = runCatching { deliverPrize(session, operation.operationId) }.exceptionOrNull()
+        val delivery = DeliveryLog(prize)
+        withContext(NonCancellable) {
+            afterConsume(operation.operationId, "record the delivery steps of prize ${prize.id} as attempted") {
+                storageService.updateOpenReceipt(operation.operationId, OpenReceiptUpdate(deliverySteps = delivery.steps()))
+            }
+        }
+        val deliveryFailure = runCatching { deliverPrize(session, operation.operationId, delivery) }.exceptionOrNull()
         if (deliveryFailure != null) {
             // The key is consumed, so the pending prize is recorded also when the opening was cancelled.
             withContext(NonCancellable) {
                 storageService.addPendingPrize(player.uniqueId, crate.id, prize.id)
+                delivery.queuedPending()
                 val queued = "prize '${prize.id}' of crate '${crate.id}' to ${player.name}; queued pending"
                 when (deliveryFailure) {
                     is InventoryFullException -> LogUtil.warn("Inventory full while delivering $queued")
@@ -330,6 +346,9 @@ class OpeningPipeline(
                     prizeId = prize.id,
                     errorMessage = deliveryFailure.message,
                 )
+                afterConsume(operation.operationId, "record the delivery steps of prize ${prize.id}") {
+                    storageService.updateOpenReceipt(operation.operationId, OpenReceiptUpdate(deliverySteps = delivery.steps()))
+                }
                 storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.RECOVERABLE, "delivery failed, queued pending")
             }
             completed.increment()
@@ -343,6 +362,9 @@ class OpeningPipeline(
                 setCooldownNow(player.uniqueId, crate)
             }
             storageService.updateOpenOperation(operation.operationId, OpenOperationState.DELIVERED, prizeId = prize.id)
+            afterConsume(operation.operationId, "record the delivery steps of prize ${prize.id}") {
+                storageService.updateOpenReceipt(operation.operationId, OpenReceiptUpdate(deliverySteps = delivery.steps()))
+            }
             storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.DELIVERED, "prize delivered")
         }
         completed.increment()
@@ -353,11 +375,13 @@ class OpeningPipeline(
 
     /**
      * Fires the [KeyConsumeEvent], counts the pity of a crate with pity enabled and selects the prize of an opening
-     * whose key is consumed and whose cost is charged, and records the selection. A crate without pity enabled reads
-     * and writes no pity count. A prize of the guaranteed tier resets the count. Call without being cancellable.
-     * Storage writes that fail are logged and do not stop the opening: a pity count that cannot be read selects the
-     * prize without pity. A selection that throws is logged as an error naming the player, the crate and what was
-     * taken from the player, and gives a failed [Result].
+     * whose key is consumed and whose cost is charged, and records the selection with the pity count before and after
+     * the opening, the seed, the first number drawn and the chance of the outcome. A crate without pity enabled reads
+     * and writes no pity count. A prize of the guaranteed tier resets the count, after the selection that records the
+     * count after the reset is written. Call without being cancellable. Storage writes that fail are logged and do not
+     * stop the opening: a pity count that cannot be read selects the prize without pity and records no pity count. A
+     * selection that throws is logged as an error naming the player, the crate and what was taken from the player, and
+     * gives a failed [Result].
      */
     private suspend fun selectAfterConsume(
         operationId: String,
@@ -377,8 +401,8 @@ class OpeningPipeline(
                 null
             }
         }
-        val selected = try {
-            prizeEngine.selectPrize(
+        val selection = try {
+            prizeEngine.select(
                 crate = crate,
                 pityTier = pity?.guaranteedTier?.takeIf { pityCount != null && pityCount >= pity.opensRequired },
                 pityCount = pityCount ?: 0,
@@ -396,11 +420,21 @@ class OpeningPipeline(
             }
             return Result.failure(failure)
         }
+        val selected = selection.prize
+        val resetsPity = selected != null && pity != null && selected.tier == pity.guaranteedTier
+        val receipt = OpenReceiptUpdate(
+            pityBefore = pityCount?.let { (it - 1).coerceAtLeast(0) },
+            pityAfter = pityCount?.let { if (resetsPity) 0 else it },
+            rollValue = selection.rollValue,
+            rollSeed = selection.seed,
+            effectiveChance = selection.effectiveChance,
+        )
         afterConsume(operationId, "record the selected prize") {
             storageService.updateOpenOperation(operationId, OpenOperationState.PRIZE_SELECTED, prizeId = selected?.id)
+            storageService.updateOpenReceipt(operationId, receipt)
             storageService.appendOpenOperationStep(operationId, OpenOperationState.PRIZE_SELECTED, "prize selected")
         }
-        if (selected != null && pity != null && selected.tier == pity.guaranteedTier) {
+        if (resetsPity) {
             afterConsume(operationId, "reset the pity of crate ${crate.id} for ${player.name}") {
                 pityTracker.reset(player.uniqueId, crate.id)
             }
@@ -425,47 +459,51 @@ class OpeningPipeline(
     }
 
     /**
-     * Checks that [player] may open [crate] now, then consumes its key and charges its currency costs, in that order.
-     * Returns [KeyGate.Refused], with the operation recorded as failed, when a check fails, a pre-open event listener
-     * cancels, the key cannot be consumed or the cost is not charged. The eligibility checks and whether the animation
-     * is skipped are read in one task on the player's thread.
+     * Checks that the player of [operation] may open its crate now, then consumes its key and charges its currency
+     * costs, in that order. Returns [KeyGate.Refused], with a failed receipt written, when a check fails, a pre-open
+     * event listener cancels, the key cannot be consumed or the cost is not charged. The eligibility checks and whether
+     * the animation is skipped are read in one task on the player's thread.
      *
      * The balance is checked before the key is consumed, and read only once the player holds the keys, so a player
      * without a key or without the money loses nothing. Throws [EntityUnavailableException] when the player's thread
      * takes no task before the key is consumed, and the [CancellationException] of an opening cancelled before then,
-     * with nothing consumed or charged. From the key consume on, the work runs without being cancellable, as
-     * [consumeAndCharge] describes, and [settled] receives its outcome before it is returned.
+     * with nothing consumed or charged and no receipt written. From the key consume on, the work runs without being
+     * cancellable, as [consumeAndCharge] describes, and [settled] receives its outcome before it is returned.
      */
     private suspend fun reserve(
-        operationId: String,
-        player: org.bukkit.entity.Player,
-        crate: CrateDefinition,
-        keyType: KeyType,
+        operation: ReceiptDraft,
         checkCooldown: Boolean,
         settled: (KeyGate) -> Unit,
     ): KeyGate {
+        val player = operation.player
+        val crate = operation.crate
+        val keyType = operation.keyType
         val (eligibility, skipAnimation) = dispatcher.runForPlayer(player) {
             crateEligibilityService.canOpen(player, crate) to skipsAnimation(player, crate)
         }
         if (!eligibility.allowed) {
-            failOperation(operationId, "eligibility failed: ${eligibility.failureReason}")
+            refuse(operation, "eligibility failed: ${eligibility.failureReason}")
             return KeyGate.Refused(OpeningResult.Failure(eligibility.failureReason ?: FailureReason.CANCELLED_BY_EVENT))
         }
 
         if (checkCooldown && isCooldownActive(player.uniqueId, crate)) {
-            failOperation(operationId, "cooldown active")
+            refuse(operation, "cooldown active")
             return KeyGate.Refused(OpeningResult.Failure(FailureReason.ON_COOLDOWN))
         }
 
-        if (crate.maxPulls != -1 && storageService.countOpens(player.uniqueId, crate.id) >= crate.maxPulls) {
-            failOperation(operationId, "max pulls reached")
-            return KeyGate.Refused(OpeningResult.Failure(FailureReason.MAX_PULLS_REACHED))
+        if (crate.maxPulls != -1) {
+            val opens = storageService.countOpens(player.uniqueId, crate.id)
+            operation.limitReservations = listOf(LimitReservation(LimitReservation.MAX_PULLS, opens, crate.maxPulls))
+            if (opens >= crate.maxPulls) {
+                refuse(operation, "max pulls reached")
+                return KeyGate.Refused(OpeningResult.Failure(FailureReason.MAX_PULLS_REACHED))
+            }
         }
 
         val availableKeys = keyService.countKeys(player, crate, keyType)
         if (availableKeys < crate.requiredKeys) {
             val reason = if (availableKeys <= 0) FailureReason.NO_KEY else FailureReason.INSUFFICIENT_KEYS
-            failOperation(operationId, "insufficient keys: required=${crate.requiredKeys}, available=$availableKeys")
+            refuse(operation, "insufficient keys: required=${crate.requiredKeys}, available=$availableKeys")
             return KeyGate.Refused(
                 OpeningResult.Failure(
                     reason = reason,
@@ -479,23 +517,19 @@ class OpeningPipeline(
         val economy = if (currencyCosts.isEmpty()) null else economy()
         if (currencyCosts.isNotEmpty()) {
             if (economy == null) {
-                failOperation(operationId, "no economy is registered with Vault")
+                refuse(operation, "no economy is registered with Vault")
                 return KeyGate.Refused(OpeningResult.Failure(FailureReason.PAYMENT_FAILED))
             }
             when (covers(economy, player.uniqueId, currencyCosts.total())) {
-                true -> storageService.appendOpenOperationStep(
-                    operationId,
-                    OpenOperationState.CREATED,
-                    "currency_check success count=${currencyCosts.size}",
-                )
+                true -> Unit
 
                 false -> {
-                    failOperation(operationId, "insufficient currency")
+                    refuse(operation, "insufficient currency")
                     return KeyGate.Refused(OpeningResult.Failure(FailureReason.INSUFFICIENT_CURRENCY))
                 }
 
                 null -> {
-                    failOperation(operationId, "the balance could not be read")
+                    refuse(operation, "the balance could not be read")
                     return KeyGate.Refused(OpeningResult.Failure(FailureReason.PAYMENT_FAILED))
                 }
             }
@@ -506,24 +540,29 @@ class OpeningPipeline(
         // An opening cancelled while the event ran ends here, before it consumes a key or charges currency.
         currentCoroutineContext().ensureActive()
         if (preEvent.isCancelled) {
-            failOperation(operationId, "cancelled by event")
+            refuse(operation, "cancelled by event")
             return KeyGate.Refused(OpeningResult.Failure(FailureReason.CANCELLED_BY_EVENT))
         }
 
         return withContext(NonCancellable) {
-            consumeAndCharge(operationId, player, crate, keyType, economy, currencyCosts, skipAnimation).also(settled)
+            consumeAndCharge(operation, economy, currencyCosts, skipAnimation).also(settled)
         }
     }
 
     /**
-     * Consumes the key of [crate], records the operation as [OpenOperationState.KEY_CONSUMED], then charges [costs]
-     * through [economy] in one task on the economy's thread. Call without being cancellable, so the key and the money
-     * always settle.
+     * Consumes the key of the crate of [operation] and writes its receipt, then charges [costs] through [economy] in
+     * one task on the economy's thread. Call without being cancellable, so the key and the money always settle.
+     *
+     * A virtual key is taken in the transaction that writes the receipt in state [OpenOperationState.KEY_CONSUMED], so
+     * a debit never commits without its receipt. A physical key is removed from the player's inventory on the player's
+     * thread, outside any transaction, and the receipt is written right after the removal, with the step
+     * `physical key removed` as its first state; when that write fails, the key is given back.
      *
      * Throws [EntityUnavailableException], with no key consumed, when the player's thread takes no task for a physical
      * key. Each place the opening can stop from the consume on leaves:
-     * - the key not consumed: nothing taken, and the operation failed;
-     * - the operation not recorded as key consumed, because storage failed: the key refunded and the failure thrown;
+     * - the key not consumed: nothing taken, and a failed receipt;
+     * - the receipt of a virtual key not written, because storage failed: nothing taken, and the failure thrown;
+     * - the receipt of a physical key not written, because storage failed: the key given back and the failure thrown;
      * - the economy's thread taking no task, because Slate is disabling: no money moved, the key refunded and the
      *   operation failed;
      * - a withdraw that is not [EconomyResult.moved], or that throws before it started, an [IllegalArgumentException]
@@ -531,22 +570,40 @@ class OpeningPipeline(
      *   the operation failed, with the crate file and the setting of the amount logged;
      * - a withdraw that throws after it started, whose money may have moved: the same, with an error logged that asks
      *   staff to check the player's balance;
-     * - every cost charged: the operation continues with the key consumed and the money taken, also when recording the
-     *   withdraw fails, which is logged.
+     * - every cost charged: the operation continues with the key consumed and the money taken, and the total charged
+     *   on the receipt, also when recording the withdraw fails, which is logged.
      *
      * Each of these logs names the crate file and the setting of the amount.
      */
     private suspend fun consumeAndCharge(
-        operationId: String,
-        player: org.bukkit.entity.Player,
-        crate: CrateDefinition,
-        keyType: KeyType,
+        operation: ReceiptDraft,
         economy: EconomyProvider?,
         costs: List<CrateCost.CurrencyCost>,
         skipAnimation: Boolean,
     ): KeyGate {
-        if (!keyService.consumeKey(player, crate, keyType)) {
-            failOperation(operationId, "key consume failed")
+        val player = operation.player
+        val crate = operation.crate
+        val keyType = operation.keyType
+        val operationId = operation.operationId
+        val recorded = when (keyType) {
+            KeyType.Virtual -> storageService.recordOpenOperation(
+                operation.create(OpenOperationState.KEY_CONSUMED, "key consumed", keysDebited = crate.requiredKeys),
+                debitVirtualKeys = true,
+            ) != null
+
+            KeyType.Physical -> keyService.consumeKey(player, crate, keyType) && try {
+                storageService.recordOpenOperation(
+                    operation.create(OpenOperationState.KEY_CONSUMED, "physical key removed", keysDebited = crate.requiredKeys),
+                    debitVirtualKeys = false,
+                )
+                true
+            } catch (failure: Exception) {
+                refundKey(operationId, player, crate, keyType, receiptWritten = false)
+                throw failure
+            }
+        }
+        if (!recorded) {
+            refuse(operation, "key consume failed")
             val remainingKeys = try {
                 keyService.countKeys(player, crate, keyType)
             } catch (_: EntityUnavailableException) {
@@ -560,17 +617,18 @@ class OpeningPipeline(
                 ),
             )
         }
-        try {
-            storageService.updateOpenOperation(operationId, OpenOperationState.KEY_CONSUMED)
-            storageService.appendOpenOperationStep(operationId, OpenOperationState.KEY_CONSUMED, "key consumed")
-        } catch (failure: Exception) {
-            refundKey(operationId, player, crate, keyType)
-            throw failure
-        }
         if (costs.isEmpty() || economy == null) {
             return KeyGate.Consumed(skipAnimation)
         }
 
+        val total = costs.total()
+        afterConsume(operationId, "record the start of the withdraw of the cost of crate ${crate.id}") {
+            storageService.appendOpenOperationStep(
+                operationId,
+                OpenOperationState.KEY_CONSUMED,
+                "currency_withdraw started total=${total.toPlainString()}",
+            )
+        }
         val charge = try {
             dispatcher.dispatch(economy.thread(player.uniqueId), Supplier { charge(economy, player.uniqueId, costs) }).await()
         } catch (_: RejectedExecutionException) {
@@ -580,6 +638,7 @@ class OpeningPipeline(
         }
         if (charge is Charge.Charged) {
             afterConsume(operationId, "record the withdraw of the cost of crate ${crate.id}") {
+                storageService.updateOpenReceipt(operationId, OpenReceiptUpdate(amountCharged = total))
                 storageService.appendOpenOperationStep(
                     operationId,
                     OpenOperationState.KEY_CONSUMED,
@@ -589,7 +648,7 @@ class OpeningPipeline(
             return KeyGate.Consumed(skipAnimation)
         }
 
-        refundKey(operationId, player, crate, keyType)
+        refundKey(operationId, player, crate, keyType, receiptWritten = true)
         val where = "crate ${crate.id} (${crateFile(crate.id) ?: "crates/${crate.id}.yml"})"
         if (charge is Charge.Stopped) {
             logGiveBackFailures(player, where, charge.notGivenBack)
@@ -714,13 +773,15 @@ class OpeningPipeline(
      * Gives back the keys [consumeAndCharge] consumed: virtual keys through [KeyService.giveVirtualKeys], and physical
      * keys into the player's inventory, with a virtual key of the crate for each one that does not fit or that the
      * player's thread does not take, as when Slate is disabling. A refund that fails is logged as an error that names
-     * the player and the keys. Call without being cancellable.
+     * the player and the keys. The refund is added as a step of the receipt [operationId] when [receiptWritten]. Call
+     * without being cancellable.
      */
     private suspend fun refundKey(
         operationId: String,
         player: org.bukkit.entity.Player,
         crate: CrateDefinition,
         keyType: KeyType,
+        receiptWritten: Boolean,
     ) {
         val keys = crate.requiredKeys
         if (keys <= 0) return
@@ -742,7 +803,9 @@ class OpeningPipeline(
                     LogUtil.info("Gave ${player.name} $asVirtual virtual key(s) of crate ${crate.id} for physical key(s) that could not be given back")
                 }
             }
-            storageService.appendOpenOperationStep(operationId, OpenOperationState.FAILED, "key refunded")
+            if (receiptWritten) {
+                storageService.appendOpenOperationStep(operationId, OpenOperationState.FAILED, "key refunded")
+            }
         } catch (failure: Exception) {
             LogUtil.error(
                 "opening",
@@ -845,7 +908,7 @@ class OpeningPipeline(
      * Gives the items, runs the commands and sends the messages of the selected prize on the player's thread, a step
      * skipped for a prize that has none of them, then deposits its currency grants once, without being cancellable.
      * The player's step gives no item and runs no command unless every item stack of the prize fits in the player's
-     * inventory.
+     * inventory. Each step done is confirmed in [delivery], and each grant not paid is failed there.
      *
      * The grants are deposited also when the player's step fails, whatever the reason: the player's thread took no
      * task ([EntityUnavailableException]), the opening was cancelled before the step ran ([CancellationException]), the
@@ -854,15 +917,15 @@ class OpeningPipeline(
      * here or not at all. The player's step failure is rethrown after the deposits. When a deposit fails, its failure is
      * thrown instead, with the player's step failure added to it as suppressed.
      */
-    private suspend fun deliverPrize(session: OpeningSession, operationId: String) {
+    private suspend fun deliverPrize(session: OpeningSession, operationId: String, delivery: DeliveryLog) {
         val prize = requireNotNull(session.selectedPrize) { "Prize must be selected before delivery" }
         val playerStepFailure = if (prize.items.isEmpty() && prize.commands.isEmpty() && prize.messages.isEmpty()) {
             null
         } else {
-            runCatching { deliverOnPlayerThread(session, prize) }.exceptionOrNull()
+            runCatching { deliverOnPlayerThread(session, prize, delivery) }.exceptionOrNull()
         }
         try {
-            withContext(NonCancellable) { depositGrants(session, prize, operationId) }
+            withContext(NonCancellable) { depositGrants(session, prize, operationId, delivery) }
         } catch (grantFailure: Throwable) {
             playerStepFailure?.let(grantFailure::addSuppressed)
             throw grantFailure
@@ -872,7 +935,7 @@ class OpeningPipeline(
         }
     }
 
-    private suspend fun deliverOnPlayerThread(session: OpeningSession, prize: Prize) {
+    private suspend fun deliverOnPlayerThread(session: OpeningSession, prize: Prize, delivery: DeliveryLog) {
         dispatcher.runForPlayer(session.player) {
             val rewardStacks = prize.items.flatMap { prizeItem ->
                 ItemUtil.expandPrizeItem(prizeItem, prize.id)
@@ -887,12 +950,14 @@ class OpeningPipeline(
                     throw InventoryFullException(prize.id)
                 }
             }
-            for (cmd in prize.commands) {
+            delivery.confirmItems()
+            prize.commands.forEachIndexed { index, cmd ->
                 val prepared = cmd.replace("%player%", session.player.name)
                 val ok = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), prepared)
                 if (!ok) {
                     throw IllegalStateException("Command delivery failed for '$cmd'")
                 }
+                delivery.confirmCommand(index)
             }
             for (message in prize.messages) {
                 val variables = ProbabilityVariableService.crateVariables(session.crate.id) +
@@ -901,16 +966,17 @@ class OpeningPipeline(
                 val rendered = ProbabilityVariableService.render(message, variables)
                 so.alaz.slate.api.SlateAPI.messages()?.sendTemplate(session.player, rendered)
             }
+            delivery.confirmMessages()
         }
     }
 
     /**
      * Deposits the currency grants of [prize] through the Vault economy, in one task on the economy's thread. Every
-     * grant is tried. Throws [IllegalStateException] naming the grants that were not paid, each also logged as an error
-     * with the player and the amount, when no economy is registered with Vault, the economy's thread takes no task or a
-     * deposit is not paid.
+     * grant is tried, and each is confirmed or failed in [delivery]. Throws [IllegalStateException] naming the grants
+     * that were not paid, each also logged as an error with the player and the amount, when no economy is registered
+     * with Vault, the economy's thread takes no task or a deposit is not paid.
      */
-    private suspend fun depositGrants(session: OpeningSession, prize: Prize, operationId: String) {
+    private suspend fun depositGrants(session: OpeningSession, prize: Prize, operationId: String, delivery: DeliveryLog) {
         val grants = prize.grants.filterIsInstance<PrizeGrant.CurrencyGrant>()
         if (grants.isEmpty()) return
         val player = session.player
@@ -926,6 +992,7 @@ class OpeningPipeline(
                 grants.map { it to "the economy's thread took no task" }
             }
         }
+        grants.forEachIndexed { index, grant -> delivery.settleGrant(index, paid = unpaid.none { it.first === grant }) }
         if (unpaid.isEmpty()) {
             storageService.appendOpenOperationStep(operationId, OpenOperationState.CREATED, "currency_reward_deposit success count=${grants.size}")
             return
@@ -966,6 +1033,7 @@ class OpeningPipeline(
             false
         }
 
+    /** Marks the receipt [operationId], written when the key was consumed, failed with [message]. */
     private suspend fun failOperation(operationId: String, message: String) {
         storageService.updateOpenOperation(
             operationId = operationId,
@@ -975,7 +1043,104 @@ class OpeningPipeline(
         storageService.appendOpenOperationStep(operationId, OpenOperationState.FAILED, message)
     }
 
+    /** Writes the receipt of [operation], refused before its key was consumed, as failed with [message]. */
+    private suspend fun refuse(operation: ReceiptDraft, message: String) {
+        storageService.recordOpenOperation(
+            operation.create(OpenOperationState.FAILED, message, keysDebited = 0, errorMessage = message),
+            debitVirtualKeys = false,
+        )
+    }
+
+    /**
+     * The receipt of one opening before it is written: the UUID [operationId] it is stored under, the request id
+     * [requestId] and the limits the opening counted against, which [reserve] sets.
+     */
+    private class ReceiptDraft(
+        val operationId: String,
+        val requestId: String,
+        val player: org.bukkit.entity.Player,
+        val crate: CrateDefinition,
+        val keyType: KeyType,
+    ) {
+        var limitReservations: List<LimitReservation> = emptyList()
+
+        fun create(
+            state: OpenOperationState,
+            step: String,
+            keysDebited: Int,
+            errorMessage: String? = null,
+        ) = OpenOperationCreate(
+            operationId = operationId,
+            requestId = requestId,
+            uuid = player.uniqueId,
+            playerName = player.name.take(MAX_PLAYER_NAME),
+            crateId = crate.id,
+            keyType = keyType,
+            contentHash = crate.contentHash,
+            selectorVersion = ProbabilityEngine.SELECTOR_VERSION,
+            keysDebited = keysDebited,
+            limitReservations = limitReservations,
+            state = state,
+            step = step,
+            errorMessage = errorMessage,
+        )
+    }
+
+    /**
+     * The delivery steps of [prize], in the order the opening runs them: its items, each reward command, its messages
+     * and each currency grant. Each starts [DeliveryStepStatus.ATTEMPTED]. A step is changed on the thread that runs it
+     * and [steps] is read once that thread's task has completed.
+     */
+    private class DeliveryLog(prize: Prize) {
+        private val steps = mutableListOf<DeliveryStep>()
+        private val items = if (prize.items.isEmpty()) -1 else add(DeliveryStep.ITEMS, "${prize.items.size} item(s)")
+        private val commands = prize.commands.map { add(DeliveryStep.COMMAND, it) }
+        private val messages = if (prize.messages.isEmpty()) -1 else add(DeliveryStep.MESSAGES, "${prize.messages.size} message(s)")
+        private val grants = prize.grants.filterIsInstance<PrizeGrant.CurrencyGrant>()
+            .map { add(DeliveryStep.CURRENCY_GRANT, it.amount.toPlainString()) }
+        private val playerSteps = listOf(items, messages).filter { it >= 0 } + commands
+
+        @Synchronized
+        fun steps(): List<DeliveryStep> = steps.toList()
+
+        fun confirmItems() = set(items, DeliveryStepStatus.CONFIRMED)
+
+        fun confirmCommand(index: Int) = set(commands[index], DeliveryStepStatus.CONFIRMED)
+
+        fun confirmMessages() = set(messages, DeliveryStepStatus.CONFIRMED)
+
+        fun settleGrant(index: Int, paid: Boolean) =
+            set(grants[index], if (paid) DeliveryStepStatus.CONFIRMED else DeliveryStepStatus.FAILED)
+
+        /**
+         * Marks the items and commands not confirmed as [DeliveryStepStatus.PENDING], since a claim of the pending prize
+         * gives them, and messages not confirmed as [DeliveryStepStatus.FAILED], since a claim sends none.
+         */
+        @Synchronized
+        fun queuedPending() {
+            playerSteps.filter { steps[it].status != DeliveryStepStatus.CONFIRMED }.forEach { index ->
+                val status = if (index == messages) DeliveryStepStatus.FAILED else DeliveryStepStatus.PENDING
+                steps[index] = steps[index].copy(status = status)
+            }
+        }
+
+        private fun add(type: String, detail: String): Int {
+            steps += DeliveryStep(type, DeliveryStepStatus.ATTEMPTED, detail)
+            return steps.lastIndex
+        }
+
+        @Synchronized
+        private fun set(index: Int, status: DeliveryStepStatus) {
+            if (index >= 0) steps[index] = steps[index].copy(status = status)
+        }
+    }
+
     private fun List<CrateCost.CurrencyCost>.total(): BigDecimal = fold(BigDecimal.ZERO) { sum, cost -> sum + cost.amount }
+
+    private companion object {
+        /** The longest player name a receipt holds. */
+        const val MAX_PLAYER_NAME = 64
+    }
 }
 
 sealed class OpenPreflightResult {

@@ -17,13 +17,26 @@ class ProbabilityEngine(
         else -> error("Unsupported selection mode/structure: ${crate.selection.mode}/${crate.selection.structure}")
     }
 
+    /**
+     * Rolls a prize of [crate], from the guaranteed tier [pityTier] when it is set and has prizes. The roll takes one
+     * seed from the engine's generator and draws every number from a generator seeded with it, as [SelectionRoll]
+     * describes.
+     */
     fun roll(crate: CrateDefinition, pityTier: String? = null): SelectionRoll {
         val table = buildTable(crate)
-        val rolled = when (table.structure) {
-            SelectionStructure.FLAT -> rollFlat(table)
-            SelectionStructure.TIERS -> rollTiered(table, pityTier)
+        val seed = random.nextLong()
+        val draws = Random(seed)
+        val drawn = when (table.structure) {
+            SelectionStructure.FLAT -> rollFlat(table, draws)
+            SelectionStructure.TIERS -> rollTiered(table, pityTier, draws)
         }
-        return SelectionRoll(table = table, prize = rolled)
+        return SelectionRoll(
+            table = table,
+            prize = drawn.prize,
+            seed = seed,
+            rollValue = drawn.firstValue,
+            effectiveChance = drawn.chance,
+        )
     }
 
     private fun buildWeightedFlatTable(crate: CrateDefinition): ProbabilityTable {
@@ -107,52 +120,70 @@ class ProbabilityEngine(
         )
     }
 
-    private fun rollFlat(table: ProbabilityTable): Prize? {
-        if (table.rows.isEmpty()) return null
-        val roll = random.nextDouble()
+    private fun rollFlat(table: ProbabilityTable, draws: Random): Drawn {
+        if (table.rows.isEmpty()) return Drawn(null, null, null)
+        val roll = draws.nextDouble()
         var cursor = 0.0
         for (row in table.rows) {
             cursor += row.effectiveChance
-            if (roll < cursor) return row.prize
+            if (roll < cursor) return Drawn(row.prize, roll, row.effectiveChance)
         }
-        return if (roll < cursor + table.emptyChance) null else table.rows.last().prize
+        if (roll < cursor + table.emptyChance) return Drawn(null, roll, table.emptyChance)
+        val last = table.rows.last()
+        return Drawn(last.prize, roll, last.effectiveChance)
     }
 
-    private fun rollTiered(table: ProbabilityTable, pityTier: String?): Prize? {
-        if (table.rows.isEmpty()) return null
+    private fun rollTiered(table: ProbabilityTable, pityTier: String?, draws: Random): Drawn {
+        if (table.rows.isEmpty()) return Drawn(null, null, null)
         if (!pityTier.isNullOrBlank()) {
             val pityRows = table.rows.filter { it.tierId == pityTier }
-            if (pityRows.isNotEmpty()) return rollRowsByChance(pityRows)
+            if (pityRows.isNotEmpty()) {
+                val roll = draws.nextDouble()
+                val row = rowByChance(pityRows, roll)
+                return Drawn(row.prize, roll, row.localChance)
+            }
         }
         val byTier = table.rows.groupBy { it.tierId }
         val tierChances = byTier.mapNotNull { (tierId, rows) ->
             val tierChance = rows.firstOrNull()?.tierChance ?: return@mapNotNull null
             tierId to tierChance
         }.sortedBy { it.first.orEmpty() }
+        if (tierChances.isEmpty()) return Drawn(null, null, null)
 
-        val pickedTierId = rollPairsByChance(tierChances) ?: return null
-        return rollRowsByChance(byTier[pickedTierId].orEmpty())
+        val tierRoll = draws.nextDouble()
+        val pickedTierId = pairByChance(tierChances, tierRoll)
+        val tierRows = byTier[pickedTierId].orEmpty()
+        if (tierRows.isEmpty()) return Drawn(null, tierRoll, null)
+        val row = rowByChance(tierRows, draws.nextDouble())
+        return Drawn(row.prize, tierRoll, row.effectiveChance)
     }
 
-    private fun rollRowsByChance(rows: List<ProbabilityRow>): Prize? {
-        if (rows.isEmpty()) return null
-        val roll = random.nextDouble()
+    private fun rowByChance(rows: List<ProbabilityRow>, roll: Double): ProbabilityRow {
         var cursor = 0.0
         for (row in rows) {
             cursor += row.localChance
-            if (roll < cursor) return row.prize
+            if (roll < cursor) return row
         }
-        return rows.last().prize
+        return rows.last()
     }
 
-    private fun <T> rollPairsByChance(values: List<Pair<T, Double>>): T? {
-        if (values.isEmpty()) return null
-        val roll = random.nextDouble()
+    private fun <T> pairByChance(values: List<Pair<T, Double>>, roll: Double): T {
         var cursor = 0.0
         for ((value, chance) in values) {
             cursor += chance
             if (roll < cursor) return value
         }
         return values.last().first
+    }
+
+    /** What one roll drew: the prize or null, the first number drawn and the chance of the outcome. */
+    private data class Drawn(val prize: Prize?, val firstValue: Double?, val chance: Double?)
+
+    companion object {
+        /**
+         * The version of the selection algorithm [roll] runs. It changes whenever the same crate, pity tier and seed
+         * could give another prize.
+         */
+        const val SELECTOR_VERSION = 1
     }
 }

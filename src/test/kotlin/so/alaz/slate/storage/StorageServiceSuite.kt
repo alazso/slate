@@ -9,11 +9,15 @@ import io.mockk.verify
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import java.nio.file.Files
 import java.nio.file.Path
+import java.math.BigDecimal
+import java.sql.SQLException
+import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
@@ -43,6 +47,8 @@ import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.platform.Dispatcher
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.storage.Dialect
+import so.alaz.taffy.storage.Storage
+import so.alaz.taffy.storage.TxWork
 import so.alaz.taffy.storage.StorageSettings
 import so.alaz.taffy.test.RaceRunner
 
@@ -296,77 +302,180 @@ abstract class StorageServiceSuite {
     }
 
     @Test
-    fun `createOrGetOpenOperation reuses request id for idempotency`() = runTest {
+    fun `a receipt with a virtual key debit takes the keys and writes the receipt and its first step together`() = runTest {
         val playerId = UUID.randomUUID()
-        val crateId = "legendary"
+        val reservations = listOf(LimitReservation(LimitReservation.MAX_PULLS, 3, 10))
         withStorage { storage ->
-            val first = storage.createOrGetOpenOperation(
-                OpenOperationCreate(
-                    operationId = "op-1",
-                    requestId = "req-1",
-                    uuid = playerId,
-                    crateId = crateId,
-                    keyType = KeyType.Virtual,
-                ),
+            storage.setVirtualKeys(playerId, "legendary", 3)
+
+            val written = storage.recordOpenOperation(
+                receiptCreate("op-1", "req-1", playerId, "legendary", keysDebited = 2, limitReservations = reservations),
+                debitVirtualKeys = true,
             )
-            val second = storage.createOrGetOpenOperation(
-                OpenOperationCreate(
-                    operationId = "op-2",
-                    requestId = "req-1",
-                    uuid = playerId,
-                    crateId = crateId,
-                    keyType = KeyType.Virtual,
-                ),
-            )
-            assertEquals(first.operationId, second.operationId)
-            assertEquals(OpenOperationState.CREATED, second.state)
-            assertEquals(1, storage.listRecentOpenOperations(10).size)
+
+            assertEquals(1, storage.getVirtualKeys(playerId, "legendary"))
+            val stored = storage.findOpenOperationByRequest("req-1", playerId, "legendary")
+            assertEquals(written, stored)
+            assertEquals("op-1", stored!!.operationId)
+            assertEquals(OpenOperationState.KEY_CONSUMED, stored.state)
+            assertEquals("Alex", stored.playerName)
+            assertEquals("a".repeat(64), stored.contentHash)
+            assertEquals(1, stored.selectorVersion)
+            assertEquals(2, stored.keysDebited)
+            assertEquals(0, BigDecimal.ZERO.compareTo(stored.amountCharged))
+            assertEquals(reservations, stored.limitReservations)
+            assertNull(stored.pityBefore)
+            assertNull(stored.rollSeed)
+            assertEquals(emptyList<DeliveryStep>(), stored.deliverySteps)
+            assertEquals(listOf("KEY_CONSUMED key consumed"), steps("op-1"))
         }
     }
 
     @Test
-    fun `createOrGetOpenOperation returns the operation that already has the operation id`() = runTest {
+    fun `a receipt whose virtual key debit finds too few keys writes nothing`() = runTest {
         val playerId = UUID.randomUUID()
         withStorage { storage ->
-            val first = storage.createOrGetOpenOperation(
-                OpenOperationCreate("op-1", null, playerId, "legendary", KeyType.Physical),
-            )
-            storage.updateOpenOperation("op-1", OpenOperationState.DELIVERED, prizeId = "p1")
+            storage.setVirtualKeys(playerId, "legendary", 1)
 
-            val again = storage.createOrGetOpenOperation(
-                OpenOperationCreate("op-1", null, playerId, "legendary", KeyType.Physical),
+            assertNull(
+                storage.recordOpenOperation(receiptCreate("op-1", "req-1", playerId, "legendary", keysDebited = 2), true),
             )
 
-            assertEquals(first.createdAt, again.createdAt)
-            assertEquals(OpenOperationState.DELIVERED, again.state)
-            assertEquals("p1", again.prizeId)
-            assertEquals(KeyType.Physical, again.keyType)
-            assertEquals(1, storage.listRecentOpenOperations(10).size)
+            assertEquals(1, storage.getVirtualKeys(playerId, "legendary"))
+            assertEquals(emptyList<OpenOperation>(), storage.listRecentOpenOperations(10))
+            assertEquals(emptyList<String>(), steps("op-1"))
         }
     }
 
     @Test
-    fun `createOrGetOpenOperation accepts interaction request ids longer than legacy operation id limit`() = runTest {
+    fun `a second receipt with the same request id is refused and its key debit rolls back`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.setVirtualKeys(playerId, "legendary", 5)
+            storage.recordOpenOperation(receiptCreate("op-1", "req-1", playerId, "legendary"), debitVirtualKeys = true)
+
+            assertThrows<Exception> {
+                storage.recordOpenOperation(receiptCreate("op-2", "req-1", playerId, "legendary"), debitVirtualKeys = true)
+            }
+
+            assertEquals(4, storage.getVirtualKeys(playerId, "legendary"))
+            assertEquals(listOf("op-1"), storage.listRecentOpenOperations(10).map { it.operationId })
+            assertEquals(emptyList<String>(), steps("op-2"))
+        }
+    }
+
+    @Test
+    fun `the database rejects a row whose request id another row has`() = runTest {
+        withStorage { storage ->
+            storage.recordOpenOperation(
+                receiptCreate("op-1", "req-1", UUID.randomUUID(), "legendary", state = OpenOperationState.FAILED),
+                debitVirtualKeys = false,
+            )
+        }
+
+        database.connect().use { connection ->
+            assertThrows<SQLException> {
+                connection.createStatement().use {
+                    it.executeUpdate(
+                        "INSERT INTO open_operations (operation_id, request_id, uuid, crate_id, key_type, state, " +
+                            "created_at, updated_at) SELECT 'op-2', request_id, uuid, crate_id, key_type, state, " +
+                            "created_at, updated_at FROM open_operations WHERE operation_id = 'op-1'",
+                    )
+                }
+            }
+        }
+        assertEquals(1, database.rows().getValue("open_operations").size)
+    }
+
+    @Test
+    fun `concurrent receipts with one request id debit the keys once`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.setVirtualKeys(playerId, "legendary", RACE_START)
+
+            val written = RaceRunner.race(RACE_CONTENDERS) { index ->
+                runBlocking {
+                    runCatching {
+                        storage.recordOpenOperation(receiptCreate("op-$index", "req-1", playerId, "legendary"), true)
+                    }.getOrNull()
+                }
+            }.count { it != null }
+
+            assertEquals(1, written)
+            assertEquals(RACE_START - 1, storage.getVirtualKeys(playerId, "legendary"))
+            assertEquals(1, storage.listRecentOpenOperations(500).size)
+        }
+    }
+
+    @Test
+    fun `concurrent receipts debit each key once and write one receipt per debit`() = runTest {
+        val playerId = UUID.randomUUID()
+        val start = RACE_CONTENDERS / 2
+        withStorage { storage ->
+            storage.setVirtualKeys(playerId, "legendary", start)
+
+            val written = RaceRunner.race(RACE_CONTENDERS) { index ->
+                runBlocking { storage.recordOpenOperation(receiptCreate("op-$index", "req-$index", playerId, "legendary"), true) }
+            }.count { it != null }
+
+            assertEquals(start, written)
+            assertEquals(0, storage.getVirtualKeys(playerId, "legendary"))
+            assertEquals(start, storage.listRecentOpenOperations(500).size)
+        }
+    }
+
+    @Test
+    fun `a receipt update sets the fields given and keeps the others`() = runTest {
+        val playerId = UUID.randomUUID()
+        val steps = listOf(
+            DeliveryStep(DeliveryStep.ITEMS, DeliveryStepStatus.CONFIRMED, "2 item(s)"),
+            DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.PENDING, "give %player% diamond \"quoted\""),
+            DeliveryStep(DeliveryStep.CURRENCY_GRANT, DeliveryStepStatus.FAILED),
+        )
+        withStorage { storage ->
+            storage.recordOpenOperation(receiptCreate("op-1", "req-1", playerId, "legendary"), debitVirtualKeys = false)
+
+            storage.updateOpenReceipt("op-1", OpenReceiptUpdate(amountCharged = BigDecimal("12.5")))
+            storage.updateOpenReceipt(
+                "op-1",
+                OpenReceiptUpdate(
+                    pityBefore = 4,
+                    pityAfter = 0,
+                    rollValue = 0.123456789012345,
+                    rollSeed = Long.MIN_VALUE + 7,
+                    effectiveChance = 1.0 / 3.0,
+                ),
+            )
+            val updated = storage.updateOpenReceipt("op-1", OpenReceiptUpdate(deliverySteps = steps))
+
+            assertEquals(updated, storage.findOpenOperationByRequest("req-1", playerId, "legendary"))
+            assertEquals(BigDecimal("12.5000"), updated.amountCharged)
+            assertEquals(4, updated.pityBefore)
+            assertEquals(0, updated.pityAfter)
+            assertEquals(0.123456789012345, updated.rollValue)
+            assertEquals(Long.MIN_VALUE + 7, updated.rollSeed)
+            assertEquals(1.0 / 3.0, updated.effectiveChance)
+            assertEquals(steps, updated.deliverySteps)
+            assertEquals(1, updated.keysDebited)
+            assertEquals("Alex", updated.playerName)
+            assertThrows<NoSuchElementException> { storage.updateOpenReceipt("missing", OpenReceiptUpdate(pityAfter = 1)) }
+        }
+    }
+
+    @Test
+    fun `a receipt accepts interaction request ids longer than the legacy operation id limit`() = runTest {
         val playerId = UUID.randomUUID()
         val crateId = "slate"
         val requestId = "interact:$playerId:$crateId:12345678901234567890"
         assertTrue(requestId.length > 64)
         withStorage { storage ->
-            val operation = storage.createOrGetOpenOperation(
-                OpenOperationCreate(
-                    operationId = requestId,
-                    requestId = requestId,
-                    uuid = playerId,
-                    crateId = crateId,
-                    keyType = KeyType.Physical,
-                ),
+            val operation = storage.recordOpenOperation(
+                receiptCreate(UUID.randomUUID().toString(), requestId, playerId, crateId, KeyType.Physical),
+                debitVirtualKeys = false,
             )
-            storage.appendOpenOperationStep(operation.operationId, OpenOperationState.KEY_CONSUMED, "key consumed")
 
-            assertEquals(requestId, operation.operationId)
-            assertEquals(requestId, operation.requestId)
-            val found = storage.findOpenOperationByRequest(requestId, playerId, crateId)
-            assertEquals(operation, found)
+            assertEquals(requestId, operation!!.requestId)
+            assertEquals(operation, storage.findOpenOperationByRequest(requestId, playerId, crateId))
             assertNull(storage.findOpenOperationByRequest(requestId, UUID.randomUUID(), crateId))
         }
     }
@@ -376,15 +485,7 @@ abstract class StorageServiceSuite {
         val playerId = UUID.randomUUID()
         val crateId = "legendary"
         withStorage { storage ->
-            val created = storage.createOrGetOpenOperation(
-                OpenOperationCreate(
-                    operationId = "op-10",
-                    requestId = null,
-                    uuid = playerId,
-                    crateId = crateId,
-                    keyType = KeyType.Virtual,
-                ),
-            )
+            val created = storage.recordOpenOperation(receiptCreate("op-10", "req-10", playerId, crateId), false)!!
             val updated = storage.updateOpenOperation(
                 operationId = created.operationId,
                 state = OpenOperationState.DELIVERED,
@@ -398,6 +499,7 @@ abstract class StorageServiceSuite {
             assertEquals(created.createdAt, updated.createdAt)
             val recent = storage.listRecentOpenOperations(5)
             assertEquals(listOf(updated), recent)
+            assertEquals(listOf("KEY_CONSUMED key consumed", "DELIVERED done"), steps("op-10"))
 
             val failed = storage.updateOpenOperation(created.operationId, OpenOperationState.FAILED, errorMessage = "boom")
             assertEquals(OpenOperationState.FAILED, failed.state)
@@ -405,6 +507,93 @@ abstract class StorageServiceSuite {
             assertEquals("boom", failed.errorMessage)
             assertThrows<NoSuchElementException> {
                 storage.updateOpenOperation("missing", OpenOperationState.FAILED)
+            }
+        }
+    }
+
+    @Test
+    fun `migration 8 gives receipts without a request id or sharing one a legacy request id and leaves new fields empty`() =
+        runTest {
+            val alex = UUID.randomUUID()
+            val legacy = listOf(
+                "op-a" to "req-shared",
+                "op-b" to "req-shared",
+                "req-own" to "req-own",
+                "op-c" to "req-own",
+                "op-null" to null,
+                "op-empty" to "",
+                "op-kept" to "req-kept",
+            )
+            val before = Storage.start(
+                storagePlugin(dataPath),
+                ErrorReports(),
+                database.settings,
+                TaffyStorage.MIGRATIONS.filter { it.version() <= 7 },
+                TaffyStorage.BASELINE,
+                Clock.systemUTC(),
+            ).await()
+            try {
+                before.async(
+                    TxWork { tx ->
+                        legacy.forEachIndexed { index, (operationId, requestId) ->
+                            tx.update(
+                                "INSERT INTO open_operations (operation_id, request_id, uuid, crate_id, key_type, state, " +
+                                    "prize_id, error_message, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            ) {
+                                it.text(operationId).text(requestId).uuid(alex).text("legendary").text("VIRTUAL")
+                                    .text("DELIVERED").text("p1").text(null).integer(index.toLong()).integer(index.toLong())
+                            }
+                        }
+                    },
+                ).await()
+            } finally {
+                before.close(TaffyStorage.CLOSE_DRAIN)
+            }
+
+            withStorage { storage ->
+                val receipts = storage.listRecentOpenOperations(500).associate { it.operationId to it.requestId }
+                assertEquals(
+                    mapOf(
+                        "op-a" to "legacy:op-a",
+                        "op-b" to "legacy:op-b",
+                        "req-own" to "req-own",
+                        "op-c" to "legacy:op-c",
+                        "op-null" to "legacy:op-null",
+                        "op-empty" to "legacy:op-empty",
+                        "op-kept" to "req-kept",
+                    ),
+                    receipts,
+                )
+                val kept = storage.findOpenOperationByRequest("req-kept", alex, "legendary")!!
+                assertEquals(OpenOperationState.DELIVERED, kept.state)
+                assertEquals("p1", kept.prizeId)
+                assertNull(kept.playerName)
+                assertNull(kept.contentHash)
+                assertNull(kept.selectorVersion)
+                assertNull(kept.keysDebited)
+                assertNull(kept.amountCharged)
+                assertNull(kept.pityBefore)
+                assertNull(kept.rollValue)
+                assertNull(kept.rollSeed)
+                assertNull(kept.effectiveChance)
+                assertEquals(emptyList<LimitReservation>(), kept.limitReservations)
+                assertEquals(emptyList<DeliveryStep>(), kept.deliverySteps)
+                assertThrows<Exception> {
+                    storage.recordOpenOperation(receiptCreate("op-new", "req-kept", alex, "legendary"), false)
+                }
+            }
+        }
+
+    /** The steps of the receipt [operationId], oldest first, each as its state and message. */
+    private fun steps(operationId: String): List<String> = database.connect().use { connection ->
+        connection.prepareStatement(
+            "SELECT state, message FROM open_operation_steps WHERE operation_id = ? ORDER BY id",
+        ).use { statement ->
+            statement.setString(1, operationId)
+            statement.executeQuery().use { result ->
+                buildList {
+                    while (result.next()) add("${result.getString(1)} ${result.getString(2)}")
+                }
             }
         }
     }

@@ -33,7 +33,16 @@ interface StorageService {
     suspend fun getCooldown(uuid: UUID, crateId: String): Instant?
     suspend fun setCooldown(uuid: UUID, crateId: String, at: Instant)
     suspend fun countOpens(uuid: UUID, crateId: String): Int
-    suspend fun createOrGetOpenOperation(request: OpenOperationCreate): OpenOperation
+
+    /**
+     * Writes the receipt [create] with its first step in one transaction. When [debitVirtualKeys] is true, the same
+     * transaction first takes [OpenOperationCreate.keysDebited] virtual keys of the crate from the player with one
+     * conditional update, and writes nothing and returns null when the balance holds fewer. A debit therefore never
+     * commits without its receipt. Throws, having written nothing, when a receipt with the same request id exists.
+     */
+    suspend fun recordOpenOperation(create: OpenOperationCreate, debitVirtualKeys: Boolean): OpenOperation?
+
+    /** The receipt with the request id [requestId] of [uuid] on [crateId], or null when there is none. */
     suspend fun findOpenOperationByRequest(requestId: String, uuid: UUID, crateId: String): OpenOperation?
     suspend fun updateOpenOperation(
         operationId: String,
@@ -41,6 +50,14 @@ interface StorageService {
         prizeId: String? = null,
         errorMessage: String? = null,
     ): OpenOperation
+
+    /**
+     * Sets the fields of [update] that are not null on the receipt [operationId] in one statement.
+     *
+     * @throws NoSuchElementException if no receipt has [operationId]
+     */
+    suspend fun updateOpenReceipt(operationId: String, update: OpenReceiptUpdate): OpenOperation
+
     suspend fun appendOpenOperationStep(operationId: String, state: OpenOperationState, message: String? = null)
     suspend fun listRecentOpenOperations(limit: Int): List<OpenOperation>
     suspend fun listOpenHistory(uuid: UUID, limit: Int): List<OpenHistoryEntry>

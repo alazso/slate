@@ -57,7 +57,6 @@ import so.alaz.slate.key.KeyType
 import so.alaz.slate.prize.PityTracker
 import so.alaz.slate.prize.PrizeEngine
 import so.alaz.slate.storage.OpenOperation
-import so.alaz.slate.storage.OpenOperationCreate
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.ClaimSummary
 import so.alaz.slate.storage.OpenOperationState
@@ -190,7 +189,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
+        coEvery { prizeEngine.select(crate, null, 0) } returns selection(prize)
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
@@ -217,7 +216,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns null
+        coEvery { prizeEngine.select(crate, null, 0) } returns selection(null)
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -225,14 +224,13 @@ class OpeningPipelineTest {
         assertEquals(OpeningResult.Success("__empty__"), pipeline.execute(player, crate, KeyType.Virtual))
         assertEquals(1, pipeline.completedOpenings())
 
-        coEvery { storage.createOrGetOpenOperation(any()) } answers {
-            val create = firstArg<OpenOperationCreate>()
+        coEvery { storage.findOpenOperationByRequest("replayed", player.uniqueId, crate.id) } answers {
             OpenOperation(
-                operationId = create.operationId,
-                requestId = create.requestId,
-                uuid = create.uuid,
-                crateId = create.crateId,
-                keyType = create.keyType,
+                operationId = "replayed-operation",
+                requestId = "replayed",
+                uuid = player.uniqueId,
+                crateId = crate.id,
+                keyType = KeyType.Virtual,
                 state = OpenOperationState.DELIVERED,
                 prizeId = "__empty__",
                 errorMessage = null,
@@ -259,7 +257,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
+        coEvery { prizeEngine.select(crate, null, 0) } returns selection(prize)
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -282,7 +280,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
+        coEvery { prizeEngine.select(crate, null, 0) } returns selection(prize)
         coEvery { storage.setCooldown(any(), any(), any()) } throws AssertionError("setCooldown should not be called when writeCooldown=false")
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
@@ -297,7 +295,7 @@ class OpeningPipelineTest {
         listOf(testCrate(), testCrate().copy(pityConfig = PityConfig(enabled = false, opensRequired = 1, guaranteedTier = "rare"))).forEach { crate ->
             val pityTracker = mockk<PityTracker>()
             val prize = crate.prizes.single()
-            val pipeline = pityPipeline(crate, pityTracker) { coEvery { selectPrize(crate, null, 0) } returns prize }
+            val pipeline = pityPipeline(crate, pityTracker) { coEvery { select(crate, null, 0) } returns selection(prize) }
 
             assertEquals(OpeningResult.Success(prize.id), pipeline.execute(player, crate, KeyType.Virtual))
             coVerify(exactly = 0) { pityTracker.increment(any(), any()) }
@@ -311,7 +309,7 @@ class OpeningPipelineTest {
         val playerId = player.uniqueId
         val pityTracker = mockk<PityTracker>()
         coEvery { pityTracker.increment(playerId, crate.id) } returns 2
-        val pipeline = pityPipeline(crate, pityTracker) { coEvery { selectPrize(crate, null, 2) } returns crate.prizes.first() }
+        val pipeline = pityPipeline(crate, pityTracker) { coEvery { select(crate, null, 2) } returns selection(crate.prizes.first()) }
 
         assertEquals(OpeningResult.Success("common"), pipeline.execute(player, crate, KeyType.Virtual))
         coVerify(exactly = 1) { pityTracker.increment(playerId, crate.id) }
@@ -325,7 +323,7 @@ class OpeningPipelineTest {
         val pityTracker = mockk<PityTracker>()
         coEvery { pityTracker.increment(playerId, crate.id) } returns 3
         coEvery { pityTracker.reset(playerId, crate.id) } returns Unit
-        val pipeline = pityPipeline(crate, pityTracker) { coEvery { selectPrize(crate, "rare", 3) } returns crate.prizes.last() }
+        val pipeline = pityPipeline(crate, pityTracker) { coEvery { select(crate, "rare", 3) } returns selection(crate.prizes.last()) }
 
         assertEquals(OpeningResult.Success("rare"), pipeline.execute(player, crate, KeyType.Virtual))
         coVerify(exactly = 1) { pityTracker.increment(playerId, crate.id) }
@@ -339,7 +337,7 @@ class OpeningPipelineTest {
         val pityTracker = mockk<PityTracker>()
         coEvery { pityTracker.increment(playerId, crate.id) } returns 1
         coEvery { pityTracker.reset(playerId, crate.id) } returns Unit
-        val pipeline = pityPipeline(crate, pityTracker) { coEvery { selectPrize(crate, null, 1) } returns crate.prizes.last() }
+        val pipeline = pityPipeline(crate, pityTracker) { coEvery { select(crate, null, 1) } returns selection(crate.prizes.last()) }
 
         assertEquals(OpeningResult.Success("rare"), pipeline.execute(player, crate, KeyType.Virtual))
         coVerify(exactly = 1) { pityTracker.reset(playerId, crate.id) }
@@ -359,7 +357,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
+        coEvery { prizeEngine.select(crate, null, 0) } returns selection(prize)
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -388,7 +386,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
+        coEvery { prizeEngine.select(crate, null, 0) } returns selection(prize)
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -425,7 +423,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
+        coEvery { prizeEngine.select(crate, null, 0) } returns selection(prize)
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -454,6 +452,7 @@ class OpeningPipelineTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.CRATE_DISABLED), result)
         coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, any()) }
     }
 
     @Test
@@ -476,6 +475,7 @@ class OpeningPipelineTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.MISSING_PERMISSION), result)
         coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, any()) }
     }
 
     @Test
@@ -507,7 +507,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
+        coEvery { prizeEngine.select(crate, null, 0) } returns selection(prize)
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -653,7 +653,8 @@ class OpeningPipelineTest {
 
         assertTrue(failure is EntityUnavailableException, "the opening failed with $failure")
         coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "player unavailable") }
+        coVerify(exactly = 0) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, any()) }
+        coVerify { storage.recordOpenOperation(match { it.state == OpenOperationState.FAILED && it.errorMessage == "player unavailable" }, false) }
         assertEquals(0, pipeline.close(java.time.Duration.ZERO))
     }
 
@@ -677,8 +678,55 @@ class OpeningPipelineTest {
         assertEquals(1, economy.reads)
         assertEquals(emptyList<java.math.BigDecimal>(), economy.withdraws)
         assertEquals(emptyList<java.math.BigDecimal>(), economy.deposits)
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "player unavailable") }
-        coVerify(exactly = 0) { storage.updateOpenOperation(any(), OpenOperationState.KEY_CONSUMED, any(), any()) }
+        coVerify { storage.recordOpenOperation(match { it.state == OpenOperationState.FAILED && it.errorMessage == "player unavailable" }, false) }
+        coVerify(exactly = 0) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, any()) }
+    }
+
+    @Test
+    fun `a physical key whose receipt write fails is given back and the failure thrown`() = runTest {
+        val given = assertPhysicalKeyGivenBackWhenReceiptFails(fits = 2)
+
+        coVerify(exactly = 1) { given.givePhysicalKeys(player, any(), 2) }
+        coVerify(exactly = 0) { given.giveVirtualKeys(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a physical key whose receipt write fails is given back as virtual keys where the inventory is full`() = runTest {
+        val playerId = player.uniqueId
+        val given = assertPhysicalKeyGivenBackWhenReceiptFails(fits = 0)
+
+        coVerify(exactly = 1) { given.givePhysicalKeys(player, any(), 2) }
+        coVerify(exactly = 1) { given.giveVirtualKeys(playerId, "basic", 2, true) }
+    }
+
+    /**
+     * Opens a crate of two physical keys whose receipt write throws after the keys are removed, with [fits] of them
+     * fitting back in the inventory, and asserts that the failure is thrown, no prize is selected and no step is added
+     * to the receipt that was not written. Returns the key service.
+     */
+    private suspend fun assertPhysicalKeyGivenBackWhenReceiptFails(fits: Int): KeyService {
+        val keyService = mockk<KeyService>(relaxed = true)
+        val prizeEngine = mockk<PrizeEngine>()
+        val storage = mockk<StorageService>(relaxed = true)
+        val crate = testCrate().copy(requiredKeys = 2)
+        val storageFailure = IllegalStateException("the receipt could not be written")
+        coEvery { storage.getCooldown(any(), any()) } returns null
+        coEvery { storage.countOpens(any(), any()) } returns 0
+        coEvery { keyService.countKeys(player, crate, KeyType.Physical) } returns 2
+        coEvery { keyService.consumeKey(player, crate, KeyType.Physical) } returns true
+        coEvery { keyService.givePhysicalKeys(player, crate, 2) } returns fits
+        stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Physical)
+        coEvery { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, any()) } throws storageFailure
+
+        val pipeline = OpeningPipeline(keyService, prizeEngine, mockk(), storage, FakeDispatcher(), CrateEligibilityService())
+        val failure = runCatching { pipeline.execute(player, crate, KeyType.Physical) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException && failure.message == storageFailure.message, "the opening failed with $failure")
+        coVerify(exactly = 1) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, false) }
+        coVerify(exactly = 0) { prizeEngine.select(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.appendOpenOperationStep(any(), any(), any()) }
+        assertEquals(0, pipeline.completedOpenings())
+        return keyService
     }
 
     @Test
@@ -737,7 +785,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(any(), crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(any(), crate, KeyType.Virtual) } returns true
-        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
+        coEvery { prizeEngine.select(crate, null, 0) } returns selection(prize)
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
         val crateManager = mockk<CrateManager>()
@@ -753,6 +801,7 @@ class OpeningPipelineTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.PLAYER_UNAVAILABLE), quitting.await())
         coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, any()) }
 
         val rejoined = mockk<Player>(relaxed = true)
         every { rejoined.uniqueId } returns player.uniqueId
@@ -766,7 +815,7 @@ class OpeningPipelineTest {
         val reopened = withTimeout(5_000) { openService.openFromInteraction(rejoined, crate, null) }
 
         assertEquals(OpeningResult.Success(prize.id), reopened)
-        coVerify(exactly = 1) { keyService.consumeKey(rejoined, crate, KeyType.Virtual) }
+        coVerify(exactly = 1) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED && it.keysDebited == 1 }, true) }
     }
 
     @Test
@@ -796,6 +845,7 @@ class OpeningPipelineTest {
 
         io.mockk.verify(exactly = 1) { pluginManager.callEvent(any<CrateOpenPreEvent>()) }
         coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, any()) }
     }
 
     @Test
@@ -1040,7 +1090,7 @@ class OpeningPipelineTest {
         assertEquals(0, pipeline.close(java.time.Duration.ZERO))
 
         assertEquals(OpeningResult.Failure(FailureReason.CANCELLED_BY_EVENT), pipeline.execute(player, crate, KeyType.Virtual))
-        coVerify(exactly = 1) { storage.createOrGetOpenOperation(any()) }
+        coVerify(exactly = 1) { storage.findOpenOperationByRequest(any(), any(), any()) }
     }
 
     /**
@@ -1062,9 +1112,9 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { prizeEngine.selectPrize(crate, null, 0) } answers {
+        coEvery { prizeEngine.select(crate, null, 0) } answers {
             beforeDelivery()
-            crate.prizes.single()
+            selection(crate.prizes.single())
         }
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
         return OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService(), { economy })
@@ -1115,7 +1165,8 @@ class OpeningPipelineTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id) }
-        coVerify(exactly = 1) { storage.updateOpenOperation(operationId, OpenOperationState.RECOVERABLE, prize.id, any()) }
+        coVerify(exactly = 1) { storage.updateOpenOperation(any(), OpenOperationState.RECOVERABLE, prize.id, any()) }
+        coVerify(exactly = 1) { storage.findOpenOperationByRequest(operationId, playerId, crate.id) }
         assertEquals(listOf(java.math.BigDecimal("500"), java.math.BigDecimal("250")), economy.deposits)
 
         fixPlayerStep()
@@ -1207,39 +1258,7 @@ class OpeningPipelineTest {
     )
 
     private fun stubCreatedOperation(storage: StorageService, playerId: UUID, crateId: String, keyType: KeyType) {
-        val now = Instant.now()
-        coEvery { storage.createOrGetOpenOperation(any()) } answers {
-            val req = firstArg<OpenOperationCreate>()
-            OpenOperation(
-                operationId = req.operationId,
-                requestId = req.requestId,
-                uuid = playerId,
-                crateId = crateId,
-                keyType = keyType,
-                state = OpenOperationState.CREATED,
-                prizeId = null,
-                errorMessage = null,
-                createdAt = now,
-                updatedAt = now,
-            )
-        }
-        coEvery { storage.updateOpenOperation(any(), any(), any(), any()) } answers {
-            val operationId = firstArg<String>()
-            val state = secondArg<OpenOperationState>()
-            OpenOperation(
-                operationId = operationId,
-                requestId = null,
-                uuid = playerId,
-                crateId = crateId,
-                keyType = keyType,
-                state = state,
-                prizeId = thirdArg<String?>(),
-                errorMessage = arg(3),
-                createdAt = now,
-                updatedAt = now,
-            )
-        }
-        coEvery { storage.appendOpenOperationStep(any(), any(), any()) } returns Unit
+        stubReceipts(storage)
     }
 
     private companion object {

@@ -25,7 +25,7 @@ class SqliteMigrationTest {
     private val dbPath: Path get() = dataPath.resolve(SQLITE_FILE)
 
     @Test
-    fun `a fresh database records migrations 1 to 7 by name`() = runTest {
+    fun `a fresh database records every migration by name`() = runTest {
         start().shutdown()
 
         assertEquals(
@@ -35,7 +35,7 @@ class SqliteMigrationTest {
     }
 
     @Test
-    fun `a database at version 7 with currency rows starts again without a migration and keeps its data`() = runTest {
+    fun `a database at the latest version with currency rows starts again without a migration and keeps its data`() = runTest {
         val playerId = UUID.randomUUID()
         start().apply {
             setVirtualKeys(playerId, "demo", 3)

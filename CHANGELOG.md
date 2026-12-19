@@ -9,13 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Every opening is stored as a receipt in `open_operations`: the player's name, the SHA-256 of the crate file's bytes as loaded, the selector version, the keys debited, the amount charged in the economy's major units, the pity count before and after, the limit reservations (`max-pulls` with the opens used and the maximum), the roll value, the seed that reproduces the draw, the effective chance of the chosen reward, and each delivery step (items, each command, messages, each currency grant) with its status. A refused opening is stored as a `FAILED` receipt with no keys debited.
 - The message `messages.chat.open.failed_reasons.already_opening`, the reason `/slate open`, the open buttons of the crate menus and a crate click give when the player is already opening that crate, and `FailureReason.ALREADY_OPENING`, so a `when` over `FailureReason` without an `else` branch no longer covers every value.
 
 ### Changed
 
+- The receipt of an opening that takes virtual keys is written in the same transaction as the key debit, so a key is never taken without a receipt and a receipt never records keys that were not taken. A physical key is taken from the inventory first and the receipt is written right after; when that write fails the key is given back.
+- Each opening has its own receipt id, and its request id is unique on every database. The upgrade gives older receipts without a request id, or sharing one with another receipt, the request id `legacy:<receipt id>`.
+- A prize draw records the seed of the random numbers it used, and the same seed gives the same prize again.
+- `StorageService`, which `SlateAPI.storageService()` returns, has the abstract methods `recordOpenOperation`, which writes a receipt and can debit its virtual keys in the same transaction, and `updateOpenReceipt`, so a class that implements `StorageService` must implement both. `OpenOperationCreate` takes a non-null `requestId` and the new required parameters `playerName`, `contentHash`, `selectorVersion`, `keysDebited`, `limitReservations`, `state` and `step`, and an optional `errorMessage`.
 - An open of a crate while the same player's opening of that crate is still running is refused with `messages.chat.open.failed_reasons.already_opening`, and uses no key and charges nothing, instead of waiting and running after it.
 - A right-click on a crate anchor or with a key in hand opens the crate only when the player made no such click on the same crate in the 500 ms before it. A double click or a held right-click opens once and shows one message: the reason the open failed, or else the `already_opening` message.
 - A crate file with `pity.enabled: true` no longer loads when its `selection.structure` is `flat`, or when its `pity.guaranteedTier` is not set or names no tier with a reward. The load error and `/sla crate validate` say how to fix it: set `selection.structure` to `tiers` or `pity.enabled` to `false`, or set `pity.guaranteedTier` to one of the tiers with rewards the message lists.
+
+### Removed
+
+- `StorageService.createOrGetOpenOperation`. Write a receipt with `StorageService.recordOpenOperation`.
 
 ### Fixed
 

@@ -91,7 +91,7 @@ abstract class TakeoverSuite {
     }
 
     @Test
-    fun `the start records migrations 1 to 7 as applied and keeps the old version table as the baseline`() = runTest {
+    fun `the start records migrations 1 to 7 as applied, runs the later ones and keeps the old version table as the baseline`() = runTest {
         val before = database.rows()
 
         withStorage { }
@@ -107,7 +107,13 @@ abstract class TakeoverSuite {
 
         withStorage { }
 
-        assertEquals(before - VERSION_TABLE, database.rows() - versionTable - BASELINE_TABLE)
+        val after = database.rows()
+        assertEquals(before - VERSION_TABLE - OPERATIONS, after - versionTable - BASELINE_TABLE - OPERATIONS)
+        val receipts = before.getValue(OPERATIONS).map { row ->
+            val requestId = row[REQUEST_ID].takeUnless { it == "NULL" } ?: "legacy:${row[0]}"
+            row.take(REQUEST_ID) + requestId + row.drop(REQUEST_ID + 1) + List(RECEIPT_COLUMNS) { "NULL" }
+        }
+        assertEquals(receipts.sortedBy { it.toString() }, after.getValue(OPERATIONS))
     }
 
     @Test
@@ -133,7 +139,7 @@ abstract class TakeoverSuite {
         )
         val blakeOperation = OpenOperation(
             operationId = "op-blake-1",
-            requestId = null,
+            requestId = "legacy:op-blake-1",
             uuid = BLAKE,
             crateId = "common",
             keyType = KeyType.Physical,
@@ -188,6 +194,7 @@ abstract class TakeoverSuite {
             assertEquals(listOf(caseyOperation, blakeOperation, alexOperation), storage.listRecentOpenOperations(500))
             assertEquals(alexOperation, storage.findOpenOperationByRequest("req-alex-1", ALEX, "legendary"))
             assertEquals(caseyOperation, storage.findOpenOperationByRequest("req-casey-1", CASEY, "legendary"))
+            assertEquals(blakeOperation, storage.findOpenOperationByRequest("legacy:op-blake-1", BLAKE, "common"))
 
             assertEquals(ANCHORS, storage.listCrateAnchors())
             ANCHORS.forEach { assertEquals(it, storage.getCrateAnchor(it.worldKey, it.x, it.y, it.z)) }
@@ -229,6 +236,16 @@ abstract class TakeoverSuite {
         withStorage { }
 
         assertEquals(first, database.rows())
+    }
+
+    private companion object {
+        const val OPERATIONS = "open_operations"
+
+        /** The column of the request id in the rows of [OPERATIONS]. */
+        const val REQUEST_ID = 1
+
+        /** The number of columns migration 8 adds to [OPERATIONS]. */
+        const val RECEIPT_COLUMNS = 12
     }
 
     /** Starts storage on the database, runs [block] and closes the storage. */
