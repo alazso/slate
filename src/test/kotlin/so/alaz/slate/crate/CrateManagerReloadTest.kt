@@ -464,6 +464,8 @@ class CrateManagerReloadTest {
         requiredKeys: 1
         key:
           material: TRIPWIRE_HOOK
+        selection:
+          structure: tiers
         pity:
           enabled: true
           opensRequired: 10
@@ -472,13 +474,20 @@ class CrateManagerReloadTest {
           enabled: true
           item:
             material: ENDER_CHEST
-        prizes:
+        tiers:
           common:
             weight: 90
+          rare:
+            weight: 10
+        prizes:
+          common:
+            tier: common
+            weight: 1
             messages:
               - "<gray>Common prize</gray>"
           rare:
-            weight: 10
+            tier: rare
+            weight: 1
             messages:
               - "<gold>Rare prize</gold>"
     """.trimIndent()

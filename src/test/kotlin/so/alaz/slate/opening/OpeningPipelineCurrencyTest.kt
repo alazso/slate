@@ -33,6 +33,7 @@ import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.CrateType
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
+import so.alaz.slate.crate.PityConfig
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
@@ -85,8 +86,7 @@ class OpeningPipelineCurrencyTest {
         coEvery { keyService.countKeys(player, any(), any()) } returns 1
         coEvery { keyService.consumeKey(player, any(), any()) } returns true
         coEvery { keyService.giveVirtualKeys(any(), any(), any(), any()) } returns Unit
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(any(), null, 1) } returns prize
+        coEvery { prizeEngine.selectPrize(any(), null, 0) } returns prize
     }
 
     @AfterEach
@@ -217,12 +217,14 @@ class OpeningPipelineCurrencyTest {
 
     @Test
     fun `a charged opening whose pity cannot be counted selects its prize without pity`() = runTest {
+        val pityCrate = crate.copy(pityConfig = PityConfig(enabled = true, opensRequired = 1, guaranteedTier = "rare"))
         coEvery { pityTracker.increment(any(), any()) } throws IllegalStateException("storage is not running")
-        coEvery { prizeEngine.selectPrize(any(), null, 0) } returns prize
+        coEvery { prizeEngine.selectPrize(pityCrate, null, 0) } returns prize
 
-        val result = pipeline().execute(player, crate, KeyType.Virtual)
+        val result = pipeline().execute(player, pityCrate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Success(prize.id), result)
+        coVerify(exactly = 1) { pityTracker.increment(playerId, pityCrate.id) }
         coVerify(exactly = 0) { keyService.giveVirtualKeys(any(), any(), any(), any()) }
     }
 
@@ -380,7 +382,7 @@ class OpeningPipelineCurrencyTest {
     @Test
     fun `an opening cancelled after the charge keeps the money and the prize pending`() = runTest {
         val itemCrate = crate.copy(prizes = listOf(prize.copy(commands = listOf("say %player%"))))
-        coEvery { prizeEngine.selectPrize(itemCrate, null, 1) } answers {
+        coEvery { prizeEngine.selectPrize(itemCrate, null, 0) } answers {
             dispatcher.players.hold()
             itemCrate.prizes.single()
         }

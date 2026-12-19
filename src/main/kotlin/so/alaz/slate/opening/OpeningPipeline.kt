@@ -352,11 +352,12 @@ class OpeningPipeline(
     }
 
     /**
-     * Fires the [KeyConsumeEvent], counts the pity and selects the prize of an opening whose key is consumed and whose
-     * cost is charged, and records the selection. Call without being cancellable. Storage writes that fail are logged
-     * and do not stop the opening: a pity count that cannot be read selects the prize without pity. A selection that
-     * throws is logged as an error naming the player, the crate and what was taken from the player, and gives a failed
-     * [Result].
+     * Fires the [KeyConsumeEvent], counts the pity of a crate with pity enabled and selects the prize of an opening
+     * whose key is consumed and whose cost is charged, and records the selection. A crate without pity enabled reads
+     * and writes no pity count. A prize of the guaranteed tier resets the count. Call without being cancellable.
+     * Storage writes that fail are logged and do not stop the opening: a pity count that cannot be read selects the
+     * prize without pity. A selection that throws is logged as an error naming the player, the crate and what was
+     * taken from the player, and gives a failed [Result].
      */
     private suspend fun selectAfterConsume(
         operationId: String,
@@ -366,11 +367,15 @@ class OpeningPipeline(
     ): Result<Prize?> {
         fireForPlayer(player, KeyConsumeEvent(player, crate, keyType))
         val pity = crate.pityConfig?.takeIf { it.enabled }
-        val pityCount = try {
-            pityTracker.increment(player.uniqueId, crate.id)
-        } catch (failure: Exception) {
-            LogUtil.error("opening", "Could not count the pity of crate ${crate.id} for ${player.name}; the prize is selected without pity", failure)
+        val pityCount = if (pity == null) {
             null
+        } else {
+            try {
+                pityTracker.increment(player.uniqueId, crate.id)
+            } catch (failure: Exception) {
+                LogUtil.error("opening", "Could not count the pity of crate ${crate.id} for ${player.name}; the prize is selected without pity", failure)
+                null
+            }
         }
         val selected = try {
             prizeEngine.selectPrize(

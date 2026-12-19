@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A crate file with `pity.enabled: true` no longer loads when its `selection.structure` is `flat`, or when its `pity.guaranteedTier` is not set or names no tier with a reward. The load error and `/sla crate validate` say how to fix it: set `selection.structure` to `tiers` or `pity.enabled` to `false`, or set `pity.guaranteedTier` to one of the tiers with rewards the message lists.
+
 ### Fixed
 
+- An opening counts pity only on a crate with `pity.enabled: true`. Openings of other crates no longer add to their stored pity count.
 - Taking virtual keys (`/slate key take` and the key manager menu) and counting pity on an opening change the stored value with one update relative to it, on every database, so a give, take or opening running at the same time is never lost and a take never brings back a key that an opening consumed at the same time. A take larger than the balance still leaves 0.
 
 ## [0.7.0] - 2026-12-18

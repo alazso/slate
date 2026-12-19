@@ -46,6 +46,7 @@ import so.alaz.slate.crate.CrateState
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.CrateType
 import so.alaz.slate.crate.KeyDefinition
+import so.alaz.slate.crate.PityConfig
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeGrant
@@ -189,8 +190,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
+        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
@@ -217,8 +217,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns null
+        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns null
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -260,8 +259,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
+        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -284,8 +282,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
+        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
         coEvery { storage.setCooldown(any(), any(), any()) } throws AssertionError("setCooldown should not be called when writeCooldown=false")
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
@@ -293,6 +290,59 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual, writeCooldown = false)
 
         assertTrue(result is OpeningResult.Success)
+    }
+
+    @Test
+    fun `a crate without pity enabled counts and resets no pity`() = runTest {
+        listOf(testCrate(), testCrate().copy(pityConfig = PityConfig(enabled = false, opensRequired = 1, guaranteedTier = "rare"))).forEach { crate ->
+            val pityTracker = mockk<PityTracker>()
+            val prize = crate.prizes.single()
+            val pipeline = pityPipeline(crate, pityTracker) { coEvery { selectPrize(crate, null, 0) } returns prize }
+
+            assertEquals(OpeningResult.Success(prize.id), pipeline.execute(player, crate, KeyType.Virtual))
+            coVerify(exactly = 0) { pityTracker.increment(any(), any()) }
+            coVerify(exactly = 0) { pityTracker.reset(any(), any()) }
+        }
+    }
+
+    @Test
+    fun `a pity crate counts each opening once and selects without the guarantee below the threshold`() = runTest {
+        val crate = pityCrate(opensRequired = 3)
+        val playerId = player.uniqueId
+        val pityTracker = mockk<PityTracker>()
+        coEvery { pityTracker.increment(playerId, crate.id) } returns 2
+        val pipeline = pityPipeline(crate, pityTracker) { coEvery { selectPrize(crate, null, 2) } returns crate.prizes.first() }
+
+        assertEquals(OpeningResult.Success("common"), pipeline.execute(player, crate, KeyType.Virtual))
+        coVerify(exactly = 1) { pityTracker.increment(playerId, crate.id) }
+        coVerify(exactly = 0) { pityTracker.reset(any(), any()) }
+    }
+
+    @Test
+    fun `a pity crate at the threshold selects from the guaranteed tier and resets the count`() = runTest {
+        val crate = pityCrate(opensRequired = 3)
+        val playerId = player.uniqueId
+        val pityTracker = mockk<PityTracker>()
+        coEvery { pityTracker.increment(playerId, crate.id) } returns 3
+        coEvery { pityTracker.reset(playerId, crate.id) } returns Unit
+        val pipeline = pityPipeline(crate, pityTracker) { coEvery { selectPrize(crate, "rare", 3) } returns crate.prizes.last() }
+
+        assertEquals(OpeningResult.Success("rare"), pipeline.execute(player, crate, KeyType.Virtual))
+        coVerify(exactly = 1) { pityTracker.increment(playerId, crate.id) }
+        coVerify(exactly = 1) { pityTracker.reset(playerId, crate.id) }
+    }
+
+    @Test
+    fun `a guaranteed tier won before the threshold resets the count`() = runTest {
+        val crate = pityCrate(opensRequired = 3)
+        val playerId = player.uniqueId
+        val pityTracker = mockk<PityTracker>()
+        coEvery { pityTracker.increment(playerId, crate.id) } returns 1
+        coEvery { pityTracker.reset(playerId, crate.id) } returns Unit
+        val pipeline = pityPipeline(crate, pityTracker) { coEvery { selectPrize(crate, null, 1) } returns crate.prizes.last() }
+
+        assertEquals(OpeningResult.Success("rare"), pipeline.execute(player, crate, KeyType.Virtual))
+        coVerify(exactly = 1) { pityTracker.reset(playerId, crate.id) }
     }
 
     @Test
@@ -309,8 +359,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
+        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -339,8 +388,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
+        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -377,8 +425,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
+        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -460,8 +507,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
+        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
 
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
@@ -691,8 +737,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(any(), crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(any(), crate, KeyType.Virtual) } returns true
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(crate, null, 1) } returns prize
+        coEvery { prizeEngine.selectPrize(crate, null, 0) } returns prize
         stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
         val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
         val crateManager = mockk<CrateManager>()
@@ -1017,8 +1062,7 @@ class OpeningPipelineTest {
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(crate, null, 1) } answers {
+        coEvery { prizeEngine.selectPrize(crate, null, 0) } answers {
             beforeDelivery()
             crate.prizes.single()
         }
@@ -1113,6 +1157,30 @@ class OpeningPipelineTest {
         commands = emptyList(),
         messages = emptyList(),
     )
+
+    /** A crate with a common and a rare prize, in that order, whose pity guarantees the rare tier. */
+    private fun pityCrate(opensRequired: Int) = testCrate().copy(
+        prizes = listOf(defaultPrize().copy(id = "common", tier = "common"), defaultPrize().copy(id = "rare", tier = "rare")),
+        pityConfig = PityConfig(enabled = true, opensRequired = opensRequired, guaranteedTier = "rare"),
+    )
+
+    /** A pipeline that opens [crate] with a key the player holds, counting pity through [pityTracker]. */
+    private fun pityPipeline(
+        crate: CrateDefinition,
+        pityTracker: PityTracker,
+        selection: PrizeEngine.() -> Unit,
+    ): OpeningPipeline {
+        val keyService = mockk<KeyService>()
+        val prizeEngine = mockk<PrizeEngine>()
+        val storage = mockk<StorageService>(relaxed = true)
+        coEvery { storage.getCooldown(any(), any()) } returns null
+        coEvery { storage.countOpens(any(), any()) } returns 0
+        coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
+        coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
+        prizeEngine.selection()
+        stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
+        return OpeningPipeline(keyService, prizeEngine, pityTracker, storage, FakeDispatcher(), CrateEligibilityService())
+    }
 
     private fun testCrate(
         prize: Prize = defaultPrize(),

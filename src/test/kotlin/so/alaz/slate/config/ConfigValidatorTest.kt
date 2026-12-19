@@ -428,6 +428,67 @@ class ConfigValidatorTest {
     }
 
     @Test
+    fun `pity on a tiered crate whose guaranteed tier has rewards passes`() {
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), tieredPityCrate(guaranteedTier = "rare"))
+
+        assertTrue(result.isValid, result.errors.toString())
+    }
+
+    @Test
+    fun `pity on a flat crate is rejected with the fix`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("pity.enabled", true)
+        yaml.set("pity.opensRequired", 10)
+        yaml.set("pity.guaranteedTier", "rare")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath.startsWith("pity") }
+        assertEquals("pity.enabled", error.keyPath)
+        assertTrue(error.message.contains("set selection.structure to tiers"), error.message)
+        assertTrue(error.message.contains("set pity.enabled to false"), error.message)
+    }
+
+    @Test
+    fun `disabled pity on a flat crate passes`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("pity.enabled", false)
+        yaml.set("pity.guaranteedTier", "rare")
+
+        assertTrue(validator.validate(createTempFile(suffix = ".yml").toFile(), yaml).isValid)
+    }
+
+    @Test
+    fun `a guaranteed tier with no rewards is rejected with the tiers that have rewards`() {
+        val yaml = tieredPityCrate(guaranteedTier = "legendary")
+        yaml.set("tiers.legendary.weight", 1)
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        val error = result.errors.single { it.keyPath == "pity.guaranteedTier" }
+        assertEquals(
+            "pity.guaranteedTier 'legendary' has no rewards; add a reward with tier: legendary, or set it to one of common, rare",
+            error.message,
+        )
+    }
+
+    @Test
+    fun `a guaranteed tier that is not a tier, or is not set, is rejected with the fix`() {
+        val unknown = validator.validate(createTempFile(suffix = ".yml").toFile(), tieredPityCrate(guaranteedTier = "mythic"))
+        assertEquals(
+            "pity.guaranteedTier 'mythic' is not a tier of this crate; set it to one of common, rare, " +
+                "or add 'mythic' under tiers with at least one reward",
+            unknown.errors.single { it.keyPath == "pity.guaranteedTier" }.message,
+        )
+
+        val unset = validator.validate(createTempFile(suffix = ".yml").toFile(), tieredPityCrate(guaranteedTier = null))
+        assertEquals(
+            "pity.guaranteedTier is required when pity is enabled; set it to one of common, rare",
+            unset.errors.single { it.keyPath == "pity.guaranteedTier" }.message,
+        )
+    }
+
+    @Test
     fun `seasonal crate requires valid windows`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
@@ -761,6 +822,26 @@ class ConfigValidatorTest {
         yaml.set("database.name", "slate")
         yaml.set("database.user", "slate")
         yaml.set("database.password", "")
+        return yaml
+    }
+
+    private fun tieredPityCrate(guaranteedTier: String?): YamlConfiguration {
+        val yaml = YamlConfiguration()
+        yaml.set("name", "Demo")
+        yaml.set("selection.mode", "weighted")
+        yaml.set("selection.structure", "tiers")
+        yaml.set("key.material", "TRIPWIRE_HOOK")
+        yaml.set("tiers.common.weight", 90)
+        yaml.set("tiers.rare.weight", 10)
+        yaml.set("prizes.p1.weight", 1)
+        yaml.set("prizes.p1.tier", "common")
+        yaml.set("prizes.p1.messages", listOf("ok"))
+        yaml.set("prizes.p2.weight", 1)
+        yaml.set("prizes.p2.tier", "rare")
+        yaml.set("prizes.p2.messages", listOf("ok"))
+        yaml.set("pity.enabled", true)
+        yaml.set("pity.opensRequired", 10)
+        yaml.set("pity.guaranteedTier", guaranteedTier)
         return yaml
     }
 

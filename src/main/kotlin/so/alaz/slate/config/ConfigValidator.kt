@@ -210,6 +210,7 @@ class ConfigValidator {
                 }
             }
         }
+        validatePity(file, config, structure, tierIds, prizeKeys, errors)
 
         val keyMaterial = config.getString("key.material")
         if (keyMaterial.isNullOrBlank() || Material.matchMaterial(keyMaterial) == null) {
@@ -233,6 +234,52 @@ class ConfigValidator {
         }
 
         return ValidationResult(errors, warnings)
+    }
+
+    /**
+     * Rejects enabled pity on a crate whose selection.structure is flat, and enabled pity on a tiered crate whose
+     * pity.guaranteedTier is not a declared tier with at least one reward. Each error message ends with the fix.
+     */
+    private fun validatePity(
+        file: File,
+        config: YamlConfiguration,
+        structure: SelectionStructure?,
+        tierIds: Set<String>,
+        prizeKeys: Set<String>,
+        errors: MutableList<ValidationError>,
+    ) {
+        if (!config.getBoolean("pity.enabled", false)) return
+        when (structure) {
+            SelectionStructure.FLAT -> errors += ValidationError(
+                file.path,
+                "pity.enabled",
+                "pity needs tiers and this crate's selection.structure is flat; " +
+                    "set selection.structure to tiers and give pity.guaranteedTier, or set pity.enabled to false",
+            )
+
+            SelectionStructure.TIERS -> {
+                val guaranteedTier = config.getString("pity.guaranteedTier")?.trim().orEmpty()
+                val tiersWithRewards = prizeKeys
+                    .mapNotNull { config.getString("prizes.$it.tier") }
+                    .filter { it in tierIds }
+                    .toSortedSet()
+                if (guaranteedTier in tiersWithRewards) return
+                val choices = if (tiersWithRewards.isEmpty()) "a tier with rewards" else "one of ${tiersWithRewards.joinToString(", ")}"
+                val message = when {
+                    guaranteedTier.isBlank() ->
+                        "pity.guaranteedTier is required when pity is enabled; set it to $choices"
+                    guaranteedTier !in tierIds ->
+                        "pity.guaranteedTier '$guaranteedTier' is not a tier of this crate; set it to $choices, " +
+                            "or add '$guaranteedTier' under tiers with at least one reward"
+                    else ->
+                        "pity.guaranteedTier '$guaranteedTier' has no rewards; add a reward with tier: $guaranteedTier, " +
+                            "or set it to $choices"
+                }
+                errors += ValidationError(file.path, "pity.guaranteedTier", message)
+            }
+
+            null -> Unit
+        }
     }
 
     private fun validateRootConfig(
