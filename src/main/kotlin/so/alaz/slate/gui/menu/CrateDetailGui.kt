@@ -248,7 +248,8 @@ class CrateDetailGui(
                     val openService = SlateAPI.openService() ?: return
                     val scope = SlateAPI.pluginScope() ?: return
                     scope.launch {
-                        openService.openById(context.player, crate.id, 1)
+                        val result = openService.openById(context.player, crate.id, 1)
+                        CommandMessages.reportAlreadyOpening(context.player, result)
                     }
                 } else {
                     GuiSounds.denied(context.player)

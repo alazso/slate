@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The message `messages.chat.open.failed_reasons.already_opening`, the reason `/slate open`, the open buttons of the crate menus and a crate click give when the player is already opening that crate, and `FailureReason.ALREADY_OPENING`, so a `when` over `FailureReason` without an `else` branch no longer covers every value.
+
 ### Changed
 
+- An open of a crate while the same player's opening of that crate is still running is refused with `messages.chat.open.failed_reasons.already_opening`, and uses no key and charges nothing, instead of waiting and running after it.
+- A right-click on a crate anchor or with a key in hand opens the crate only when the player made no such click on the same crate in the 500 ms before it. A double click or a held right-click opens once and shows one message: the reason the open failed, or else the `already_opening` message.
 - A crate file with `pity.enabled: true` no longer loads when its `selection.structure` is `flat`, or when its `pity.guaranteedTier` is not set or names no tier with a reward. The load error and `/sla crate validate` say how to fix it: set `selection.structure` to `tiers` or `pity.enabled` to `false`, or set `pity.guaranteedTier` to one of the tiers with rewards the message lists.
 
 ### Fixed

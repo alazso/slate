@@ -47,6 +47,7 @@ internal object OpenFailureMessages {
         FailureReason.DELIVERY_FAILED -> MessageKeys.OPEN_FAILED_REASON_DELIVERY_FAILED
         FailureReason.PLAYER_UNAVAILABLE -> MessageKeys.OPEN_FAILED_REASON_PLAYER_UNAVAILABLE
         FailureReason.PAYMENT_FAILED -> MessageKeys.OPEN_FAILED_REASON_PAYMENT_FAILED
+        FailureReason.ALREADY_OPENING -> MessageKeys.OPEN_FAILED_REASON_ALREADY_OPENING
     }
 
     private fun FailureReason.fallbackText(): String = when (this) {
@@ -66,6 +67,7 @@ internal object OpenFailureMessages {
         FailureReason.DELIVERY_FAILED -> "The reward could not be delivered. It has been queued for recovery."
         FailureReason.PLAYER_UNAVAILABLE -> "The player is no longer available."
         FailureReason.PAYMENT_FAILED -> "The payment for this crate did not go through, so it was not opened. Staff have been told if anything was taken."
+        FailureReason.ALREADY_OPENING -> "You are already opening this crate. Wait for it to finish."
     }
 
     private fun OpeningResult.Failure.fallbackText(): String =

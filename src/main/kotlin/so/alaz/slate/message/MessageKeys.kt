@@ -29,6 +29,7 @@ object MessageKeys {
     const val OPEN_FAILED_REASON_INSUFFICIENT_KEYS = "messages.chat.open.failed_reasons.insufficient_keys"
     const val OPEN_FAILED_REASON_PLAYER_UNAVAILABLE = "messages.chat.open.failed_reasons.player_unavailable"
     const val OPEN_FAILED_REASON_PAYMENT_FAILED = "messages.chat.open.failed_reasons.payment_failed"
+    const val OPEN_FAILED_REASON_ALREADY_OPENING = "messages.chat.open.failed_reasons.already_opening"
 
     const val CLAIM_PROCESSING = "messages.chat.claim.processing"
     const val CLAIM_RESULT = "messages.chat.claim.result"

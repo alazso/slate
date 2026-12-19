@@ -5,9 +5,9 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.bukkit.Material
 import org.bukkit.entity.Player
@@ -27,37 +27,75 @@ import so.alaz.taffy.platform.EntityUnavailableException
 
 class OpenServiceTest {
     @Test
-    fun `openById serializes concurrent opens per player and crate`() = runTest {
+    fun `a second open of a player and a crate while one runs is rejected without running`() = runTest {
         val crateManager = mockk<CrateManager>()
-        val keyService = mockk<KeyService>()
         val openingPipeline = mockk<OpeningPipeline>()
-        val service = OpenService(crateManager, keyService, openingPipeline)
+        val service = OpenService(crateManager, mockk<KeyService>(), openingPipeline)
         val player = mockk<Player>(relaxed = true)
         val crate = testCrate()
         val playerId = UUID.randomUUID()
-
-        val inFlight = AtomicInteger(0)
-        val maxInFlight = AtomicInteger(0)
+        val release = CompletableDeferred<Unit>()
+        val executed = AtomicInteger(0)
 
         io.mockk.every { player.uniqueId } returns playerId
         io.mockk.every { crateManager.byId(crate.id) } returns crate
         coEvery { openingPipeline.isCooldownActive(playerId, crate, any()) } returns false
         coEvery { openingPipeline.setCooldownNow(playerId, crate) } returns Unit
         coEvery { openingPipeline.execute(player, crate, any(), any(), any(), any()) } coAnswers {
-            val now = inFlight.incrementAndGet()
-            maxInFlight.updateAndGet { current -> maxOf(current, now) }
-            delay(50)
-            inFlight.decrementAndGet()
+            executed.incrementAndGet()
+            release.await()
             OpeningResult.Success("p1")
         }
 
-        val results = listOf(
-            async { service.openById(player, crate.id, 1) },
-            async { service.openById(player, crate.id, 1) },
-        ).awaitAll()
+        val first = async { service.openFromInteraction(player, crate, null) }
+        testScheduler.runCurrent()
 
-        assertEquals(1, maxInFlight.get())
-        assertTrue(results.all { it is OpenBatchResult.Executed && it.opened == 1 })
+        assertEquals(
+            OpeningResult.Failure(FailureReason.ALREADY_OPENING),
+            service.openFromInteraction(player, crate, null),
+        )
+        val command = service.openById(player, crate.id, 3) as OpenBatchResult.Executed
+        assertEquals(0, command.opened)
+        assertEquals(3, command.attempted)
+        assertEquals(OpeningResult.Failure(FailureReason.ALREADY_OPENING), command.failure)
+        assertEquals(1, executed.get())
+        coVerify(exactly = 0) { openingPipeline.isCooldownActive(any(), any(), any()) }
+
+        release.complete(Unit)
+        assertEquals(OpeningResult.Success("p1"), first.await())
+        assertEquals(OpeningResult.Success("p1"), service.openFromInteraction(player, crate, null))
+        assertEquals(2, executed.get())
+    }
+
+    @Test
+    fun `opens of other players or other crates run beside a running one`() = runTest {
+        val openingPipeline = mockk<OpeningPipeline>()
+        val service = OpenService(mockk<CrateManager>(), mockk<KeyService>(), openingPipeline)
+        val crate = testCrate()
+        val otherCrate = testCrate().copy(id = "other")
+        val player = mockk<Player>(relaxed = true)
+        val otherPlayer = mockk<Player>(relaxed = true)
+        val release = CompletableDeferred<Unit>()
+        val inFlight = AtomicInteger(0)
+
+        io.mockk.every { player.uniqueId } returns UUID.randomUUID()
+        io.mockk.every { otherPlayer.uniqueId } returns UUID.randomUUID()
+        coEvery { openingPipeline.execute(any(), any(), any(), any(), any(), any()) } coAnswers {
+            inFlight.incrementAndGet()
+            release.await()
+            OpeningResult.Success("p1")
+        }
+
+        val opens = listOf(
+            async { service.openFromInteraction(player, crate, null) },
+            async { service.openFromInteraction(player, otherCrate, null) },
+            async { service.openFromInteraction(otherPlayer, crate, null) },
+        )
+        testScheduler.runCurrent()
+        assertEquals(3, inFlight.get())
+
+        release.complete(Unit)
+        assertTrue(opens.awaitAll().all { it == OpeningResult.Success("p1") })
     }
 
     @Test

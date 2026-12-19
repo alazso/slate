@@ -1028,4 +1028,10 @@ enum class FailureReason {
      * the one that failed were given back.
      */
     PAYMENT_FAILED,
+
+    /**
+     * An opening of the same player and crate was running, so this one did not start: no key was consumed and no
+     * currency was charged.
+     */
+    ALREADY_OPENING,
 }

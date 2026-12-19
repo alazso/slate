@@ -3,8 +3,6 @@ package so.alaz.slate.opening
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -16,10 +14,11 @@ import so.alaz.slate.key.KeyType
 import so.alaz.taffy.platform.EntityUnavailableException
 
 /**
- * Opens crates for players, one opening of a player and a crate at a time. The eligibility checks, the physical key
- * work and the events of an opening run on the player's thread. When that thread takes no task, because the player is
- * offline, has left and rejoined, or Slate is disabling, a call returns a failure with
- * [FailureReason.PLAYER_UNAVAILABLE] and throws nothing.
+ * Opens crates for players, one opening of a player and a crate at a time: an open of a player and a crate while one
+ * of the same player and crate runs returns a failure with [FailureReason.ALREADY_OPENING], having consumed no key and
+ * charged no currency. The eligibility checks, the physical key work and the events of an opening run on the player's
+ * thread. When that thread takes no task, because the player is offline, has left and rejoined, or Slate is disabling,
+ * a call returns a failure with [FailureReason.PLAYER_UNAVAILABLE] and throws nothing.
  */
 class OpenService(
     private val crateManager: CrateManager,
@@ -93,18 +92,29 @@ class OpenService(
      */
     suspend fun openById(player: Player, crateId: String, amount: Int): OpenBatchResult {
         val crate = crateManager.byId(crateId) ?: return OpenBatchResult.MissingCrate(crateId)
-        return withOpenLock(player.uniqueId, crate.id) {
-            if (openingPipeline.isCooldownActive(player.uniqueId, crate)) {
-                return@withOpenLock OpenBatchResult.Executed(
+        val attempts = amount.coerceAtLeast(1)
+        return exclusively(
+            player.uniqueId,
+            crate.id,
+            rejected = {
+                OpenBatchResult.Executed(
                     crateId = crate.id,
                     opened = 0,
-                    attempted = amount.coerceAtLeast(1),
+                    attempted = attempts,
+                    failure = OpeningResult.Failure(FailureReason.ALREADY_OPENING),
+                )
+            },
+        ) {
+            if (openingPipeline.isCooldownActive(player.uniqueId, crate)) {
+                return@exclusively OpenBatchResult.Executed(
+                    crateId = crate.id,
+                    opened = 0,
+                    attempted = attempts,
                     failure = OpeningResult.Failure(FailureReason.ON_COOLDOWN),
                 )
             }
             var opened = 0
             var failure: OpeningResult.Failure? = null
-            val attempts = amount.coerceAtLeast(1)
             val batchId = UUID.randomUUID()
             try {
                 for (i in 0 until attempts) {
@@ -145,7 +155,11 @@ class OpenService(
         } else {
             KeyType.Virtual
         }
-        return withOpenLock(player.uniqueId, crate.id) {
+        return exclusively(
+            player.uniqueId,
+            crate.id,
+            rejected = { OpeningResult.Failure(FailureReason.ALREADY_OPENING) },
+        ) {
             val requestId = "interact:${player.uniqueId}:${crate.id}:${System.nanoTime()}"
             executeOrUnavailable(player, crate, keyType, requestId = requestId)
         }
@@ -165,21 +179,28 @@ class OpenService(
             OpeningResult.Failure(FailureReason.PLAYER_UNAVAILABLE)
         }
 
-    private suspend fun <T> withOpenLock(playerId: UUID, crateId: String, block: suspend () -> T): T {
+    /**
+     * Runs [block] unless an opening of [playerId] and [crateId] is running, and returns [rejected] without running
+     * [block] otherwise.
+     */
+    private suspend fun <T> exclusively(
+        playerId: UUID,
+        crateId: String,
+        rejected: () -> T,
+        block: suspend () -> T,
+    ): T {
         val key = OpenKey(playerId, crateId)
-        val mutex = locks.computeIfAbsent(key) { Mutex() }
+        if (!running.add(key)) return rejected()
         return try {
-            mutex.withLock { block() }
+            block()
         } finally {
-            if (!mutex.isLocked) {
-                locks.remove(key, mutex)
-            }
+            running.remove(key)
         }
     }
 
     private data class OpenKey(val playerId: UUID, val crateId: String)
 
-    private val locks = ConcurrentHashMap<OpenKey, Mutex>()
+    private val running: MutableSet<OpenKey> = ConcurrentHashMap.newKeySet()
 }
 
 sealed class OpenBatchResult {

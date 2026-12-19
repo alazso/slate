@@ -126,6 +126,7 @@ messages:
         delivery_failed: "<yellow>The reward could not be delivered. It has been queued for recovery.</yellow>"
         player_unavailable: "<yellow>The player is no longer available. No key was used.</yellow>"
         payment_failed: "<yellow>The payment for this crate did not go through, so it was not opened. Staff have been told if anything was taken.</yellow>"
+        already_opening: "<yellow>You are already opening this crate. Wait for it to finish.</yellow>"
 
     claim:
       processing: "<gray>Checking your pending rewards...</gray>"
