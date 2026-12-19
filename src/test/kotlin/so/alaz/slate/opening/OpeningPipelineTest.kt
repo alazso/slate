@@ -435,7 +435,7 @@ class OpeningPipelineTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id, PendingParts(commands = listOf(0))) }
-        coVerify(exactly = 0) { storage.logOpen(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
         assertEquals(1, pipeline.completedOpenings())
         assertEquals(listOf("opening"), reported.map { it.first })
         assertEquals("Command delivery failed for 'invalid %player%'", reported.single().second.message)
@@ -536,7 +536,7 @@ class OpeningPipelineTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id, PendingParts(items = mapOf(0 to 1))) }
-        coVerify(exactly = 0) { storage.logOpen(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
         io.mockk.verify(exactly = 1) { inventory.addItem(*anyVararg()) }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "reward TestPlayer") }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -618,6 +618,50 @@ class OpeningPipelineTest {
     }
 
     @Test
+    fun `openings whose prize is kept pending for a full inventory count toward max pulls`() = runTest {
+        val crate = testCrate(prize = itemPrize()).copy(maxPulls = 2)
+        val prize = crate.prizes.single()
+        val playerId = player.uniqueId
+        val storage = mockk<StorageService>(relaxed = true)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher()) {}
+        val debits = java.util.concurrent.atomic.AtomicInteger()
+        val receipts = stubReceipts(storage) { debits.incrementAndGet() }
+        val logged = CopyOnWriteArrayList<String>()
+        coEvery { storage.logOpen(playerId, crate.id, any(), any(), any()) } answers { logged += thirdArg<String>() }
+        coEvery { storage.countOpens(playerId, crate.id) } answers { logged.size }
+        fillInventory()
+
+        val opened = mutableListOf<OpenOperation>()
+        val results = List(3) {
+            val before = receipts.keys.toSet()
+            pipeline.execute(player, crate, KeyType.Virtual).also {
+                opened += receipts.filterKeys { id -> id !in before }.values.single()
+            }
+        }
+
+        assertEquals(
+            listOf(
+                OpeningResult.Failure(FailureReason.DELIVERY_FAILED),
+                OpeningResult.Failure(FailureReason.DELIVERY_FAILED),
+                OpeningResult.Failure(FailureReason.MAX_PULLS_REACHED),
+            ),
+            results,
+        )
+        assertEquals(2, debits.get())
+        assertEquals(listOf(prize.id, prize.id), logged.toList())
+        coVerify(exactly = 2) { storage.addPendingPrize(playerId, crate.id, prize.id, PendingParts(items = mapOf(0 to 1))) }
+        assertEquals(2L, pipeline.completedOpenings())
+        assertEquals(
+            listOf(listOf(0), listOf(1), listOf(2)),
+            opened.map { receipt -> receipt.limitReservations.map { it.used } },
+        )
+        assertEquals(
+            listOf(OpenOperationState.RECOVERABLE, OpenOperationState.RECOVERABLE, OpenOperationState.FAILED),
+            opened.map { receipts.getValue(it.operationId).state },
+        )
+    }
+
+    @Test
     fun `items whose adding to the inventory throws stay attempted, are not queued and the commands still run`() = runTest {
         val crate = testCrate(prize = itemPrize().copy(commands = listOf("reward %player%")))
         val storage = mockk<StorageService>(relaxed = true)
@@ -629,7 +673,7 @@ class OpeningPipelineTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_INCOMPLETE), result)
         coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { storage.logOpen(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "reward TestPlayer") }
         assertEquals(
             listOf(
@@ -674,7 +718,7 @@ class OpeningPipelineTest {
         assertEquals(mapOf(Material.DIAMOND to 64, Material.EMERALD to 94), slots.given)
         assertEquals(listOf(PendingParts(items = mapOf(1 to 34))), written.toList())
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "reward TestPlayer") }
-        coVerify(exactly = 0) { storage.logOpen(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
         assertEquals(
             listOf(
                 DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.CONFIRMED, "item 1: DIAMOND x64"),
@@ -1097,7 +1141,7 @@ class OpeningPipelineTest {
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id, PendingParts(items = mapOf(0 to 1))) }
         coVerify(exactly = 1) { storage.updateOpenOperation(any(), OpenOperationState.RECOVERABLE, prize.id, "inventory full; currency grants not paid") }
-        coVerify(exactly = 0) { storage.logOpen(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
         assertEquals(
             listOf(
                 DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.PENDING, "item 1: DIAMOND x1"),
@@ -1174,7 +1218,7 @@ class OpeningPipelineTest {
 
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, crate.id, prize.id, PendingParts(items = mapOf(0 to null))) }
         coVerify { storage.updateOpenOperation(any(), OpenOperationState.RECOVERABLE, prize.id, any()) }
-        coVerify(exactly = 0) { storage.logOpen(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
     }
 

@@ -334,6 +334,10 @@ class OpeningPipeline(
                 if (remaining != null) {
                     storageService.addPendingPrize(player.uniqueId, crate.id, prize.id, remaining)
                 }
+                // The open_log row counts this opening toward max-pulls, as for a delivered prize.
+                afterConsume(operation.operationId, "log the opening of crate ${crate.id} for ${player.name}") {
+                    storageService.logOpen(player.uniqueId, crate.id, prize.id, prize.name, keyType)
+                }
                 storageService.updateOpenOperation(
                     operation.operationId,
                     OpenOperationState.RECOVERABLE,
