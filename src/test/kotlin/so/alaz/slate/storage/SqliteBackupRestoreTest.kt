@@ -94,7 +94,7 @@ class SqliteBackupRestoreTest {
             storage.setVirtualKeys(ALEX, "alpha", 2)
             pity.increment(ALEX, "alpha")
             storage.upsertCrateAnchor("beta", "minecraft:overworld", 5, 64, 5)
-            storage.addPendingPrize(ALEX, "alpha", "diamond_pack")
+            storage.addPendingPrize(ALEX, "alpha", "diamond_pack", null)
 
             val result = AdminActions.restore(storage, copy, anchors, null)
 

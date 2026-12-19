@@ -26,6 +26,7 @@ object MessageKeys {
     const val OPEN_FAILED_REASON_INSUFFICIENT_CURRENCY = "messages.chat.open.failed_reasons.insufficient_currency"
     const val OPEN_FAILED_REASON_CANCELLED_BY_EVENT = "messages.chat.open.failed_reasons.cancelled_by_event"
     const val OPEN_FAILED_REASON_DELIVERY_FAILED = "messages.chat.open.failed_reasons.delivery_failed"
+    const val OPEN_FAILED_REASON_DELIVERY_INCOMPLETE = "messages.chat.open.failed_reasons.delivery_incomplete"
     const val OPEN_FAILED_REASON_INSUFFICIENT_KEYS = "messages.chat.open.failed_reasons.insufficient_keys"
     const val OPEN_FAILED_REASON_PLAYER_UNAVAILABLE = "messages.chat.open.failed_reasons.player_unavailable"
     const val OPEN_FAILED_REASON_PAYMENT_FAILED = "messages.chat.open.failed_reasons.payment_failed"

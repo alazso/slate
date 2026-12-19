@@ -37,14 +37,13 @@ import so.alaz.slate.storage.LimitReservation
 import so.alaz.slate.storage.OpenOperationCreate
 import so.alaz.slate.storage.OpenOperationState
 import so.alaz.slate.storage.OpenReceiptUpdate
+import so.alaz.slate.storage.PendingParts
 import so.alaz.slate.storage.StorageService
-import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.hooks.EconomyProvider
 import so.alaz.taffy.hooks.EconomyResult
 import so.alaz.taffy.platform.Dispatcher
 import so.alaz.taffy.platform.EntityUnavailableException
-import so.alaz.taffy.platform.InventoryFit
 import so.alaz.taffy.platform.TaskGate
 
 /**
@@ -327,32 +326,30 @@ class OpeningPipeline(
                 storageService.updateOpenReceipt(operation.operationId, OpenReceiptUpdate(deliverySteps = delivery.steps()))
             }
         }
-        val deliveryFailure = runCatching { deliverPrize(session, operation.operationId, delivery) }.exceptionOrNull()
-        if (deliveryFailure != null) {
-            // The key is consumed, so the pending prize is recorded also when the opening was cancelled.
+        deliverPrize(session, operation.operationId, delivery)
+        if (!delivery.allConfirmed()) {
+            // The key is consumed, so what is left of the prize is recorded also when the opening was cancelled.
+            val remaining = delivery.pendingParts()
             withContext(NonCancellable) {
-                storageService.addPendingPrize(player.uniqueId, crate.id, prize.id)
-                delivery.queuedPending()
-                val queued = "prize '${prize.id}' of crate '${crate.id}' to ${player.name}; queued pending"
-                when (deliveryFailure) {
-                    is InventoryFullException -> LogUtil.warn("Inventory full while delivering $queued")
-                    is EntityUnavailableException -> LogUtil.warn("Player thread unavailable while delivering $queued")
-                    is CancellationException -> LogUtil.warn("Delivery cancelled for $queued")
-                    else -> LogUtil.error("opening", "Failed to deliver $queued", deliveryFailure)
+                if (remaining != null) {
+                    storageService.addPendingPrize(player.uniqueId, crate.id, prize.id, remaining)
                 }
                 storageService.updateOpenOperation(
                     operation.operationId,
                     OpenOperationState.RECOVERABLE,
                     prizeId = prize.id,
-                    errorMessage = deliveryFailure.message,
+                    errorMessage = delivery.problems(),
                 )
                 afterConsume(operation.operationId, "record the delivery steps of prize ${prize.id}") {
                     storageService.updateOpenReceipt(operation.operationId, OpenReceiptUpdate(deliverySteps = delivery.steps()))
                 }
-                storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.RECOVERABLE, "delivery failed, queued pending")
+                val step = if (remaining != null) "delivery incomplete, rest queued pending" else "delivery incomplete"
+                storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.RECOVERABLE, step)
             }
             completed.increment()
-            return OpeningResult.Failure(FailureReason.DELIVERY_FAILED)
+            return OpeningResult.Failure(
+                if (remaining != null) FailureReason.DELIVERY_FAILED else FailureReason.DELIVERY_INCOMPLETE,
+            )
         }
 
         // The prize was given, so the opening is recorded as delivered also when it was cancelled meanwhile.
@@ -905,76 +902,143 @@ class OpeningPipeline(
     }
 
     /**
-     * Gives the items, runs the commands and sends the messages of the selected prize on the player's thread, a step
-     * skipped for a prize that has none of them, then deposits its currency grants once, without being cancellable.
-     * The player's step gives no item and runs no command unless every item stack of the prize fits in the player's
-     * inventory. Each step done is confirmed in [delivery], and each grant not paid is failed there.
+     * Delivers the selected prize of [session] in the order of its plan in [delivery]: its items on the player's
+     * thread, then its currency grants once on the economy's thread without being cancellable, then its messages and
+     * its reward commands on the player's thread. Each step ends in [delivery] as:
+     * - an item: confirmed as far as it fits in the inventory, with only its leftover pending; pending in full when it
+     *   cannot be built; attempted, and never queued, when adding it to the inventory throws;
+     * - a grant: confirmed, or failed and logged for staff to pay by hand, since a claim pays no grant;
+     * - the messages: confirmed, or failed, since a claim sends none;
+     * - the commands: run in order up to the first that does not run, which is pending with every command after it. A
+     *   command that throws stays attempted and is never run again, since it may have taken effect.
      *
-     * The grants are deposited also when the player's step fails, whatever the reason: the player's thread took no
-     * task ([EntityUnavailableException]), the opening was cancelled before the step ran ([CancellationException]), the
-     * item stacks do not all fit ([InventoryFullException]), a reward command failed or a prize item is invalid. The
-     * prize is then kept pending, and claiming it gives its items and runs its commands only, so its grants are paid
-     * here or not at all. The player's step failure is rethrown after the deposits. When a deposit fails, its failure is
-     * thrown instead, with the player's step failure added to it as suppressed.
+     * When the player's thread takes no task, or the opening is cancelled before a player step starts, the items or
+     * commands of that step are pending and its messages failed. A step that succeeded is never queued again.
      */
     private suspend fun deliverPrize(session: OpeningSession, operationId: String, delivery: DeliveryLog) {
         val prize = requireNotNull(session.selectedPrize) { "Prize must be selected before delivery" }
-        val playerStepFailure = if (prize.items.isEmpty() && prize.commands.isEmpty() && prize.messages.isEmpty()) {
-            null
-        } else {
-            runCatching { deliverOnPlayerThread(session, prize, delivery) }.exceptionOrNull()
+        val player = session.player
+        val where = "prize '${prize.id}' of crate '${session.crate.id}' to ${player.name}"
+        if (prize.items.isNotEmpty()) {
+            val owed = prize.items.indices.associateWith<Int, Int?> { null }
+            runCatching { dispatcher.runForPlayer(player) { PrizeDelivery.giveItems(player, prize, owed) } }
+                .onSuccess { outcomes -> outcomes.forEach { (index, outcome) -> settleItem(delivery, where, index, outcome) } }
+                .onFailure { failure ->
+                    delivery.itemsNotGiven("items not given: ${notRunReason(failure)}")
+                    logNotRun(failure, "the items of $where")
+                }
         }
-        try {
-            withContext(NonCancellable) { depositGrants(session, prize, operationId, delivery) }
-        } catch (grantFailure: Throwable) {
-            playerStepFailure?.let(grantFailure::addSuppressed)
-            throw grantFailure
-        }
-        if (playerStepFailure != null) {
-            throw playerStepFailure
+        withContext(NonCancellable) { depositGrants(session, prize, operationId, delivery) }
+        if (prize.messages.isEmpty() && prize.commands.isEmpty()) return
+        runCatching {
+            dispatcher.runForPlayer(player) {
+                val messageFailure = if (prize.messages.isEmpty()) null else runCatching { sendMessages(session, prize) }.exceptionOrNull()
+                messageFailure to PrizeDelivery.runCommands(player, prize, prize.commands.indices.toList())
+            }
+        }.onSuccess { (messageFailure, outcomes) ->
+            if (messageFailure == null) {
+                delivery.messagesSent()
+            } else {
+                delivery.messagesNotSent("messages not sent")
+                LogUtil.error("opening", "Could not send the messages of $where", messageFailure)
+            }
+            settleCommands(delivery, where, prize, outcomes)
+        }.onFailure { failure ->
+            delivery.messagesNotSent("messages not sent: ${notRunReason(failure)}")
+            delivery.commandsNotRun(from = 0)
+            logNotRun(failure, "the messages and commands of $where")
         }
     }
 
-    private suspend fun deliverOnPlayerThread(session: OpeningSession, prize: Prize, delivery: DeliveryLog) {
-        dispatcher.runForPlayer(session.player) {
-            val rewardStacks = prize.items.flatMap { prizeItem ->
-                ItemUtil.expandPrizeItem(prizeItem, prize.id)
-            }
-            if (rewardStacks.isNotEmpty()) {
-                val inventory = session.player.inventory
-                if (!InventoryFit.fits(inventory.storageContents, inventory.maxStackSize, rewardStacks)) {
-                    throw InventoryFullException(prize.id)
-                }
-                val overflow = inventory.addItem(*rewardStacks.toTypedArray())
-                if (overflow.isNotEmpty()) {
-                    throw InventoryFullException(prize.id)
+    private fun settleItem(delivery: DeliveryLog, where: String, index: Int, outcome: ItemOutcome) {
+        when (outcome) {
+            is ItemOutcome.Placed -> {
+                delivery.itemPlaced(index, outcome.given, outcome.left)
+                if (outcome.left > 0) {
+                    LogUtil.warn("Inventory full while delivering $where; ${outcome.left} of item ${index + 1} queued pending")
                 }
             }
-            delivery.confirmItems()
-            prize.commands.forEachIndexed { index, cmd ->
-                val prepared = cmd.replace("%player%", session.player.name)
-                val ok = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), prepared)
-                if (!ok) {
-                    throw IllegalStateException("Command delivery failed for '$cmd'")
+
+            is ItemOutcome.Invalid -> {
+                delivery.itemNotGiven(index, "item ${index + 1} invalid")
+                LogUtil.error("opening", "Could not build item ${index + 1} of $where; queued pending", outcome.failure)
+            }
+
+            is ItemOutcome.Unknown -> {
+                delivery.problem("item ${index + 1} outcome unknown")
+                LogUtil.error(
+                    "opening",
+                    "Adding item ${index + 1} of $where to the inventory failed, so how much of it was given is not " +
+                        "known; it is not queued pending. Check the inventory of the player",
+                    outcome.failure,
+                )
+            }
+        }
+    }
+
+    /** Settles the reward commands of [prize] from [outcomes], those that started in order, in [delivery]. */
+    private fun settleCommands(delivery: DeliveryLog, where: String, prize: Prize, outcomes: List<CommandOutcome>) {
+        outcomes.forEachIndexed { index, outcome ->
+            val command = prize.commands[index]
+            when (outcome) {
+                CommandOutcome.Ran -> delivery.commandRan(index)
+
+                CommandOutcome.NotRun -> LogUtil.error(
+                    "opening",
+                    "Reward command ${index + 1} of $where did not run; it and the commands after it are queued pending",
+                    IllegalStateException("Command delivery failed for '$command'"),
+                )
+
+                is CommandOutcome.Unknown -> {
+                    delivery.problem("command ${index + 1} outcome unknown")
+                    LogUtil.error(
+                        "opening",
+                        "Reward command ${index + 1} of $where threw, so whether it took effect is not known; it is " +
+                            "not run again",
+                        outcome.failure,
+                    )
                 }
-                delivery.confirmCommand(index)
             }
-            for (message in prize.messages) {
-                val variables = ProbabilityVariableService.crateVariables(session.crate.id) +
-                    ProbabilityVariableService.rewardVariables(session.crate.id, prize.id) +
-                    (prize.tier?.let { ProbabilityVariableService.tierVariables(session.crate.id, it) } ?: emptyMap())
-                val rendered = ProbabilityVariableService.render(message, variables)
-                so.alaz.slate.api.SlateAPI.messages()?.sendTemplate(session.player, rendered)
-            }
-            delivery.confirmMessages()
+        }
+        val stopped = outcomes.lastOrNull()
+        val firstNotStarted = if (stopped is CommandOutcome.NotRun) outcomes.lastIndex else outcomes.size
+        if (firstNotStarted < prize.commands.size) {
+            delivery.commandsNotRun(from = firstNotStarted)
+        }
+    }
+
+    /** Why a player's step of a delivery did not run, from the [failure] that stopped it. */
+    private fun notRunReason(failure: Throwable): String = when (failure) {
+        is EntityUnavailableException -> "player unavailable"
+        is CancellationException -> "opening cancelled"
+        else -> "delivery failed"
+    }
+
+    /** Logs [failure], which kept a player's step of the delivery of [what] from running, as that step is queued. */
+    private fun logNotRun(failure: Throwable, what: String) {
+        when (failure) {
+            is EntityUnavailableException -> LogUtil.warn("Player thread unavailable while delivering $what; queued pending")
+            is CancellationException -> LogUtil.warn("Delivery cancelled for $what; queued pending")
+            else -> LogUtil.error("opening", "Failed to deliver $what; queued pending", failure)
+        }
+    }
+
+    /** Sends the messages of [prize] to the player of [session]. Call on the player's thread. */
+    private fun sendMessages(session: OpeningSession, prize: Prize) {
+        for (message in prize.messages) {
+            val variables = ProbabilityVariableService.crateVariables(session.crate.id) +
+                ProbabilityVariableService.rewardVariables(session.crate.id, prize.id) +
+                (prize.tier?.let { ProbabilityVariableService.tierVariables(session.crate.id, it) } ?: emptyMap())
+            val rendered = ProbabilityVariableService.render(message, variables)
+            so.alaz.slate.api.SlateAPI.messages()?.sendTemplate(session.player, rendered)
         }
     }
 
     /**
      * Deposits the currency grants of [prize] through the Vault economy, in one task on the economy's thread. Every
-     * grant is tried, and each is confirmed or failed in [delivery]. Throws [IllegalStateException] naming the grants
-     * that were not paid, each also logged as an error with the player and the amount, when no economy is registered
-     * with Vault, the economy's thread takes no task or a deposit is not paid.
+     * grant is tried, and each is confirmed or failed in [delivery]. Each grant not paid, because no economy is
+     * registered with Vault, the economy's thread takes no task or the deposit is not paid, is logged as an error with
+     * the player and the amount, and the grants not paid are reported together.
      */
     private suspend fun depositGrants(session: OpeningSession, prize: Prize, operationId: String, delivery: DeliveryLog) {
         val grants = prize.grants.filterIsInstance<PrizeGrant.CurrencyGrant>()
@@ -992,9 +1056,11 @@ class OpeningPipeline(
                 grants.map { it to "the economy's thread took no task" }
             }
         }
-        grants.forEachIndexed { index, grant -> delivery.settleGrant(index, paid = unpaid.none { it.first === grant }) }
+        grants.forEachIndexed { index, grant -> delivery.grantSettled(index, paid = unpaid.none { it.first === grant }) }
         if (unpaid.isEmpty()) {
-            storageService.appendOpenOperationStep(operationId, OpenOperationState.CREATED, "currency_reward_deposit success count=${grants.size}")
+            afterConsume(operationId, "record the deposit of the grants of prize ${prize.id}") {
+                storageService.appendOpenOperationStep(operationId, OpenOperationState.CREATED, "currency_reward_deposit success count=${grants.size}")
+            }
             return
         }
         val where = "prize ${prize.id} of crate ${session.crate.id}"
@@ -1004,7 +1070,12 @@ class OpeningPipeline(
                     "(${player.uniqueId}): $reason. Pay it by hand",
             )
         }
-        error("Currency reward grants not paid for $where: ${unpaid.joinToString(", ") { it.first.setting }}")
+        delivery.problem("currency grants not paid")
+        LogUtil.error(
+            "opening",
+            "Currency grants of $where were not paid to ${player.name}",
+            IllegalStateException("Currency reward grants not paid for $where: ${unpaid.joinToString(", ") { it.first.setting }}"),
+        )
     }
 
     /** Deposits each of [grants] to [playerId], and gives the ones not paid with the reason. Runs on the economy's thread. */
@@ -1087,52 +1158,124 @@ class OpeningPipeline(
     }
 
     /**
-     * The delivery steps of [prize], in the order the opening runs them: its items, each reward command, its messages
-     * and each currency grant. Each starts [DeliveryStepStatus.ATTEMPTED]. A step is changed on the thread that runs it
-     * and [steps] is read once that thread's task has completed.
+     * The delivery plan of [prize] and how far each step got. The plan runs its items, then each currency grant, then
+     * its messages, then each reward command, and [steps] lists them in that order, each starting
+     * [DeliveryStepStatus.ATTEMPTED]. An item given in part is listed as a confirmed step for what was given and a
+     * pending step for its leftover. May be changed and read from any thread.
      */
-    private class DeliveryLog(prize: Prize) {
-        private val steps = mutableListOf<DeliveryStep>()
-        private val items = if (prize.items.isEmpty()) -1 else add(DeliveryStep.ITEMS, "${prize.items.size} item(s)")
-        private val commands = prize.commands.map { add(DeliveryStep.COMMAND, it) }
-        private val messages = if (prize.messages.isEmpty()) -1 else add(DeliveryStep.MESSAGES, "${prize.messages.size} message(s)")
-        private val grants = prize.grants.filterIsInstance<PrizeGrant.CurrencyGrant>()
-            .map { add(DeliveryStep.CURRENCY_GRANT, it.amount.toPlainString()) }
-        private val playerSteps = listOf(items, messages).filter { it >= 0 } + commands
+    private class DeliveryLog(private val prize: Prize) {
+        private val itemNames = prize.items.mapIndexed { index, item -> "item ${index + 1}: ${PrizeDelivery.describe(item)}" }
+        private val items = MutableList(prize.items.size) { ItemStep(DeliveryStepStatus.ATTEMPTED) }
+        private val grantAmounts = prize.grants.filterIsInstance<PrizeGrant.CurrencyGrant>().map { it.amount.toPlainString() }
+        private val grants = MutableList(grantAmounts.size) { DeliveryStepStatus.ATTEMPTED }
+        private var messages = if (prize.messages.isEmpty()) null else DeliveryStepStatus.ATTEMPTED
+        private val commands = MutableList(prize.commands.size) { DeliveryStepStatus.ATTEMPTED }
+        private val problems = linkedSetOf<String>()
 
         @Synchronized
-        fun steps(): List<DeliveryStep> = steps.toList()
+        fun steps(): List<DeliveryStep> = buildList {
+            items.forEachIndexed { index, item ->
+                val name = itemNames[index]
+                when {
+                    item.given == null -> add(DeliveryStep(DeliveryStep.ITEM, item.status, name))
+                    item.left == 0 -> add(DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.CONFIRMED, "$name x${item.given}"))
+                    item.given == 0 -> add(DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.PENDING, "$name x${item.left}"))
+                    else -> {
+                        add(DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.CONFIRMED, "$name x${item.given}"))
+                        add(DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.PENDING, "$name x${item.left}"))
+                    }
+                }
+            }
+            grants.forEachIndexed { index, status -> add(DeliveryStep(DeliveryStep.CURRENCY_GRANT, status, grantAmounts[index])) }
+            messages?.let { add(DeliveryStep(DeliveryStep.MESSAGES, it, "${prize.messages.size} message(s)")) }
+            commands.forEachIndexed { index, status -> add(DeliveryStep(DeliveryStep.COMMAND, status, prize.commands[index])) }
+        }
 
-        fun confirmItems() = set(items, DeliveryStepStatus.CONFIRMED)
+        /** Whether every step is confirmed. */
+        @Synchronized
+        fun allConfirmed(): Boolean =
+            items.all { it.status == DeliveryStepStatus.CONFIRMED } &&
+                grants.all { it == DeliveryStepStatus.CONFIRMED } &&
+                (messages ?: DeliveryStepStatus.CONFIRMED) == DeliveryStepStatus.CONFIRMED &&
+                commands.all { it == DeliveryStepStatus.CONFIRMED }
 
-        fun confirmCommand(index: Int) = set(commands[index], DeliveryStepStatus.CONFIRMED)
+        /** The items and commands a claim still gives, or null when no step is pending. */
+        @Synchronized
+        fun pendingParts(): PendingParts? {
+            val owedItems = items.withIndex()
+                .filter { (_, item) -> item.status == DeliveryStepStatus.PENDING }
+                .associate { (index, item) -> index to item.left }
+            val owedCommands = commands.indices.filter { commands[it] == DeliveryStepStatus.PENDING }
+            return PendingParts(owedItems, owedCommands).takeUnless { it.isEmpty() }
+        }
 
-        fun confirmMessages() = set(messages, DeliveryStepStatus.CONFIRMED)
+        /** What kept the delivery from completing, for the receipt's error message, or null when nothing did. */
+        @Synchronized
+        fun problems(): String? = problems.takeIf { it.isNotEmpty() }?.joinToString("; ")?.take(MAX_ERROR_MESSAGE)
 
-        fun settleGrant(index: Int, paid: Boolean) =
-            set(grants[index], if (paid) DeliveryStepStatus.CONFIRMED else DeliveryStepStatus.FAILED)
+        @Synchronized
+        fun problem(text: String) {
+            problems += text
+        }
+
+        /** Item [index] went into the inventory [given] times, and [left] of it did not fit and is pending. */
+        @Synchronized
+        fun itemPlaced(index: Int, given: Int, left: Int) {
+            val status = if (left > 0) DeliveryStepStatus.PENDING else DeliveryStepStatus.CONFIRMED
+            items[index] = ItemStep(status, given, left)
+            if (left > 0) problems += "inventory full"
+        }
+
+        /** None of item [index] was given, for [reason], and all of it is pending. */
+        @Synchronized
+        fun itemNotGiven(index: Int, reason: String) {
+            items[index] = ItemStep(DeliveryStepStatus.PENDING)
+            problems += reason
+        }
+
+        /** The items step did not run, for [reason], so every item is pending. */
+        @Synchronized
+        fun itemsNotGiven(reason: String) {
+            items.indices.forEach { items[it] = ItemStep(DeliveryStepStatus.PENDING) }
+            problems += reason
+        }
+
+        @Synchronized
+        fun grantSettled(index: Int, paid: Boolean) {
+            grants[index] = if (paid) DeliveryStepStatus.CONFIRMED else DeliveryStepStatus.FAILED
+        }
+
+        @Synchronized
+        fun messagesSent() {
+            if (messages != null) messages = DeliveryStepStatus.CONFIRMED
+        }
+
+        /** The messages were not sent, for [reason]. A claim sends no message, so they are failed. */
+        @Synchronized
+        fun messagesNotSent(reason: String) {
+            if (messages == null) return
+            messages = DeliveryStepStatus.FAILED
+            problems += reason
+        }
+
+        @Synchronized
+        fun commandRan(index: Int) {
+            commands[index] = DeliveryStepStatus.CONFIRMED
+        }
+
+        /** The commands from [from] on did not run and are pending. */
+        @Synchronized
+        fun commandsNotRun(from: Int) {
+            if (from >= commands.size) return
+            (from until commands.size).forEach { commands[it] = DeliveryStepStatus.PENDING }
+            problems += "commands queued pending"
+        }
 
         /**
-         * Marks the items and commands not confirmed as [DeliveryStepStatus.PENDING], since a claim of the pending prize
-         * gives them, and messages not confirmed as [DeliveryStepStatus.FAILED], since a claim sends none.
+         * One item of the plan: its [status], the number [given] that went into the inventory and the number [left]
+         * that did not, both null until it is given or when how much was given is not known.
          */
-        @Synchronized
-        fun queuedPending() {
-            playerSteps.filter { steps[it].status != DeliveryStepStatus.CONFIRMED }.forEach { index ->
-                val status = if (index == messages) DeliveryStepStatus.FAILED else DeliveryStepStatus.PENDING
-                steps[index] = steps[index].copy(status = status)
-            }
-        }
-
-        private fun add(type: String, detail: String): Int {
-            steps += DeliveryStep(type, DeliveryStepStatus.ATTEMPTED, detail)
-            return steps.lastIndex
-        }
-
-        @Synchronized
-        private fun set(index: Int, status: DeliveryStepStatus) {
-            if (index >= 0) steps[index] = steps[index].copy(status = status)
-        }
+        private data class ItemStep(val status: DeliveryStepStatus, val given: Int? = null, val left: Int? = null)
     }
 
     private fun List<CrateCost.CurrencyCost>.total(): BigDecimal = fold(BigDecimal.ZERO) { sum, cost -> sum + cost.amount }
@@ -1140,6 +1283,9 @@ class OpeningPipeline(
     private companion object {
         /** The longest player name a receipt holds. */
         const val MAX_PLAYER_NAME = 64
+
+        /** The longest error message a receipt holds. */
+        const val MAX_ERROR_MESSAGE = 512
     }
 }
 
@@ -1182,7 +1328,16 @@ enum class FailureReason {
     WORLDGUARD_UNAVAILABLE,
     INSUFFICIENT_CURRENCY,
     CANCELLED_BY_EVENT,
+
+    /** The key was consumed and part of the prize could not be given now; the rest is kept pending for a claim. */
     DELIVERY_FAILED,
+
+    /**
+     * The key was consumed and part of the prize may not have been given, but none of it is kept pending: a currency
+     * grant was not paid, the messages were not sent, or adding an item or running a command failed in a way that
+     * leaves its outcome unknown. Each is logged for staff.
+     */
+    DELIVERY_INCOMPLETE,
 
     /** The player's thread took no task: the player is offline, has left and rejoined, or Slate is disabling. */
     PLAYER_UNAVAILABLE,

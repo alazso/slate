@@ -113,7 +113,7 @@ enum class DeliveryStepStatus {
 }
 
 /**
- * One step of the delivery of a prize: of [type], such as [ITEMS] or [COMMAND], with [detail] naming what it moves.
+ * One step of the delivery of a prize: of [type], such as [ITEM] or [COMMAND], with [detail] naming what it moves.
  */
 data class DeliveryStep(
     val type: String,
@@ -121,8 +121,11 @@ data class DeliveryStep(
     val detail: String? = null,
 ) {
     companion object {
-        /** Gives the item stacks of the prize. */
-        const val ITEMS = "items"
+        /**
+         * Gives one item of the prize. The detail names the item and, once it is given, how many: an item given in part
+         * has a confirmed step for what was given and a pending step for the rest.
+         */
+        const val ITEM = "item"
 
         /** Runs one reward command, whose text is the detail. */
         const val COMMAND = "command"

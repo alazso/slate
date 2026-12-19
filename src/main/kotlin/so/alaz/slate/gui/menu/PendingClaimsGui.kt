@@ -97,7 +97,10 @@ class PendingClaimsGui(
         val crateManager = SlateAPI.crateManager()
         val crate = crateManager?.byId(pendingPrize.crateId)
         val prize = crate?.prizes?.firstOrNull { it.id == pendingPrize.prizeId }
-        val stack = prize?.items?.firstOrNull()
+        val owedItem = pendingPrize.remaining?.items?.keys?.minOrNull()
+            ?.let { prize?.items?.getOrNull(it) }
+            ?: prize?.items?.takeIf { pendingPrize.remaining == null }?.firstOrNull()
+        val stack = owedItem
             ?.let { ItemFactory.visualStackForPrizeItem(it, Material.CHEST) }
             ?: ItemStack(Material.CHEST)
         val placeholders = mapOf(

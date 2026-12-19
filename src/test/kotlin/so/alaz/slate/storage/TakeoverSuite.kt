@@ -108,7 +108,8 @@ abstract class TakeoverSuite {
         withStorage { }
 
         val after = database.rows()
-        assertEquals(before - VERSION_TABLE - OPERATIONS, after - versionTable - BASELINE_TABLE - OPERATIONS)
+        assertEquals(before - VERSION_TABLE - OPERATIONS - PENDING, after - versionTable - BASELINE_TABLE - OPERATIONS - PENDING)
+        assertEquals(before.getValue(PENDING).map { it + "NULL" }, after.getValue(PENDING))
         val receipts = before.getValue(OPERATIONS).map { row ->
             val requestId = row[REQUEST_ID].takeUnless { it == "NULL" } ?: "legacy:${row[0]}"
             row.take(REQUEST_ID) + requestId + row.drop(REQUEST_ID + 1) + List(RECEIPT_COLUMNS) { "NULL" }
@@ -246,6 +247,9 @@ abstract class TakeoverSuite {
 
         /** The number of columns migration 8 adds to [OPERATIONS]. */
         const val RECEIPT_COLUMNS = 12
+
+        /** The pending prizes, to which migration 9 adds the column `remaining`, NULL on every row it finds. */
+        const val PENDING = "pending_prizes"
     }
 
     /** Starts storage on the database, runs [block] and closes the storage. */

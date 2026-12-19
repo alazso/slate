@@ -84,7 +84,7 @@ abstract class StorageServiceSuite {
             storage.setVirtualKeys(playerId, crateId, 9)
             storage.setPityCount(playerId, crateId, 3)
             storage.setCooldown(playerId, crateId, openAt)
-            storage.addPendingPrize(playerId, crateId, "diamond_pack")
+            storage.addPendingPrize(playerId, crateId, "diamond_pack", null)
             storage.logOpen(playerId, crateId, "diamond_pack", "Diamond Pack", KeyType.Virtual)
             storage.upsertCrateAnchor(crateId = crateId, worldKey = "minecraft:world", x = 10, y = 64, z = 10)
         }
@@ -107,11 +107,29 @@ abstract class StorageServiceSuite {
     fun `add and clear pending prizes`() = runTest {
         val playerId = UUID.randomUUID()
         withStorage { storage ->
-            storage.addPendingPrize(playerId, "rare", "prize_a")
-            storage.addPendingPrize(playerId, "rare", "prize_b")
+            storage.addPendingPrize(playerId, "rare", "prize_a", null)
+            storage.addPendingPrize(playerId, "rare", "prize_b", null)
             assertEquals(listOf("prize_a", "prize_b"), storage.getPendingPrizes(playerId).map { it.prizeId })
             storage.clearPendingPrizes(playerId)
             assertTrue(storage.getPendingPrizes(playerId).isEmpty())
+        }
+    }
+
+    @Test
+    fun `a pending prize keeps the parts it still owes`() = runTest {
+        val playerId = UUID.randomUUID()
+        val leftovers = PendingParts(items = mapOf(1 to 34, 3 to null), commands = listOf(2, 0))
+        withStorage { storage ->
+            storage.addPendingPrize(playerId, "rare", "prize_a", leftovers)
+            storage.addPendingPrize(playerId, "rare", "prize_b", PendingParts(commands = listOf(1)))
+            storage.addPendingPrize(playerId, "rare", "prize_c", null)
+        }
+
+        withStorage { storage ->
+            assertEquals(
+                listOf(leftovers, PendingParts(commands = listOf(1)), null),
+                storage.getPendingPrizes(playerId).map { it.remaining },
+            )
         }
     }
 
@@ -428,7 +446,7 @@ abstract class StorageServiceSuite {
     fun `a receipt update sets the fields given and keeps the others`() = runTest {
         val playerId = UUID.randomUUID()
         val steps = listOf(
-            DeliveryStep(DeliveryStep.ITEMS, DeliveryStepStatus.CONFIRMED, "2 item(s)"),
+            DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.CONFIRMED, "item 1: DIAMOND x2"),
             DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.PENDING, "give %player% diamond \"quoted\""),
             DeliveryStep(DeliveryStep.CURRENCY_GRANT, DeliveryStepStatus.FAILED),
         )

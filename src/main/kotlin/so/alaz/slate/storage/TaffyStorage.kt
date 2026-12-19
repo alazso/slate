@@ -302,19 +302,26 @@ class TaffyStorage(
         }
     }
 
-    override suspend fun addPendingPrize(uuid: UUID, crateId: String, prizeId: String) {
+    override suspend fun addPendingPrize(uuid: UUID, crateId: String, prizeId: String, remaining: PendingParts?) {
         write { tx ->
-            tx.update("INSERT INTO pending_prizes (uuid, crate_id, prize_id, created_at) VALUES (?, ?, ?, ?)") {
-                it.uuid(uuid).text(crateId).text(prizeId).time(tx.now())
+            tx.update("INSERT INTO pending_prizes (uuid, crate_id, prize_id, created_at, remaining) VALUES (?, ?, ?, ?, ?)") {
+                it.uuid(uuid).text(crateId).text(prizeId).time(tx.now()).text(PendingJson.write(remaining))
             }
         }
     }
 
     override suspend fun getPendingPrizes(uuid: UUID): List<PendingPrize> = read { tx ->
         tx.query(
-            "SELECT crate_id, prize_id, created_at FROM pending_prizes WHERE uuid = ? ORDER BY created_at, id",
+            "SELECT crate_id, prize_id, created_at, remaining FROM pending_prizes WHERE uuid = ? ORDER BY created_at, id",
             { it.uuid(uuid) },
-            { PendingPrize(crateId = it.string("crate_id"), prizeId = it.string("prize_id"), createdAt = it.instant("created_at")) },
+            {
+                PendingPrize(
+                    crateId = it.string("crate_id"),
+                    prizeId = it.string("prize_id"),
+                    createdAt = it.instant("created_at"),
+                    remaining = PendingJson.read(it.text("remaining")),
+                )
+            },
         )
     }
 
@@ -775,6 +782,7 @@ class TaffyStorage(
             Migration(6, "open_log_indexes"),
             Migration(7, "currency"),
             Migration(8, "open_receipts"),
+            Migration(9, "pending_parts"),
         )
 
         /**

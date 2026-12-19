@@ -124,6 +124,7 @@ messages:
         insufficient_currency: "<yellow>You don't have enough currency to open this crate.</yellow>"
         cancelled_by_event: "<yellow>The crate opening was cancelled.</yellow>"
         delivery_failed: "<yellow>The reward could not be delivered. It has been queued for recovery.</yellow>"
+        delivery_incomplete: "<yellow>Part of the reward may not have been delivered. Staff have been told.</yellow>"
         player_unavailable: "<yellow>The player is no longer available. No key was used.</yellow>"
         payment_failed: "<yellow>The payment for this crate did not go through, so it was not opened. Staff have been told if anything was taken.</yellow>"
         already_opening: "<yellow>You are already opening this crate. Wait for it to finish.</yellow>"

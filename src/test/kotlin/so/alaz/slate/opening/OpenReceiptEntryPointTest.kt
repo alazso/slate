@@ -208,8 +208,8 @@ class OpenReceiptEntryPointTest {
         assertEquals(CHANCES.getValue(receipt.prizeId!!), receipt.effectiveChance)
         assertEquals(
             listOf(
-                DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.CONFIRMED, "reward %player%"),
                 DeliveryStep(DeliveryStep.CURRENCY_GRANT, DeliveryStepStatus.CONFIRMED, "5"),
+                DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.CONFIRMED, "reward %player%"),
             ),
             receipt.deliverySteps,
         )
