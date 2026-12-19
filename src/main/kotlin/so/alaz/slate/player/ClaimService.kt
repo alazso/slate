@@ -12,6 +12,8 @@ import so.alaz.slate.opening.PrizeDelivery
 import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.slate.storage.PendingParts
 import so.alaz.slate.storage.PendingPrize
+import so.alaz.slate.storage.PrizeSnapshot
+import so.alaz.slate.storage.SnapshotItem
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.Dispatcher
@@ -34,6 +36,11 @@ class ClaimService(
      * rewritten only when a pending prize changed. A claim cancelled while it runs gives no further part and still
      * records the parts it gave, so no part is both given and kept pending. Returns an empty summary, and touches
      * nothing, once [close] has begun.
+     *
+     * A pending prize with a [PendingPrize.snapshot] gives what the snapshot holds, whatever the crate holds now. One
+     * without, written before snapshots, gives the owed parts of the prize as the crate holds it now. When the crate
+     * or the prize no longer exists, such a pending prize gives nothing, is logged as a warning and stays pending, so
+     * it is given once a prize with the same id is back in a crate with the same id.
      */
     suspend fun claimPending(player: Player): ClaimSummary {
         if (!claims.enter()) {
@@ -65,9 +72,31 @@ class ClaimService(
         var delivered = 0
         var changed = false
         for (entry in pending) {
+            val snapshot = entry.snapshot
+            if (snapshot != null) {
+                val left = if (snapshot.isEmpty()) snapshot else deliverSnapshot(player, entry, snapshot)
+                when {
+                    left.isEmpty() -> {
+                        changed = true
+                        delivered++
+                    }
+
+                    left == snapshot -> remaining += entry
+                    else -> {
+                        changed = true
+                        remaining += entry.copy(snapshot = left)
+                    }
+                }
+                continue
+            }
             val crate = crateManager.byId(entry.crateId)
             val prize = crate?.prizes?.firstOrNull { it.id == entry.prizeId }
             if (prize == null) {
+                LogUtil.warn(
+                    "Pending prize '${entry.prizeId}' of crate '${entry.crateId}' of ${player.name} was kept before " +
+                        "Slate stored what a pending prize gives, and the crate no longer has that prize; it stays " +
+                        "pending until a prize with that id is back in the crate",
+                )
                 remaining += entry
                 continue
             }
@@ -107,7 +136,12 @@ class ClaimService(
             if (changed) {
                 storage.clearPendingPrizes(player.uniqueId)
                 for (entry in remaining) {
-                    storage.addPendingPrize(player.uniqueId, entry.crateId, entry.prizeId, entry.remaining)
+                    val snapshot = entry.snapshot
+                    if (snapshot != null) {
+                        storage.addPendingSnapshot(player.uniqueId, entry.crateId, entry.prizeId, snapshot)
+                    } else {
+                        storage.addPendingPrize(player.uniqueId, entry.crateId, entry.prizeId, entry.remaining)
+                    }
                 }
             }
         }
@@ -145,30 +179,103 @@ class ClaimService(
                 )
             }
         }
-        val commandsLeft = when (val stopped = commands.lastOrNull()) {
-            CommandOutcome.NotRun -> {
-                val index = owed.commands[commands.lastIndex]
-                LogUtil.error(
-                    "claim",
-                    "Reward command ${index + 1} of $where did not run; it and the commands after it are kept pending",
-                    IllegalStateException("Command delivery failed for '${prize.commands.getOrNull(index)}'"),
-                )
-                owed.commands.drop(commands.lastIndex)
-            }
-
-            is CommandOutcome.Unknown -> {
-                val index = owed.commands[commands.lastIndex]
-                LogUtil.error(
-                    "claim",
-                    "Reward command ${index + 1} of $where threw, so whether it took effect is not known; it is not run again",
-                    stopped.failure,
-                )
-                owed.commands.drop(commands.size)
-            }
-
-            CommandOutcome.Ran, null -> owed.commands.drop(commands.size)
-        }
+        val commandsLeft = owed.commands.drop(
+            commandsDone(commands, where) { position ->
+                val index = owed.commands[position]
+                "Reward command ${index + 1}" to prize.commands.getOrNull(index)
+            },
+        )
         return PendingParts(itemsLeft, commandsLeft)
+    }
+
+    /**
+     * Gives what [snapshot] of the pending prize [entry] holds to [player] in one task on the player's thread, and
+     * returns what is still owed. Returns [snapshot] unchanged, having given nothing, when that task does not run or
+     * fails; only a failure other than [EntityUnavailableException] or [CancellationException] is logged.
+     */
+    private suspend fun deliverSnapshot(player: Player, entry: PendingPrize, snapshot: PrizeSnapshot): PrizeSnapshot {
+        val where = "pending prize '${entry.prizeId}' of crate '${entry.crateId}' to ${player.name}"
+        val (items, commands) = try {
+            dispatcher.runForPlayer(player) {
+                PrizeDelivery.giveSnapshotItems(player, entry.prizeId, snapshot) to
+                    PrizeDelivery.runCommands(player, snapshot.commands)
+            }
+        } catch (failure: Exception) {
+            if (failure !is EntityUnavailableException && failure !is CancellationException) {
+                LogUtil.error("claim", "Failed to deliver $where; kept pending", failure)
+            }
+            return snapshot
+        }
+        val itemsLeft = mutableListOf<SnapshotItem>()
+        for ((index, outcome) in items) {
+            val owed = snapshot.items[index]
+            when (outcome) {
+                is ItemOutcome.Placed -> when {
+                    outcome.left == 0 -> Unit
+                    outcome.given == 0 -> itemsLeft += owed
+                    else -> itemsLeft += leftOf(owed, outcome)
+                }
+
+                is ItemOutcome.Invalid -> {
+                    itemsLeft += owed
+                    LogUtil.error("claim", "Could not build item ${index + 1} of $where; kept pending", outcome.failure)
+                }
+
+                is ItemOutcome.Unknown -> LogUtil.error(
+                    "claim",
+                    "Adding item ${index + 1} of $where to the inventory failed, so how much of it was given is not " +
+                        "known; it is no longer pending. Check the inventory of the player",
+                    outcome.failure,
+                )
+            }
+        }
+        val commandsLeft = snapshot.commands.drop(
+            commandsDone(commands, where) { position -> "Reward command ${position + 1}" to snapshot.commands[position] },
+        )
+        return PrizeSnapshot(itemsLeft, commandsLeft)
+    }
+
+    /**
+     * What is still owed of [owed] after [outcome] gave part of it: the same item for the number left. An item that
+     * was built at the claim keeps the encoded unit of what did not fit, when there is one.
+     */
+    private fun leftOf(owed: SnapshotItem, outcome: ItemOutcome.Placed): SnapshotItem = when (owed) {
+        is SnapshotItem.Stack -> owed.copy(amount = outcome.left)
+        is SnapshotItem.Unbuilt -> outcome.leftover?.let { SnapshotItem.Stack(it, outcome.left) } ?: owed.copy(amount = outcome.left)
+    }
+
+    /**
+     * How many of the owed commands, in order, are done after [outcomes], the outcomes of those that started: each
+     * that ran, and one that threw, which is logged and never run again since it may have taken effect. One that did
+     * not run is logged and stays owed with the commands after it. [describe] gives the label and the text of the
+     * owed command at a position, for the log.
+     */
+    private fun commandsDone(
+        outcomes: List<CommandOutcome>,
+        where: String,
+        describe: (Int) -> Pair<String, String?>,
+    ): Int = when (val stopped = outcomes.lastOrNull()) {
+        CommandOutcome.NotRun -> {
+            val (label, command) = describe(outcomes.lastIndex)
+            LogUtil.error(
+                "claim",
+                "$label of $where did not run; it and the commands after it are kept pending",
+                IllegalStateException("Command delivery failed for '$command'"),
+            )
+            outcomes.lastIndex
+        }
+
+        is CommandOutcome.Unknown -> {
+            val (label, _) = describe(outcomes.lastIndex)
+            LogUtil.error(
+                "claim",
+                "$label of $where threw, so whether it took effect is not known; it is not run again",
+                stopped.failure,
+            )
+            outcomes.size
+        }
+
+        CommandOutcome.Ran, null -> outcomes.size
     }
 }
 

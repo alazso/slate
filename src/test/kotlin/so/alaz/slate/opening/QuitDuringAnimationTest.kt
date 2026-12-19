@@ -63,7 +63,8 @@ import so.alaz.slate.prize.PrizeEngine
 import so.alaz.slate.storage.DeliveryStep
 import so.alaz.slate.storage.DeliveryStepStatus
 import so.alaz.slate.storage.OpenOperationState
-import so.alaz.slate.storage.PendingParts
+import so.alaz.slate.storage.PrizeSnapshot
+import so.alaz.slate.storage.SnapshotItem
 import so.alaz.slate.storage.PendingPrize
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.ItemUtil
@@ -91,6 +92,7 @@ class QuitDuringAnimationTest {
         LogUtil.init(Logger.getAnonymousLogger().apply { useParentHandlers = false }, reports)
         mockkStatic(Bukkit::class)
         mockkObject(ItemUtil)
+        FakeItemCodec.install()
         mockkObject(AnimationItemFactory)
         every { AnimationItemFactory.fromPrize(any()) } answers { mockk<ItemStack>(relaxed = true) }
         every { ItemUtil.expandPrizeItem(any(), any()) } answers { listOf(InventorySlots.stack(Material.DIAMOND, 1)) }
@@ -167,8 +169,8 @@ class QuitDuringAnimationTest {
         val receipts = stubReceipts(storage)
         coEvery { storage.getCooldown(any(), any()) } returns null
         coEvery { storage.countOpens(any(), any()) } returns 0
-        val pending = CopyOnWriteArrayList<PendingParts?>()
-        coEvery { storage.addPendingPrize(playerId, crate.id, prize.id, captureNullable(pending)) } returns Unit
+        val pending = CopyOnWriteArrayList<PrizeSnapshot>()
+        coEvery { storage.addPendingSnapshot(playerId, crate.id, prize.id, capture(pending)) } returns Unit
         val keyService = mockk<KeyService>()
         coEvery { keyService.countKeys(any(), crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(any(), crate, KeyType.Virtual) } returns true
@@ -210,7 +212,15 @@ class QuitDuringAnimationTest {
         verify(exactly = 0) { inventory.addItem(*anyVararg()) }
         verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
         assertEquals(listOf(BigDecimal("500")), economy.deposits)
-        assertEquals(listOf<PendingParts?>(PendingParts(items = mapOf(0 to null), commands = listOf(0))), pending.toList())
+        assertEquals(
+            listOf(
+                PrizeSnapshot(
+                    items = listOf(SnapshotItem.Stack(FakeItemCodec.encoded(Material.DIAMOND), 1)),
+                    commands = listOf("reward %player%"),
+                ),
+            ),
+            pending.toList(),
+        )
         val receipt = receipts.values.single()
         assertEquals(OpenOperationState.RECOVERABLE, receipt.state)
         assertEquals(prize.id, receipt.prizeId)
@@ -244,7 +254,8 @@ class QuitDuringAnimationTest {
 
         assertEquals(OpeningResult.Success(prize.id), reopening.await())
         assertEquals(mapOf(Material.DIAMOND to 1), slots.given)
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize(crate.id, prize.id, Instant.now(), pending.single()))
+        coEvery { storage.getPendingPrizes(playerId) } returns
+            listOf(PendingPrize(crate.id, prize.id, Instant.now(), snapshot = pending.single()))
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), ClaimService(storage, crateManager, dispatcher).claimPending(rejoined))
         assertEquals(mapOf(Material.DIAMOND to 2), slots.given)
         verify(exactly = 2) { Bukkit.dispatchCommand(any(), "reward Alex") }

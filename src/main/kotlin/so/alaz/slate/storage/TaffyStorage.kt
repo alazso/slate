@@ -310,9 +310,18 @@ class TaffyStorage(
         }
     }
 
+    override suspend fun addPendingSnapshot(uuid: UUID, crateId: String, prizeId: String, snapshot: PrizeSnapshot) {
+        write { tx ->
+            tx.update("INSERT INTO pending_prizes (uuid, crate_id, prize_id, created_at, snapshot) VALUES (?, ?, ?, ?, ?)") {
+                it.uuid(uuid).text(crateId).text(prizeId).time(tx.now()).text(SnapshotJson.write(snapshot))
+            }
+        }
+    }
+
     override suspend fun getPendingPrizes(uuid: UUID): List<PendingPrize> = read { tx ->
         tx.query(
-            "SELECT crate_id, prize_id, created_at, remaining FROM pending_prizes WHERE uuid = ? ORDER BY created_at, id",
+            "SELECT crate_id, prize_id, created_at, remaining, snapshot FROM pending_prizes WHERE uuid = ? " +
+                "ORDER BY created_at, id",
             { it.uuid(uuid) },
             {
                 PendingPrize(
@@ -320,6 +329,7 @@ class TaffyStorage(
                     prizeId = it.string("prize_id"),
                     createdAt = it.instant("created_at"),
                     remaining = PendingJson.read(it.text("remaining")),
+                    snapshot = SnapshotJson.read(it.text("snapshot")),
                 )
             },
         )
@@ -783,6 +793,7 @@ class TaffyStorage(
             Migration(7, "currency"),
             Migration(8, "open_receipts"),
             Migration(9, "pending_parts"),
+            Migration(10, "pending_snapshots"),
         )
 
         /**

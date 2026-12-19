@@ -12,6 +12,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.bukkit.Bukkit
 import org.bukkit.event.Event
 import so.alaz.slate.crate.CrateCost
@@ -38,6 +39,8 @@ import so.alaz.slate.storage.OpenOperationCreate
 import so.alaz.slate.storage.OpenOperationState
 import so.alaz.slate.storage.OpenReceiptUpdate
 import so.alaz.slate.storage.PendingParts
+import so.alaz.slate.storage.PrizeSnapshot
+import so.alaz.slate.storage.SnapshotItem
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.hooks.EconomyProvider
@@ -45,6 +48,7 @@ import so.alaz.taffy.hooks.EconomyResult
 import so.alaz.taffy.platform.Dispatcher
 import so.alaz.taffy.platform.EntityUnavailableException
 import so.alaz.taffy.platform.TaskGate
+import so.alaz.taffy.platform.ThreadTag
 
 /**
  * Opens crates. The currency costs and grants of a crate move money through [economy], the Vault economy found now, or
@@ -345,7 +349,8 @@ class OpeningPipeline(
             val remaining = delivery.pendingParts()
             withContext(NonCancellable) {
                 if (remaining != null) {
-                    storageService.addPendingPrize(player.uniqueId, crate.id, prize.id, remaining)
+                    val snapshot = snapshot(prize, remaining, delivery.leftovers(), delivery.unbuiltItems())
+                    storageService.addPendingSnapshot(player.uniqueId, crate.id, prize.id, snapshot)
                 }
                 // The open_log row counts this opening toward max-pulls, as for a delivered prize.
                 afterConsume(operation.operationId, "log the opening of crate ${crate.id} for ${player.name}") {
@@ -989,10 +994,52 @@ class OpeningPipeline(
         )
     }
 
+    /**
+     * What a pending prize of [prize] gives for the parts [owed], taken from [prize] now so that a later edit or
+     * removal of the prize does not change it: each owed item as one encoded unit and the number owed, and the text of
+     * each owed reward command. An item with an encoded unit in [leftovers], the part of it that did not fit the
+     * inventory, keeps that unit, and an item in [unbuilt], which the delivery could not build, keeps its definition,
+     * which the claim builds. The other owed items are built on the global region thread and encoded there. An item
+     * that does not build or encode there, or every one of them when that thread does not build them within
+     * [SNAPSHOT_WAIT_MILLIS], keeps its definition. Call without being cancellable.
+     */
+    private suspend fun snapshot(
+        prize: Prize,
+        owed: PendingParts,
+        leftovers: Map<Int, String>,
+        unbuilt: Set<Int>,
+    ): PrizeSnapshot {
+        val toBuild = owed.items.filterKeys { it !in leftovers && it !in unbuilt }
+        val built = if (toBuild.isEmpty()) {
+            emptyMap()
+        } else {
+            withTimeoutOrNull(SNAPSHOT_WAIT_MILLIS) {
+                runCatching {
+                    dispatcher.dispatch(ThreadTag.GLOBAL, Supplier { PrizeDelivery.snapshotItems(prize, toBuild) }).await()
+                }.getOrNull()
+            } ?: run {
+                LogUtil.warn(
+                    "The global region thread did not build the pending items of prize '${prize.id}'; their " +
+                        "definitions are kept pending and built when they are claimed",
+                )
+                emptyMap()
+            }
+        }
+        val items = owed.items.toSortedMap().mapNotNull { (index, amount) ->
+            val leftover = leftovers[index]
+            if (leftover != null && amount != null) {
+                SnapshotItem.Stack(leftover, amount)
+            } else {
+                built[index] ?: prize.items.getOrNull(index)?.let { SnapshotItem.Unbuilt(it, amount) }
+            }
+        }
+        return PrizeSnapshot(items, owed.commands.mapNotNull { prize.commands.getOrNull(it) })
+    }
+
     private fun settleItem(delivery: DeliveryLog, where: String, index: Int, outcome: ItemOutcome) {
         when (outcome) {
             is ItemOutcome.Placed -> {
-                delivery.itemPlaced(index, outcome.given, outcome.left)
+                delivery.itemPlaced(index, outcome.given, outcome.left, outcome.leftover)
                 if (outcome.left > 0) {
                     LogUtil.warn("Inventory full while delivering $where; ${outcome.left} of item ${index + 1} queued pending")
                 }
@@ -1209,6 +1256,8 @@ class OpeningPipeline(
         private val grants = MutableList(grantAmounts.size) { DeliveryStepStatus.ATTEMPTED }
         private var messages = if (prize.messages.isEmpty()) null else DeliveryStepStatus.ATTEMPTED
         private val commands = MutableList(prize.commands.size) { DeliveryStepStatus.ATTEMPTED }
+        private val leftovers = mutableMapOf<Int, String>()
+        private val unbuilt = mutableSetOf<Int>()
         private val problems = linkedSetOf<String>()
 
         @Synchronized
@@ -1257,20 +1306,33 @@ class OpeningPipeline(
             problems += text
         }
 
-        /** Item [index] went into the inventory [given] times, and [left] of it did not fit and is pending. */
+        /**
+         * Item [index] went into the inventory [given] times, and [left] of it did not fit and is pending. [leftover]
+         * is one encoded unit of what did not fit, or null when there is none.
+         */
         @Synchronized
-        fun itemPlaced(index: Int, given: Int, left: Int) {
+        fun itemPlaced(index: Int, given: Int, left: Int, leftover: String? = null) {
             val status = if (left > 0) DeliveryStepStatus.PENDING else DeliveryStepStatus.CONFIRMED
             items[index] = ItemStep(status, given, left)
             if (left > 0) problems += "inventory full"
+            if (left > 0 && leftover != null) leftovers[index] = leftover
         }
 
-        /** None of item [index] was given, for [reason], and all of it is pending. */
+        /** The encoded unit of each pending item that went into the inventory in part, by item index. */
+        @Synchronized
+        fun leftovers(): Map<Int, String> = leftovers.filterKeys { items[it].status == DeliveryStepStatus.PENDING }
+
+        /** Item [index] could not be built, for [reason], so none of it was given and all of it is pending. */
         @Synchronized
         fun itemNotGiven(index: Int, reason: String) {
             items[index] = ItemStep(DeliveryStepStatus.PENDING)
+            unbuilt += index
             problems += reason
         }
+
+        /** The indexes of the items that could not be built. */
+        @Synchronized
+        fun unbuiltItems(): Set<Int> = unbuilt.toSet()
 
         /** The items step did not run, for [reason], so every item is pending. */
         @Synchronized
@@ -1328,6 +1390,9 @@ class OpeningPipeline(
 
         /** Why the player steps of a prize did not run when the player quit or was kicked during the animation. */
         const val PLAYER_LEFT_REASON = "player left during the opening"
+
+        /** How long, in milliseconds, [snapshot] waits for the global region thread to build the items of a prize. */
+        const val SNAPSHOT_WAIT_MILLIS = 5_000L
     }
 }
 

@@ -17,10 +17,12 @@ import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
+import so.alaz.slate.item.ItemStackCodec
 import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
 import so.alaz.slate.storage.PendingPrize
+import so.alaz.slate.storage.SnapshotItem
 
 /**
  * Pending Claims menu — opened from the Main Menu Claims button.
@@ -97,12 +99,17 @@ class PendingClaimsGui(
         val crateManager = SlateAPI.crateManager()
         val crate = crateManager?.byId(pendingPrize.crateId)
         val prize = crate?.prizes?.firstOrNull { it.id == pendingPrize.prizeId }
-        val owedItem = pendingPrize.remaining?.items?.keys?.minOrNull()
-            ?.let { prize?.items?.getOrNull(it) }
-            ?: prize?.items?.takeIf { pendingPrize.remaining == null }?.firstOrNull()
-        val stack = owedItem
-            ?.let { ItemFactory.visualStackForPrizeItem(it, Material.CHEST) }
-            ?: ItemStack(Material.CHEST)
+        val snapshot = pendingPrize.snapshot
+        val stack = if (snapshot != null) {
+            snapshot.items.firstOrNull()?.let(::visualStack) ?: ItemStack(Material.CHEST)
+        } else {
+            val owedItem = pendingPrize.remaining?.items?.keys?.minOrNull()
+                ?.let { prize?.items?.getOrNull(it) }
+                ?: prize?.items?.takeIf { pendingPrize.remaining == null }?.firstOrNull()
+            owedItem
+                ?.let { ItemFactory.visualStackForPrizeItem(it, Material.CHEST) }
+                ?: ItemStack(Material.CHEST)
+        }
         val placeholders = mapOf(
             "prize" to (prize?.name?.let(::OwnerText) ?: pendingPrize.prizeId),
             "crate" to (crate?.name?.let(::OwnerText) ?: pendingPrize.crateId),
@@ -113,6 +120,12 @@ class PendingClaimsGui(
             meta.lore(GuiText.lore(claimant, MessageKeys.GUI_PENDING_ENTRY_LORE, placeholders))
         }
         return StaticSlot(stack)
+    }
+
+    /** One unit of [item] for a tile, or a chest when its stored stack does not decode. */
+    private fun visualStack(item: SnapshotItem): ItemStack = when (item) {
+        is SnapshotItem.Stack -> ItemStackCodec.deserialize(item.stack)?.asOne() ?: ItemStack(Material.CHEST)
+        is SnapshotItem.Unbuilt -> ItemFactory.visualStackForPrizeItem(item.item, Material.CHEST)
     }
 
     private fun claimAllTile(pendingCount: Int): StaticSlot {

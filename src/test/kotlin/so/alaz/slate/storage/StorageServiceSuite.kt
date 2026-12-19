@@ -38,6 +38,8 @@ import so.alaz.slate.admin.AdminActions
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlateCommands
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.PrizeItem
+import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.message.MessageKeys
@@ -130,6 +132,42 @@ abstract class StorageServiceSuite {
                 listOf(leftovers, PendingParts(commands = listOf(1)), null),
                 storage.getPendingPrizes(playerId).map { it.remaining },
             )
+        }
+    }
+
+    @Test
+    fun `a pending prize keeps the snapshot of what it gives next to older pending prizes`() = runTest {
+        val playerId = UUID.randomUUID()
+        // Past the 64 KiB a MySQL or MariaDB TEXT column holds.
+        val large = "A".repeat(70_000)
+        val snapshot = PrizeSnapshot(
+            items = listOf(
+                SnapshotItem.Stack(large, 37),
+                SnapshotItem.Unbuilt(
+                    PrizeItem(
+                        material = "DIAMOND_SWORD",
+                        amount = 2,
+                        customItem = CustomItemReference.parse("nexo:ruby"),
+                        customModelData = listOf(1.5f),
+                        pdc = mapOf("slate:tag" to "won"),
+                    ),
+                    amount = 1,
+                ),
+                SnapshotItem.Unbuilt(PrizeItem(material = "STONE", serialized = "c3RvbmU=")),
+            ),
+            commands = listOf("give %player% diamond 1", "say \"done\""),
+        )
+        withStorage { storage ->
+            storage.addPendingPrize(playerId, "rare", "prize_a", PendingParts(commands = listOf(1)))
+            storage.addPendingSnapshot(playerId, "rare", "prize_b", snapshot)
+            storage.addPendingSnapshot(playerId, "rare", "prize_c", PrizeSnapshot(commands = listOf("say hi")))
+        }
+
+        withStorage { storage ->
+            val pending = storage.getPendingPrizes(playerId)
+            assertEquals(listOf("prize_a", "prize_b", "prize_c"), pending.map { it.prizeId })
+            assertEquals(listOf(PendingParts(commands = listOf(1)), null, null), pending.map { it.remaining })
+            assertEquals(listOf(null, snapshot, PrizeSnapshot(commands = listOf("say hi"))), pending.map { it.snapshot })
         }
     }
 

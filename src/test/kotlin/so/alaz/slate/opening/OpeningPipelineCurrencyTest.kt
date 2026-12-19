@@ -41,7 +41,7 @@ import so.alaz.slate.prize.PityTracker
 import so.alaz.slate.prize.PrizeEngine
 import so.alaz.slate.storage.OpenOperation
 import so.alaz.slate.storage.OpenOperationState
-import so.alaz.slate.storage.PendingParts
+import so.alaz.slate.storage.PrizeSnapshot
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.hooks.EconomyResult
@@ -395,7 +395,7 @@ class OpeningPipelineCurrencyTest {
         assertEquals(listOf(BigDecimal("25")), economy.withdraws)
         assertEquals(emptyList<BigDecimal>(), economy.deposits)
         coVerify(exactly = 0) { keyService.giveVirtualKeys(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { storage.addPendingPrize(playerId, itemCrate.id, prize.id, PendingParts(commands = listOf(0))) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, itemCrate.id, prize.id, PrizeSnapshot(commands = listOf("say %player%"))) }
     }
 
     @Test

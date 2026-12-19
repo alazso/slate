@@ -22,6 +22,7 @@ import org.bukkit.inventory.ItemStack
 import org.bukkit.inventory.PlayerInventory
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import so.alaz.slate.crate.CrateDefinition
@@ -30,9 +31,12 @@ import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeItem
+import so.alaz.slate.opening.FakeItemCodec
 import so.alaz.slate.opening.InventorySlots
 import so.alaz.slate.storage.PendingParts
 import so.alaz.slate.storage.PendingPrize
+import so.alaz.slate.storage.PrizeSnapshot
+import so.alaz.slate.storage.SnapshotItem
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.LogUtil
@@ -53,6 +57,7 @@ class ClaimServiceTest {
         LogUtil.init(Logger.getAnonymousLogger().apply { useParentHandlers = false }, reports)
         mockkStatic(Bukkit::class)
         mockkObject(ItemUtil)
+        FakeItemCodec.install()
         player = mockk(relaxed = true)
         inventory = mockk(relaxed = true)
         every { player.uniqueId } returns playerId
@@ -70,6 +75,7 @@ class ClaimServiceTest {
     fun tearDown() {
         unmockkStatic(Bukkit::class)
         unmockkObject(ItemUtil)
+        FakeItemCodec.uninstall()
         LogUtil.init(Logger.getLogger("Slate"), ErrorReports().apply { clear() })
     }
 
@@ -360,6 +366,145 @@ class ClaimServiceTest {
         coVerify(exactly = 1) { storage.addPendingPrize(playerId, "chest", "bonus", null) }
         coVerify(exactly = 0) { storage.addPendingPrize(playerId, "vault", "reward", any()) }
     }
+
+    @Test
+    fun `a snapshot gives its stored items and commands without reading the crate`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val crateManager = mockk<CrateManager>()
+        val snapshot = PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 70)), commands = listOf("first %player%"))
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(pendingSnapshot(snapshot))
+
+        val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
+        assertEquals(mapOf(Material.DIAMOND to 70), slots.given)
+        io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
+        io.mockk.verify(exactly = 0) { crateManager.byId(any()) }
+        io.mockk.verify(exactly = 0) { ItemUtil.expandPrizeItem(any(), any()) }
+        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any(), any()) }
+        assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `a snapshot item that does not fit keeps only its leftover pending while its commands run`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val snapshot = PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 100)), commands = listOf("first %player%"))
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(pendingSnapshot(snapshot))
+        slots.fill(emptySlots = 1)
+
+        val summary = ClaimService(storage, mockk(), FakeDispatcher()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
+        assertEquals(mapOf(Material.DIAMOND to 64), slots.given)
+        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
+        coVerify(exactly = 1) {
+            storage.addPendingSnapshot(playerId, "vault", "reward", PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 36))))
+        }
+        io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
+        assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `an unbuilt snapshot item that builds at the claim keeps what does not fit as a stored stack`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val emeralds = PrizeItem("EMERALD", amount = 64)
+        coEvery { storage.getPendingPrizes(playerId) } returns
+            listOf(pendingSnapshot(PrizeSnapshot(items = listOf(SnapshotItem.Unbuilt(emeralds)))))
+        every { ItemUtil.expandPrizeItem(emeralds, "reward") } answers { listOf(InventorySlots.stack(Material.EMERALD, 64)) }
+        slots.fill()
+        slots.put(0, Material.EMERALD, 54)
+
+        val summary = ClaimService(storage, mockk(), FakeDispatcher()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
+        assertEquals(mapOf(Material.EMERALD to 10), slots.given)
+        coVerify(exactly = 1) {
+            storage.addPendingSnapshot(playerId, "vault", "reward", PrizeSnapshot(items = listOf(stored(Material.EMERALD, 54))))
+        }
+        assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `a snapshot item that cannot be built or decoded stays pending unchanged and is reported`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val snapshot = PrizeSnapshot(
+            items = listOf(SnapshotItem.Unbuilt(PrizeItem("DIAMOND"), 2), SnapshotItem.Stack("not a stack", 1)),
+        )
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(pendingSnapshot(snapshot))
+        every { ItemUtil.expandPrizeItem(any(), any()) } throws IllegalStateException("Invalid prize item 'DIAMOND' in prize 'reward'")
+
+        val summary = ClaimService(storage, mockk(), FakeDispatcher()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
+        assertEquals(emptyMap<Material, Int>(), slots.given)
+        coVerify(exactly = 0) { storage.clearPendingPrizes(any()) }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any()) }
+        assertEquals(
+            listOf("Invalid prize item 'DIAMOND' in prize 'reward'", "A stored item of prize 'reward' could not be decoded"),
+            reported.map { it.second.message },
+        )
+    }
+
+    @Test
+    fun `a claim rewrites a snapshot kept pending as a snapshot and an older pending prize as it was`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val crateManager = mockk<CrateManager>(relaxed = true)
+        every { crateManager.byId("missing") } returns null
+        val kept = PrizeSnapshot(commands = listOf("first %player%"))
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(
+            pendingSnapshot(PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 1)))),
+            PendingPrize("vault", "kept", java.time.Instant.now(), snapshot = kept),
+            PendingPrize("missing", "p", java.time.Instant.now(), PendingParts(commands = listOf(1))),
+        )
+        every { Bukkit.dispatchCommand(any(), "first Tester") } returns false
+
+        val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 3, delivered = 1, remaining = 2), summary)
+        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, "vault", "kept", kept) }
+        coVerify(exactly = 1) { storage.addPendingPrize(playerId, "missing", "p", PendingParts(commands = listOf(1))) }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(playerId, "vault", "reward", any()) }
+    }
+
+    @Test
+    fun `an older pending prize whose prize was removed stays pending and is logged as a warning`() = runTest {
+        val warnings = CopyOnWriteArrayList<String>()
+        val logger = Logger.getAnonymousLogger().apply {
+            useParentHandlers = false
+            addHandler(object : java.util.logging.Handler() {
+                override fun publish(record: java.util.logging.LogRecord) {
+                    if (record.level == java.util.logging.Level.WARNING) warnings += record.message
+                }
+
+                override fun flush() = Unit
+
+                override fun close() = Unit
+            })
+        }
+        LogUtil.init(logger, ErrorReports())
+        val storage = mockk<StorageService>(relaxed = true)
+        val crateManager = mockk<CrateManager>(relaxed = true)
+        every { crateManager.byId("vault") } returns stubCrate("vault", "other")
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
+
+        val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
+        coVerify(exactly = 0) { storage.clearPendingPrizes(any()) }
+        io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
+        assertEquals(1, warnings.size)
+        assertTrue(warnings.single().contains("Pending prize 'reward' of crate 'vault' of Tester"), warnings.single())
+    }
+
+    /** A pending prize of prize `reward` of crate `vault` that gives [snapshot]. */
+    private fun pendingSnapshot(snapshot: PrizeSnapshot) =
+        PendingPrize("vault", "reward", java.time.Instant.now(), snapshot = snapshot)
+
+    /** [amount] stored units of [material]. */
+    private fun stored(material: Material, amount: Int) = SnapshotItem.Stack(FakeItemCodec.encoded(material), amount)
 
     /** A stack of 1 diamond. */
     private fun oneItem(): ItemStack = InventorySlots.stack(Material.DIAMOND, 1)

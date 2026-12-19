@@ -82,7 +82,7 @@ class InventorySlots(size: Int) {
 
         /**
          * A mocked stack of [amount] of [material], with a max stack size of 64, similar to every stack of the same
-         * material, whose amount can be set.
+         * material, whose amount can be set, and whose clone is such a stack of the same amount.
          */
         fun stack(material: Material, amount: Int): ItemStack {
             var current = amount
@@ -92,6 +92,7 @@ class InventorySlots(size: Int) {
             every { stack.amount = any() } answers { current = firstArg() }
             every { stack.maxStackSize } returns MAX
             every { stack.isSimilar(any()) } answers { firstArg<ItemStack?>()?.type == material }
+            every { stack.clone() } answers { stack(material, current) }
             return stack
         }
     }

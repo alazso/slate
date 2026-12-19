@@ -28,8 +28,14 @@ interface StorageService {
     suspend fun setPityCount(uuid: UUID, crateId: String, count: Int)
     suspend fun logOpen(uuid: UUID, crateId: String, prizeId: String, prizeName: String, keyType: KeyType)
 
-    /** Adds a pending prize of [uuid] that owes [remaining] of prize [prizeId] of [crateId], or all of it when null. */
+    /**
+     * Adds a pending prize of [uuid] that owes [remaining] of prize [prizeId] of [crateId], or all of it when null, as
+     * the prize is when the pending prize is claimed.
+     */
     suspend fun addPendingPrize(uuid: UUID, crateId: String, prizeId: String, remaining: PendingParts?)
+
+    /** Adds a pending prize of [uuid], won from prize [prizeId] of [crateId], that gives what [snapshot] holds. */
+    suspend fun addPendingSnapshot(uuid: UUID, crateId: String, prizeId: String, snapshot: PrizeSnapshot)
 
     suspend fun getPendingPrizes(uuid: UUID): List<PendingPrize>
     suspend fun clearPendingPrizes(uuid: UUID)

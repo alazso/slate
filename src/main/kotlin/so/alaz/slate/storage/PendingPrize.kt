@@ -1,20 +1,57 @@
 package so.alaz.slate.storage
 
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.time.Instant
+import so.alaz.slate.crate.PrizeItem
+import so.alaz.slate.item.CustomItemReference
+import so.alaz.slate.item.InvalidItemReferenceException
 
 /**
- * A prize of [crateId] won and not fully delivered, which the player claims. [remaining] is what the claim still
- * gives, or null for a row that Slate 0.7.0 or earlier wrote, which owes every item and reward command of the prize.
+ * A prize [prizeId] of [crateId] won and not fully delivered, which the player claims.
+ *
+ * When [snapshot] is set, the claim gives what it holds and reads nothing of the crate. Otherwise the row was written
+ * before snapshots, and the claim resolves it against the prize as the crate holds it then: [remaining] is the parts
+ * of that prize the claim still gives, or null for a row that Slate 0.7.0 or earlier wrote, which owes every item and
+ * reward command of the prize.
  */
 data class PendingPrize(
     val crateId: String,
     val prizeId: String,
     val createdAt: Instant,
     val remaining: PendingParts? = null,
+    val snapshot: PrizeSnapshot? = null,
 )
+
+/**
+ * What a pending prize gives, taken from the prize when it was won: [items], given in order, then the reward
+ * [commands], run in order as the prize held them, with their placeholders filled when they run.
+ */
+data class PrizeSnapshot(
+    val items: List<SnapshotItem> = emptyList(),
+    val commands: List<String> = emptyList(),
+) {
+    /** Whether nothing is owed. */
+    fun isEmpty(): Boolean = items.isEmpty() && commands.isEmpty()
+}
+
+/** One item a [PrizeSnapshot] gives. */
+sealed interface SnapshotItem {
+    /**
+     * [amount] units of the item whose single unit [ItemStackCodec][so.alaz.slate.item.ItemStackCodec] encoded as
+     * [stack]: the Base64 text of the bytes `ItemStack.serializeAsBytes` wrote, which keep every data component and
+     * the custom data of item plugins.
+     */
+    data class Stack(val stack: String, val amount: Int) : SnapshotItem
+
+    /**
+     * The prize item [item], which could not be built when the prize was won, so a claim builds it: [amount] units of
+     * it, or all it builds when null.
+     */
+    data class Unbuilt(val item: PrizeItem, val amount: Int? = null) : SnapshotItem
+}
 
 /**
  * The parts of a prize a pending prize still gives. [items] maps the index of an item in the prize's item list to the
@@ -68,5 +105,89 @@ internal object PendingJson {
         }.orEmpty()
         val commands = json.getAsJsonArray("commands")?.map { it.asInt }.orEmpty()
         return PendingParts(items, commands)
+    }
+}
+
+/**
+ * The JSON text the column `pending_prizes.snapshot` holds, such as
+ * `{"items":[{"stack":"<Base64>","amount":37},{"item":{"material":"DIAMOND","amount":3},"amount":2}],`
+ * `"commands":["give %player% diamond"]}`. An item is either a `stack` with its `amount`, or an `item` definition with
+ * an optional `amount`, owed in full without one. A definition holds `material`, `amount`, and when set `customItem`,
+ * `ignoredItemId`, `serialized`, `customModelData` and `pdc`.
+ */
+internal object SnapshotJson {
+    fun write(snapshot: PrizeSnapshot?): String? = snapshot?.let {
+        JsonObject().apply {
+            add("items", JsonArray().apply { it.items.forEach { item -> add(writeItem(item)) } })
+            add("commands", JsonArray().apply { it.commands.forEach(::add) })
+        }.toString()
+    }
+
+    fun read(text: String?): PrizeSnapshot? {
+        if (text.isNullOrBlank()) return null
+        val json = JsonParser.parseString(text).asJsonObject
+        val items = json.getAsJsonArray("items")?.map { readItem(it.asJsonObject) }.orEmpty()
+        val commands = json.getAsJsonArray("commands")?.map { it.asString }.orEmpty()
+        return PrizeSnapshot(items, commands)
+    }
+
+    private fun writeItem(item: SnapshotItem): JsonObject = JsonObject().apply {
+        when (item) {
+            is SnapshotItem.Stack -> {
+                addProperty("stack", item.stack)
+                addProperty("amount", item.amount)
+            }
+
+            is SnapshotItem.Unbuilt -> {
+                add("item", writeDefinition(item.item))
+                item.amount?.let { addProperty("amount", it) }
+            }
+        }
+    }
+
+    private fun readItem(json: JsonObject): SnapshotItem {
+        val amount = json.get("amount")?.takeUnless(JsonElement::isJsonNull)?.asInt
+        val stack = json.get("stack")?.takeUnless(JsonElement::isJsonNull)?.asString
+        if (stack != null) return SnapshotItem.Stack(stack, requireNotNull(amount) { "A snapshot stack has no amount" })
+        return SnapshotItem.Unbuilt(readDefinition(json.getAsJsonObject("item")), amount)
+    }
+
+    private fun writeDefinition(item: PrizeItem): JsonObject = JsonObject().apply {
+        addProperty("material", item.material)
+        addProperty("amount", item.amount)
+        item.customItem?.let { addProperty("customItem", it.text) }
+        item.ignoredItemId?.let { addProperty("ignoredItemId", it) }
+        item.serialized?.let { addProperty("serialized", it) }
+        if (item.customModelData.isNotEmpty()) {
+            add("customModelData", JsonArray().apply { item.customModelData.forEach(::add) })
+        }
+        if (item.pdc.isNotEmpty()) {
+            add("pdc", JsonObject().apply { item.pdc.forEach { (key, value) -> addProperty(key, value) } })
+        }
+    }
+
+    /**
+     * Reads a definition. `ignoredItemId` is kept as text and never built, and so is a `customItem` that names no item
+     * plugin Slate knows.
+     */
+    private fun readDefinition(json: JsonObject): PrizeItem {
+        val reference = json.get("customItem")?.takeUnless(JsonElement::isJsonNull)?.asString
+        val customItem = reference?.let {
+            try {
+                CustomItemReference.parse(it)
+            } catch (_: InvalidItemReferenceException) {
+                null
+            }
+        }
+        return PrizeItem(
+            material = json.get("material")?.takeUnless(JsonElement::isJsonNull)?.asString.orEmpty(),
+            amount = json.get("amount")?.takeUnless(JsonElement::isJsonNull)?.asInt ?: 1,
+            customItem = customItem,
+            serialized = json.get("serialized")?.takeUnless(JsonElement::isJsonNull)?.asString,
+            customModelData = json.getAsJsonArray("customModelData")?.map { it.asFloat }.orEmpty(),
+            pdc = json.getAsJsonObject("pdc")?.entrySet()?.associate { (key, value) -> key to value.asString }.orEmpty(),
+            ignoredItemId = reference.takeIf { customItem == null }
+                ?: json.get("ignoredItemId")?.takeUnless(JsonElement::isJsonNull)?.asString,
+        )
     }
 }
