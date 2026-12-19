@@ -21,6 +21,7 @@ import so.alaz.slate.display.DisplayService
 import so.alaz.slate.crate.CrateAmountUnits
 import so.alaz.slate.economy.VaultStatus
 import so.alaz.slate.integration.IntegrationStatuses
+import so.alaz.slate.key.KeyRecipeGuard
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.listener.CrateInteractListener
 import so.alaz.slate.listener.DisplayLifecycleListener
@@ -263,6 +264,7 @@ class SlatePlugin : JavaPlugin() {
             loading = SlateCustomItems::loading,
         )
         server.pluginManager.registerEvents(heldKeyGives, this)
+        KeyRecipeGuard.protect(this, errorReports)
 
         SlateAPI.init(
             this,

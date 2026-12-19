@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A physical key placed in a crafting grid, a crafter or a smithing table gives no result for any `minecraft` recipe, so a key can no longer be crafted into another item as the plain material it is made of, such as a tripwire hook. An item without Slate's crate tag crafts as before, and recipes other plugins register under their own namespace are left alone.
 - An opening counts pity only on a crate with `pity.enabled: true`. Openings of other crates no longer add to their stored pity count.
 - Taking virtual keys (`/slate key take` and the key manager menu) and counting pity on an opening change the stored value with one update relative to it, on every database, so a give, take or opening running at the same time is never lost and a take never brings back a key that an opening consumed at the same time. A take larger than the balance still leaves 0.
 
