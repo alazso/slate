@@ -50,6 +50,7 @@ import so.alaz.taffy.platform.TaskGate
  * Opens crates. The currency costs and grants of a crate move money through [economy], the Vault economy found now, or
  * null when none is. Every balance read, withdraw and deposit runs on the thread [EconomyProvider.thread] names for the
  * player, through [dispatcher]. [crateFile] gives the path of the file a crate was loaded from, for the log.
+ * [animator] shows the animation of an opening, or is null when none can be shown.
  */
 class OpeningPipeline(
     private val keyService: KeyService,
@@ -60,6 +61,7 @@ class OpeningPipeline(
     private val crateEligibilityService: CrateEligibilityService,
     private val economy: () -> EconomyProvider? = { null },
     private val crateFile: (String) -> String? = { null },
+    private val animator: () -> OpeningAnimator? = { so.alaz.slate.api.SlateAPI.guiService() },
 ) {
     private val openings = TaskGate()
     private val completed = LongAdder()
@@ -204,6 +206,11 @@ class OpeningPipeline(
      * is thrown. An opening cancelled before its key is consumed is recorded as failed and ends with its
      * [CancellationException]. Once the key is consumed, its cost is charged or the key is refunded, as [reserve]
      * describes, and an opening whose cost is charged runs to its end: its prize is delivered or kept pending.
+     *
+     * A player who quits or is kicked during the animation gets no part of the prize in the opening: its items and
+     * reward commands are kept pending for a claim, its messages are failed, its currency grants are paid, and the
+     * receipt records each step so. The opening then fails with [FailureReason.DELIVERY_FAILED], or with
+     * [FailureReason.DELIVERY_INCOMPLETE] when nothing is kept pending.
      */
     suspend fun execute(
         player: org.bukkit.entity.Player,
@@ -303,22 +310,24 @@ class OpeningPipeline(
         }
 
         val animationConfig = crate.animation
+        var animationEnd = AnimationEnd.FINISHED
         if (animationConfig?.enabled == true && !skipAnimation) {
-            val guiService = so.alaz.slate.api.SlateAPI.guiService()
-            if (guiService != null) {
+            val animator = animator()
+            if (animator != null) {
                 val decoys = crate.prizes
                     .filter { it.id != prize.id }
                     .shuffled()
                     .take(animationConfig.decoyCount.coerceAtLeast(0))
-                runCatching {
-                    guiService.playAnimation(player, animationConfig, prize, decoys)
+                animationEnd = runCatching {
+                    animator.playAnimation(player, animationConfig, prize, decoys)
                 }.onFailure {
                     if (it !is CancellationException && it !is EntityUnavailableException) {
                         LogUtil.error("opening", "Animation phase failed for crate ${crate.id}", it)
                     }
-                }
+                }.getOrDefault(AnimationEnd.FINISHED)
             }
         }
+        val playerLeft = animationEnd == AnimationEnd.PLAYER_LEFT
 
         val delivery = DeliveryLog(prize)
         withContext(NonCancellable) {
@@ -326,7 +335,11 @@ class OpeningPipeline(
                 storageService.updateOpenReceipt(operation.operationId, OpenReceiptUpdate(deliverySteps = delivery.steps()))
             }
         }
-        deliverPrize(session, operation.operationId, delivery)
+        if (playerLeft) {
+            keepForPlayerWhoLeft(session, operation.operationId, delivery)
+        } else {
+            deliverPrize(session, operation.operationId, delivery)
+        }
         if (!delivery.allConfirmed()) {
             // The key is consumed, so what is left of the prize is recorded also when the opening was cancelled.
             val remaining = delivery.pendingParts()
@@ -347,7 +360,12 @@ class OpeningPipeline(
                 afterConsume(operation.operationId, "record the delivery steps of prize ${prize.id}") {
                     storageService.updateOpenReceipt(operation.operationId, OpenReceiptUpdate(deliverySteps = delivery.steps()))
                 }
-                val step = if (remaining != null) "delivery incomplete, rest queued pending" else "delivery incomplete"
+                val step = when {
+                    playerLeft && remaining != null -> "$PLAYER_LEFT_REASON, prize queued pending"
+                    playerLeft -> PLAYER_LEFT_REASON
+                    remaining != null -> "delivery incomplete, rest queued pending"
+                    else -> "delivery incomplete"
+                }
                 storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.RECOVERABLE, step)
             }
             completed.increment()
@@ -954,6 +972,23 @@ class OpeningPipeline(
         }
     }
 
+    /**
+     * Settles the prize of [session], whose player quit or was kicked during the animation, in [delivery] without
+     * reaching the player: its items and its reward commands are pending, its messages failed, and its currency grants
+     * are paid once on the economy's thread without being cancellable, as [deliverPrize] pays them.
+     */
+    private suspend fun keepForPlayerWhoLeft(session: OpeningSession, operationId: String, delivery: DeliveryLog) {
+        val prize = requireNotNull(session.selectedPrize) { "Prize must be selected before delivery" }
+        if (prize.items.isNotEmpty()) delivery.itemsNotGiven(PLAYER_LEFT_REASON)
+        withContext(NonCancellable) { depositGrants(session, prize, operationId, delivery) }
+        delivery.messagesNotSent(PLAYER_LEFT_REASON)
+        delivery.commandsNotRun(from = 0)
+        LogUtil.warn(
+            "${session.player.name} left during the opening of crate '${session.crate.id}'; the items and commands of " +
+                "prize '${prize.id}' are queued pending",
+        )
+    }
+
     private fun settleItem(delivery: DeliveryLog, where: String, index: Int, outcome: ItemOutcome) {
         when (outcome) {
             is ItemOutcome.Placed -> {
@@ -1290,6 +1325,9 @@ class OpeningPipeline(
 
         /** The longest error message a receipt holds. */
         const val MAX_ERROR_MESSAGE = 512
+
+        /** Why the player steps of a prize did not run when the player quit or was kicked during the animation. */
+        const val PLAYER_LEFT_REASON = "player left during the opening"
     }
 }
 

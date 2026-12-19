@@ -32,6 +32,8 @@ import so.alaz.slate.gui.animation.AnimationGui
 import so.alaz.slate.gui.animation.AnimationTemplate
 import so.alaz.slate.gui.animation.CsgoAnimation
 import so.alaz.slate.gui.animation.SlotMachineAnimation
+import so.alaz.slate.opening.AnimationEnd
+import so.alaz.slate.opening.OpeningAnimator
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.Dispatcher
 import so.alaz.taffy.platform.EntityUnavailableException
@@ -49,13 +51,13 @@ class GuiService(
     private val dispatcher: Dispatcher,
     private val pluginScope: CoroutineScope,
     private val pluginConfigProvider: () -> PluginConfig,
-) : Listener {
+) : Listener, OpeningAnimator {
     private val sessionsByPlayer = ConcurrentHashMap<UUID, GuiSession>()
     private val sessionsByHolderId = ConcurrentHashMap<UUID, GuiSession>()
     private val openMutexByPlayer = ConcurrentHashMap<UUID, Mutex>()
     private val clickInFlightByPlayer = ConcurrentHashMap<UUID, AtomicBoolean>()
     private val shuttingDown = AtomicBoolean(false)
-    private val playingAnimations = ConcurrentHashMap<UUID, AnimationGui>()
+    private val playingAnimations = ConcurrentHashMap<UUID, PlayingAnimation>()
 
     /**
      * Opens [gui] for [player] in place of the menu [player] has open. Opens nothing when the player's thread takes no
@@ -81,12 +83,17 @@ class GuiService(
         }
     }
 
-    suspend fun playAnimation(
+    /**
+     * Opens the animation menu for [player] and plays it. A quit or a kick of the player while it plays stops it at
+     * once and gives [AnimationEnd.PLAYER_LEFT]. Returns [AnimationEnd.FINISHED] without playing when the menu does not
+     * open, and when the animation runs past the configured timeout or fails.
+     */
+    override suspend fun playAnimation(
         player: Player,
         animationConfig: CrateAnimationConfig,
         prize: Prize,
         decoys: List<Prize>,
-    ) {
+    ): AnimationEnd {
         val template = templateFor(animationConfig)
         val gui = AnimationGui(
             template = template,
@@ -101,10 +108,10 @@ class GuiService(
             revealPitch = animationConfig.soundRevealPitch,
         )
         openGui(player, gui)
-        val session = sessionsByPlayer[player.uniqueId] ?: return
+        val session = sessionsByPlayer[player.uniqueId]?.takeIf { it.gui === gui } ?: return AnimationEnd.FINISHED
         val timeoutSeconds = pluginConfigProvider().gui.animationTimeoutSeconds.coerceAtLeast(1)
-        playingAnimations[session.sessionId] = gui
-        try {
+        playingAnimations[session.sessionId] = PlayingAnimation(player.uniqueId, gui)
+        val end = try {
             runCatching {
                 withTimeout(timeoutSeconds.seconds) {
                     gui.play(player, session, scheduler)
@@ -113,11 +120,13 @@ class GuiService(
                 if (it !is CancellationException) {
                     LogUtil.error("gui.animation", "Opening animation failed for ${player.name}", it)
                 }
-            }
+            }.getOrDefault(AnimationEnd.FINISHED)
         } finally {
             playingAnimations.remove(session.sessionId)
         }
+        if (end == AnimationEnd.PLAYER_LEFT) return end
         scheduler.delayedEntity(player, { closeFinishedAnimation(player, session) }, {}, Duration.ofSeconds(5))
+        return end
     }
 
     /**
@@ -151,7 +160,7 @@ class GuiService(
      */
     fun closeAll() {
         shuttingDown.set(true)
-        playingAnimations.forEach { (sessionId, gui) -> gui.abort(sessionId) }
+        playingAnimations.forEach { (sessionId, playing) -> playing.gui.abort(sessionId) }
         sessionsByPlayer.values.toList().forEach { session ->
             val player = plugin.server.getPlayer(session.playerId) ?: return@forEach
             val close = Runnable { player.closeInventory() }
@@ -230,7 +239,9 @@ class GuiService(
         val player = event.player as? Player ?: return
         val animationGui = session.gui as? AnimationGui
         val isAnimationActive = animationGui != null && !animationGui.isComplete(session.sessionId)
-        if (!shuttingDown.get() && isAnimationActive) {
+        if (isAnimationActive && event.reason == InventoryCloseEvent.Reason.DISCONNECT) {
+            animationGui.playerLeft(session.sessionId)
+        } else if (!shuttingDown.get() && isAnimationActive) {
             when (pluginConfigProvider().gui.animationCloseSafeguard) {
                 AnimationCloseSafeguard.COMPLETE_ON_CLOSE -> {
                     animationGui.requestImmediateCompletion(session.sessionId)
@@ -280,8 +291,16 @@ class GuiService(
         }
     }
 
+    /**
+     * Stops the animations of a player who quits or is kicked, so the openings waiting on them resume with
+     * [AnimationEnd.PLAYER_LEFT], and forgets the player's menus.
+     */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = false)
     fun onQuit(event: PlayerQuitEvent) {
+        val playerId = event.player.uniqueId
+        playingAnimations.forEach { (sessionId, playing) ->
+            if (playing.playerId == playerId) playing.gui.playerLeft(sessionId)
+        }
         val session = sessionsByPlayer.remove(event.player.uniqueId) ?: return
         val holder = session.inventory.holder as? GuiInventoryHolder
         if (holder != null) {
@@ -312,7 +331,10 @@ class GuiService(
         }
     }
 
-    private fun templateFor(config: CrateAnimationConfig): AnimationTemplate = when (config.template.lowercase()) {
+    /** The animation [gui] that a coroutine plays for the player [playerId]. */
+    private data class PlayingAnimation(val playerId: UUID, val gui: AnimationGui)
+
+    internal fun templateFor(config: CrateAnimationConfig): AnimationTemplate = when (config.template.lowercase()) {
         "slot-machine" -> SlotMachineAnimation(
             totalTicks = config.durationTicks,
             tickInterval = config.tickInterval,

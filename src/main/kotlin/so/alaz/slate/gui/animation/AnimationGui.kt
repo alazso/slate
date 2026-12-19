@@ -18,6 +18,7 @@ import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.opening.AnimationEnd
 import so.alaz.taffy.platform.Scheduler
 
 enum class AnimationState {
@@ -43,7 +44,7 @@ class AnimationGui(
     private val stateBySession = ConcurrentHashMap<UUID, AnimationState>()
     private val pitchPeakTick = lastTickSoundTick(template)
     private val forceCompleteRequests = ConcurrentHashMap<UUID, Boolean>()
-    private val endsBySession = ConcurrentHashMap<UUID, () -> Unit>()
+    private val endsBySession = ConcurrentHashMap<UUID, (AnimationEnd) -> Unit>()
 
     override suspend fun onAfterOpen(player: Player, session: GuiSession) {
         stateBySession[session.sessionId] = AnimationState.IDLE
@@ -58,15 +59,21 @@ class AnimationGui(
         // Timer-driven completion only; clicks do not alter outcome timing.
     }
 
+    /**
+     * Plays the animation of [session] to [player], one step a tick on the player's thread, and returns how it ended:
+     * [AnimationEnd.PLAYER_LEFT] when the player went offline or retired while it ran, or [playerLeft] was called, and
+     * [AnimationEnd.FINISHED] when it ran to its last frame, [abort] ended it, or [scheduler] did not schedule it.
+     */
     suspend fun play(
         player: Player,
         session: GuiSession,
         scheduler: Scheduler,
-    ) {
+    ): AnimationEnd =
         suspendCancellableCoroutine { continuation ->
             var tick = 0
             var revealPlayed = false
             val completed = AtomicBoolean(false)
+            val scheduling = AtomicBoolean(true)
             val task = AtomicReference<ScheduledTask?>()
 
             fun cancelTask() {
@@ -76,18 +83,18 @@ class AnimationGui(
                 }
             }
 
-            fun finish() {
+            fun finish(end: AnimationEnd) {
                 if (!completed.compareAndSet(false, true)) return
                 endsBySession.remove(session.sessionId)
                 stateBySession[session.sessionId] = AnimationState.COMPLETE
                 if (continuation.isActive) {
-                    continuation.resume(Unit)
+                    continuation.resume(end)
                 }
             }
 
-            fun endAnimation() {
+            fun endAnimation(end: AnimationEnd = AnimationEnd.FINISHED) {
                 cancelTask()
-                finish()
+                finish(end)
             }
 
             fun renderFinalFrame() {
@@ -103,7 +110,7 @@ class AnimationGui(
                     return@Runnable
                 }
                 if (!player.isOnline) {
-                    endAnimation()
+                    endAnimation(AnimationEnd.PLAYER_LEFT)
                     return@Runnable
                 }
 
@@ -130,8 +137,17 @@ class AnimationGui(
                     endAnimation()
                 }
             }
-            endsBySession[session.sessionId] = { endAnimation() }
-            task.set(scheduler.repeatingEntity(player, step, { finish() }, ONE_TICK, ONE_TICK))
+            endsBySession[session.sessionId] = { end -> endAnimation(end) }
+            // A retired callback that runs before repeatingEntity returns is settled below: the scheduler refused the
+            // task when it returns null, and the player retired otherwise.
+            val retired = Runnable {
+                if (!scheduling.compareAndSet(true, false)) finish(AnimationEnd.PLAYER_LEFT)
+            }
+            val scheduled = scheduler.repeatingEntity(player, step, retired, ONE_TICK, ONE_TICK)
+            task.set(scheduled)
+            if (!scheduling.compareAndSet(true, false)) {
+                finish(if (scheduled == null) AnimationEnd.FINISHED else AnimationEnd.PLAYER_LEFT)
+            }
             if (completed.get()) {
                 cancelTask()
             }
@@ -141,14 +157,22 @@ class AnimationGui(
                 cancelTask()
             }
         }
-    }
 
     /**
      * Ends the animation [play] runs for [sessionId] at once, without rendering its last frame, so that [play]
      * returns. Does nothing when no animation of that session is running. May be called from any thread.
      */
     fun abort(sessionId: UUID) {
-        endsBySession[sessionId]?.invoke()
+        endsBySession[sessionId]?.invoke(AnimationEnd.FINISHED)
+    }
+
+    /**
+     * Ends the animation [play] runs for [sessionId] at once, without rendering its last frame, so that [play] returns
+     * [AnimationEnd.PLAYER_LEFT]. Does nothing when no animation of that session is running. May be called from any
+     * thread.
+     */
+    fun playerLeft(sessionId: UUID) {
+        endsBySession[sessionId]?.invoke(AnimationEnd.PLAYER_LEFT)
     }
 
     fun requestImmediateCompletion(sessionId: UUID) {

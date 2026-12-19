@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.gui.GuiSession
+import so.alaz.slate.opening.AnimationEnd
 import so.alaz.taffy.platform.Scheduler
 import java.util.UUID
 
@@ -120,7 +121,7 @@ class AnimationCompatibilityTest {
         val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
         gui.onAfterOpen(player, session)
 
-        gui.play(player, session, scheduler)
+        assertEquals(AnimationEnd.FINISHED, gui.play(player, session, scheduler))
 
         assertTrue(template.ticks.contains(10))
         assertEquals(10, template.ticks.last())
@@ -175,7 +176,7 @@ class AnimationCompatibilityTest {
         val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
         gui.onAfterOpen(mockk(relaxed = true), session)
 
-        gui.play(mockk(relaxed = true), session, scheduler)
+        assertEquals(AnimationEnd.FINISHED, gui.play(mockk(relaxed = true), session, scheduler))
 
         assertTrue(gui.isComplete(session.sessionId))
         assertEquals(emptyList<Int>(), template.ticks)
@@ -192,9 +193,63 @@ class AnimationCompatibilityTest {
         val gui = AnimationGui(template = RecordingTemplate(totalTicks = 10, tickInterval = 1), prize = prize("win"), decoys = emptyList())
         gui.onAfterOpen(mockk(relaxed = true), session)
 
-        gui.play(mockk(relaxed = true), session, scheduler)
+        assertEquals(AnimationEnd.PLAYER_LEFT, gui.play(mockk(relaxed = true), session, scheduler))
 
         assertTrue(gui.isComplete(session.sessionId))
+    }
+
+    @Test
+    fun `a player who retires while the animation repeats ends it as left`() = runTest {
+        var retired: Runnable? = null
+        val scheduler = mockk<Scheduler>()
+        every { scheduler.repeatingEntity(any(), any(), any(), any(), any()) } answers {
+            retired = thirdArg()
+            mockk<ScheduledTask>(relaxed = true)
+        }
+        val session = animationSession()
+        val gui = AnimationGui(template = RecordingTemplate(totalTicks = 10, tickInterval = 1), prize = prize("win"), decoys = emptyList())
+        gui.onAfterOpen(mockk(relaxed = true), session)
+
+        val playing = async { gui.play(mockk(relaxed = true), session, scheduler) }
+        testScheduler.runCurrent()
+        assertFalse(playing.isCompleted)
+        retired!!.run()
+
+        assertEquals(AnimationEnd.PLAYER_LEFT, playing.await())
+        assertTrue(gui.isComplete(session.sessionId))
+    }
+
+    @Test
+    fun `a player gone offline at a step ends the animation as left without rendering`() = runTest {
+        val template = RecordingTemplate(totalTicks = 10, tickInterval = 1)
+        val player = mockk<Player>(relaxed = true)
+        every { player.isOnline } returns false
+        val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
+
+        assertEquals(AnimationEnd.PLAYER_LEFT, gui.play(player, animationSession(), immediateScheduler()))
+
+        assertEquals(emptyList<Int>(), template.ticks)
+    }
+
+    @Test
+    fun `a player who leaves stops the running animation and play returns left`() = runTest {
+        val handle = mockk<ScheduledTask>()
+        every { handle.isCancelled } returns false
+        every { handle.cancel() } returns ScheduledTask.CancelledState.CANCELLED_BY_CALLER
+        val scheduler = mockk<Scheduler>()
+        every { scheduler.repeatingEntity(any(), any(), any(), any(), any()) } returns handle
+        val template = RecordingTemplate(totalTicks = 10, tickInterval = 1)
+        val session = animationSession()
+        val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
+        gui.onAfterOpen(mockk(relaxed = true), session)
+
+        val playing = async { gui.play(mockk(relaxed = true), session, scheduler) }
+        testScheduler.runCurrent()
+        gui.playerLeft(session.sessionId)
+
+        assertEquals(AnimationEnd.PLAYER_LEFT, playing.await())
+        io.mockk.verify(exactly = 1) { handle.cancel() }
+        assertEquals(emptyList<Int>(), template.ticks)
     }
 
     @Test
@@ -214,7 +269,7 @@ class AnimationCompatibilityTest {
         assertFalse(playing.isCompleted)
 
         gui.abort(session.sessionId)
-        playing.await()
+        assertEquals(AnimationEnd.FINISHED, playing.await())
 
         io.mockk.verify(exactly = 1) { handle.cancel() }
         assertTrue(gui.isComplete(session.sessionId))
