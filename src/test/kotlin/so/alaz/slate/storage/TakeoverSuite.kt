@@ -109,7 +109,7 @@ abstract class TakeoverSuite {
 
         val after = database.rows()
         assertEquals(before - VERSION_TABLE - OPERATIONS - PENDING, after - versionTable - BASELINE_TABLE - OPERATIONS - PENDING)
-        assertEquals(before.getValue(PENDING).map { it + "NULL" + "NULL" }, after.getValue(PENDING))
+        assertEquals(before.getValue(PENDING).map { it + "NULL" + "NULL" + "NULL" + "NULL" }, after.getValue(PENDING))
         val receipts = before.getValue(OPERATIONS).map { row ->
             val requestId = row[REQUEST_ID].takeUnless { it == "NULL" } ?: "legacy:${row[0]}"
             row.take(REQUEST_ID) + requestId + row.drop(REQUEST_ID + 1) + List(RECEIPT_COLUMNS) { "NULL" }
@@ -170,10 +170,10 @@ abstract class TakeoverSuite {
 
             assertEquals(
                 listOf(pending("legendary", "diamond_pack"), pending("common", "iron_pack")),
-                storage.getPendingPrizes(ALEX),
+                storage.getPendingPrizes(ALEX).map { it.copy(id = 0) },
             )
             assertEquals(emptyList<PendingPrize>(), storage.getPendingPrizes(BLAKE))
-            assertEquals(listOf(pending("legendary", "emerald_pack")), storage.getPendingPrizes(CASEY))
+            assertEquals(listOf(pending("legendary", "emerald_pack")), storage.getPendingPrizes(CASEY).map { it.copy(id = 0) })
 
             assertEquals(
                 listOf(

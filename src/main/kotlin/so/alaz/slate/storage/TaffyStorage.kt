@@ -310,18 +310,25 @@ class TaffyStorage(
         }
     }
 
-    override suspend fun addPendingSnapshot(uuid: UUID, crateId: String, prizeId: String, snapshot: PrizeSnapshot) {
+    override suspend fun addPendingSnapshot(
+        uuid: UUID,
+        crateId: String,
+        prizeId: String,
+        snapshot: PrizeSnapshot,
+        operationId: String?,
+    ) {
         write { tx ->
-            tx.update("INSERT INTO pending_prizes (uuid, crate_id, prize_id, created_at, snapshot) VALUES (?, ?, ?, ?, ?)") {
-                it.uuid(uuid).text(crateId).text(prizeId).time(tx.now()).text(SnapshotJson.write(snapshot))
+            tx.update(INSERT_PENDING) {
+                it.uuid(uuid).text(crateId).text(prizeId).time(tx.now()).text(null).text(SnapshotJson.write(snapshot))
+                    .text(operationId).bool(false)
             }
         }
     }
 
     override suspend fun getPendingPrizes(uuid: UUID): List<PendingPrize> = read { tx ->
         tx.query(
-            "SELECT crate_id, prize_id, created_at, remaining, snapshot FROM pending_prizes WHERE uuid = ? " +
-                "ORDER BY created_at, id",
+            "SELECT id, crate_id, prize_id, created_at, remaining, snapshot, operation_id, outcome_unknown " +
+                "FROM pending_prizes WHERE uuid = ? ORDER BY created_at, id",
             { it.uuid(uuid) },
             {
                 PendingPrize(
@@ -330,13 +337,62 @@ class TaffyStorage(
                     createdAt = it.instant("created_at"),
                     remaining = PendingJson.read(it.text("remaining")),
                     snapshot = SnapshotJson.read(it.text("snapshot")),
+                    operationId = it.text("operation_id"),
+                    outcomeUnknown = it.bool("outcome_unknown") ?: false,
+                    id = it.long("id"),
                 )
             },
         )
     }
 
-    override suspend fun clearPendingPrizes(uuid: UUID) {
-        write { tx -> tx.update("DELETE FROM pending_prizes WHERE uuid = ?") { it.uuid(uuid) } }
+    override suspend fun takePendingPrizes(uuid: UUID, ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        write { tx ->
+            // Rows are deleted in ascending id order, so two takes that share rows lock them in the same order.
+            for (id in ids.toSortedSet()) {
+                val removed = tx.update("DELETE FROM pending_prizes WHERE id = ? AND uuid = ?") { it.integer(id).uuid(uuid) }
+                if (removed != 1) throw PendingPrizeTakenException(id)
+            }
+        }
+    }
+
+    override suspend fun settleClaim(uuid: UUID, kept: List<PendingPrize>, closed: List<ClosedOperation>) {
+        if (kept.isEmpty() && closed.isEmpty()) return
+        write { tx ->
+            for (entry in kept) {
+                tx.update(INSERT_PENDING) {
+                    it.uuid(uuid).text(entry.crateId).text(entry.prizeId).time(entry.createdAt)
+                        .text(PendingJson.write(entry.remaining)).text(SnapshotJson.write(entry.snapshot))
+                        .text(entry.operationId).bool(entry.outcomeUnknown)
+                }
+            }
+            for (operation in closed) {
+                val steps = tx.queryOne(
+                    "SELECT delivery_steps FROM open_operations WHERE operation_id = ?",
+                    { it.text(operation.operationId) },
+                    { ReceiptJson.steps(it.text("delivery_steps")) },
+                ).orElse(null) ?: continue
+                val settled = if (operation.unknown) DeliveryStepStatus.ATTEMPTED else DeliveryStepStatus.CONFIRMED
+                val claimed = steps.map { step ->
+                    if (step.status == DeliveryStepStatus.PENDING) step.copy(status = settled) else step
+                }
+                val complete = claimed.all { it.status == DeliveryStepStatus.CONFIRMED }
+                val state = if (complete) OpenOperationState.DELIVERED else OpenOperationState.RECOVERABLE
+                tx.update(
+                    "UPDATE open_operations SET state = ?, delivery_steps = ?, updated_at = ? WHERE operation_id = ?",
+                ) {
+                    it.text(state.name).text(ReceiptJson.steps(claimed)).time(tx.now()).text(operation.operationId)
+                }
+                val message = when {
+                    operation.unknown -> CLAIMED_UNKNOWN_STEP
+                    complete -> CLAIMED_STEP
+                    else -> CLAIMED_INCOMPLETE_STEP
+                }
+                tx.update(INSERT_STEP) {
+                    it.text(operation.operationId).text(state.name).text(message).time(tx.now())
+                }
+            }
+        }
     }
 
     override suspend fun getCooldown(uuid: UUID, crateId: String): Instant? = read { tx ->
@@ -794,6 +850,7 @@ class TaffyStorage(
             Migration(8, "open_receipts"),
             Migration(9, "pending_parts"),
             Migration(10, "pending_snapshots"),
+            Migration(11, "pending_operations"),
         )
 
         /**
@@ -870,6 +927,22 @@ class TaffyStorage(
         /** Adds 1 to a stored pity count below [Int.MAX_VALUE]. */
         private const val INCREMENT_PITY =
             "UPDATE pity SET count = count + 1 WHERE uuid = ? AND crate_id = ? AND count < ${Int.MAX_VALUE}"
+
+        private const val INSERT_PENDING =
+            "INSERT INTO pending_prizes (uuid, crate_id, prize_id, created_at, remaining, snapshot, operation_id, " +
+                "outcome_unknown) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+
+        /** The step a claim adds to the receipt of a pending prize it gave in full. */
+        const val CLAIMED_STEP = "pending prize claimed"
+
+        /** The step a claim adds to the receipt of a pending prize it gave in full, part of it with an unknown outcome. */
+        const val CLAIMED_UNKNOWN_STEP = "pending prize claimed, outcome of part of it unknown"
+
+        /**
+         * The step a claim adds to the receipt of a pending prize it gave in full when another step of the receipt
+         * failed or has an unknown outcome, such as a currency grant that was not paid.
+         */
+        const val CLAIMED_INCOMPLETE_STEP = "pending prize claimed, rest incomplete"
 
         private const val INSERT_STEP =
             "INSERT INTO open_operation_steps (operation_id, state, message, created_at) VALUES (?, ?, ?, ?)"

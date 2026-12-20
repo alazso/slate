@@ -132,6 +132,9 @@ messages:
     claim:
       processing: "<gray>Checking your pending rewards...</gray>"
       result: "<green>Claim complete.</green> <gray>Total: {total} | Delivered: {delivered} | Remaining: {remaining}</gray>"
+      in_progress: "<yellow>Your pending rewards are already being claimed. Try again in a moment.</yellow>"
+      failed: "<red>Your pending rewards could not be claimed right now.</red> <gray>Try again later, or ask staff if they are gone.</gray>"
+      pending_on_join: "<yellow>You have {count} pending reward(s) waiting.</yellow> <click:run_command:'/crates claim'><green>[Click to claim]</green></click>"
 
     anchor:
       set_success: "<green>Anchor set.</green> <gray>Crate: {crate} at {x}, {y}, {z}</gray>"

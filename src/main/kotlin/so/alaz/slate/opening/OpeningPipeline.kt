@@ -41,6 +41,7 @@ import so.alaz.slate.storage.OpenReceiptUpdate
 import so.alaz.slate.storage.PendingParts
 import so.alaz.slate.storage.PrizeSnapshot
 import so.alaz.slate.storage.SnapshotItem
+import so.alaz.slate.storage.SnapshotJson
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.hooks.EconomyProvider
@@ -211,9 +212,9 @@ class OpeningPipeline(
      * [CancellationException]. Once the key is consumed, its cost is charged or the key is refunded, as [reserve]
      * describes, and an opening whose cost is charged runs to its end: its prize is delivered or kept pending.
      *
-     * A player who quits or is kicked during the animation gets no part of the prize in the opening: its items and
-     * reward commands are kept pending for a claim, its messages are failed, its currency grants are paid, and the
-     * receipt records each step so. The opening then fails with [FailureReason.DELIVERY_FAILED], or with
+     * A player who quits or is kicked during the animation gets no part of the prize in the opening: its items,
+     * messages and reward commands are kept pending for a claim, its currency grants are paid, and the receipt records
+     * each step so. The opening then fails with [FailureReason.DELIVERY_FAILED], or with
      * [FailureReason.DELIVERY_INCOMPLETE] when nothing is kept pending.
      */
     suspend fun execute(
@@ -347,35 +348,65 @@ class OpeningPipeline(
         if (!delivery.allConfirmed()) {
             // The key is consumed, so what is left of the prize is recorded also when the opening was cancelled.
             val remaining = delivery.pendingParts()
+            val messagesOwed = delivery.messagesPending()
+            val queued = remaining != null || messagesOwed
+            var kept = queued
             withContext(NonCancellable) {
-                if (remaining != null) {
-                    val snapshot = snapshot(prize, remaining, delivery.leftovers(), delivery.unbuiltItems())
-                    storageService.addPendingSnapshot(player.uniqueId, crate.id, prize.id, snapshot)
-                }
                 // The open_log row counts this opening toward max-pulls, as for a delivered prize.
                 afterConsume(operation.operationId, "log the opening of crate ${crate.id} for ${player.name}") {
                     storageService.logOpen(player.uniqueId, crate.id, prize.id, prize.name, keyType)
                 }
-                storageService.updateOpenOperation(
-                    operation.operationId,
-                    OpenOperationState.RECOVERABLE,
-                    prizeId = prize.id,
-                    errorMessage = delivery.problems(),
-                )
+                afterConsume(operation.operationId, "mark the opening of prize ${prize.id} recoverable") {
+                    storageService.updateOpenOperation(
+                        operation.operationId,
+                        OpenOperationState.RECOVERABLE,
+                        prizeId = prize.id,
+                        errorMessage = delivery.problems(),
+                    )
+                }
                 afterConsume(operation.operationId, "record the delivery steps of prize ${prize.id}") {
                     storageService.updateOpenReceipt(operation.operationId, OpenReceiptUpdate(deliverySteps = delivery.steps()))
                 }
                 val step = when {
-                    playerLeft && remaining != null -> "$PLAYER_LEFT_REASON, prize queued pending"
+                    playerLeft && queued -> "$PLAYER_LEFT_REASON, prize queued pending"
                     playerLeft -> PLAYER_LEFT_REASON
-                    remaining != null -> "delivery incomplete, rest queued pending"
+                    queued -> "delivery incomplete, rest queued pending"
                     else -> "delivery incomplete"
                 }
-                storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.RECOVERABLE, step)
+                afterConsume(operation.operationId, "record the incomplete delivery of prize ${prize.id}") {
+                    storageService.appendOpenOperationStep(operation.operationId, OpenOperationState.RECOVERABLE, step)
+                }
+                // Written after the receipt holds its final state and delivery steps, so a claim that gives this
+                // pending prize and closes the receipt is never overwritten by this opening. A receipt write that
+                // fails is logged and does not stop the pending prize from being written. A pending prize that
+                // cannot be written is logged with what it owes, and the receipt records it.
+                if (queued) {
+                    val snapshot = snapshot(prize, remaining ?: PendingParts(), delivery.leftovers(), delivery.unbuiltItems())
+                        .copy(messages = if (messagesOwed) renderMessages(crate.id, prize) else emptyList())
+                    try {
+                        storageService.addPendingSnapshot(player.uniqueId, crate.id, prize.id, snapshot, operation.operationId)
+                    } catch (failure: Exception) {
+                        kept = false
+                        LogUtil.error(
+                            "opening",
+                            "Could not keep prize '${prize.id}' of crate '${crate.id}' pending for ${player.name} " +
+                                "(${player.uniqueId}), open operation ${operation.operationId}; give it by hand: " +
+                                SnapshotJson.write(snapshot),
+                            failure,
+                        )
+                        afterConsume(operation.operationId, "record that prize ${prize.id} could not be kept pending") {
+                            storageService.appendOpenOperationStep(
+                                operation.operationId,
+                                OpenOperationState.RECOVERABLE,
+                                PENDING_NOT_STORED,
+                            )
+                        }
+                    }
+                }
             }
             completed.increment()
             return OpeningResult.Failure(
-                if (remaining != null) FailureReason.DELIVERY_FAILED else FailureReason.DELIVERY_INCOMPLETE,
+                if (kept) FailureReason.DELIVERY_FAILED else FailureReason.DELIVERY_INCOMPLETE,
             )
         }
 
@@ -935,12 +966,12 @@ class OpeningPipeline(
      * - an item: confirmed as far as it fits in the inventory, with only its leftover pending; pending in full when it
      *   cannot be built; attempted, and never queued, when adding it to the inventory throws;
      * - a grant: confirmed, or failed and logged for staff to pay by hand, since a claim pays no grant;
-     * - the messages: confirmed, or failed, since a claim sends none;
+     * - the messages: confirmed, or failed when sending them threw;
      * - the commands: run in order up to the first that does not run, which is pending with every command after it. A
      *   command that throws stays attempted and is never run again, since it may have taken effect.
      *
-     * When the player's thread takes no task, or the opening is cancelled before a player step starts, the items or
-     * commands of that step are pending and its messages failed. A step that succeeded is never queued again.
+     * When the player's thread takes no task, or the opening is cancelled before a player step starts, the items,
+     * messages or commands of that step are pending. A step that succeeded is never queued again.
      */
     private suspend fun deliverPrize(session: OpeningSession, operationId: String, delivery: DeliveryLog) {
         val prize = requireNotNull(session.selectedPrize) { "Prize must be selected before delivery" }
@@ -966,7 +997,7 @@ class OpeningPipeline(
             if (messageFailure == null) {
                 delivery.messagesSent()
             } else {
-                delivery.messagesNotSent("messages not sent")
+                delivery.messagesFailed("messages not sent")
                 LogUtil.error("opening", "Could not send the messages of $where", messageFailure)
             }
             settleCommands(delivery, where, prize, outcomes)
@@ -979,8 +1010,8 @@ class OpeningPipeline(
 
     /**
      * Settles the prize of [session], whose player quit or was kicked during the animation, in [delivery] without
-     * reaching the player: its items and its reward commands are pending, its messages failed, and its currency grants
-     * are paid once on the economy's thread without being cancellable, as [deliverPrize] pays them.
+     * reaching the player: its items, messages and reward commands are pending, and its currency grants are paid once
+     * on the economy's thread without being cancellable, as [deliverPrize] pays them.
      */
     private suspend fun keepForPlayerWhoLeft(session: OpeningSession, operationId: String, delivery: DeliveryLog) {
         val prize = requireNotNull(session.selectedPrize) { "Prize must be selected before delivery" }
@@ -989,8 +1020,8 @@ class OpeningPipeline(
         delivery.messagesNotSent(PLAYER_LEFT_REASON)
         delivery.commandsNotRun(from = 0)
         LogUtil.warn(
-            "${session.player.name} left during the opening of crate '${session.crate.id}'; the items and commands of " +
-                "prize '${prize.id}' are queued pending",
+            "${session.player.name} left during the opening of crate '${session.crate.id}'; the items, messages and " +
+                "commands of prize '${prize.id}' are queued pending",
         )
     }
 
@@ -1111,13 +1142,20 @@ class OpeningPipeline(
 
     /** Sends the messages of [prize] to the player of [session]. Call on the player's thread. */
     private fun sendMessages(session: OpeningSession, prize: Prize) {
-        for (message in prize.messages) {
-            val variables = ProbabilityVariableService.crateVariables(session.crate.id) +
-                ProbabilityVariableService.rewardVariables(session.crate.id, prize.id) +
-                (prize.tier?.let { ProbabilityVariableService.tierVariables(session.crate.id, it) } ?: emptyMap())
-            val rendered = ProbabilityVariableService.render(message, variables)
+        for (rendered in renderMessages(session.crate.id, prize)) {
             so.alaz.slate.api.SlateAPI.messages()?.sendTemplate(session.player, rendered)
         }
+    }
+
+    /**
+     * The messages of [prize] of the crate [crateId], with the chance variables of the crate, the prize and its tier
+     * filled in.
+     */
+    private fun renderMessages(crateId: String, prize: Prize): List<String> = prize.messages.map { message ->
+        val variables = ProbabilityVariableService.crateVariables(crateId) +
+            ProbabilityVariableService.rewardVariables(crateId, prize.id) +
+            (prize.tier?.let { ProbabilityVariableService.tierVariables(crateId, it) } ?: emptyMap())
+        ProbabilityVariableService.render(message, variables)
     }
 
     /**
@@ -1351,13 +1389,25 @@ class OpeningPipeline(
             if (messages != null) messages = DeliveryStepStatus.CONFIRMED
         }
 
-        /** The messages were not sent, for [reason]. A claim sends no message, so they are failed. */
+        /** The messages did not start, for [reason], so they are pending. */
         @Synchronized
         fun messagesNotSent(reason: String) {
+            if (messages == null) return
+            messages = DeliveryStepStatus.PENDING
+            problems += reason
+        }
+
+        /** Sending the messages threw, for [reason], so they are failed and never sent again. */
+        @Synchronized
+        fun messagesFailed(reason: String) {
             if (messages == null) return
             messages = DeliveryStepStatus.FAILED
             problems += reason
         }
+
+        /** Whether the messages are pending. */
+        @Synchronized
+        fun messagesPending(): Boolean = messages == DeliveryStepStatus.PENDING
 
         @Synchronized
         fun commandRan(index: Int) {
@@ -1390,6 +1440,9 @@ class OpeningPipeline(
 
         /** Why the player steps of a prize did not run when the player quit or was kicked during the animation. */
         const val PLAYER_LEFT_REASON = "player left during the opening"
+
+        /** The receipt step of an opening whose pending prize could not be stored. */
+        const val PENDING_NOT_STORED = "pending prize could not be stored, give it by hand"
 
         /** How long, in milliseconds, [snapshot] waits for the global region thread to build the items of a prize. */
         const val SNAPSHOT_WAIT_MILLIS = 5_000L

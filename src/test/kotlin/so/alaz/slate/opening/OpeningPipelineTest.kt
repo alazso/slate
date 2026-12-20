@@ -2,6 +2,7 @@ package so.alaz.slate.opening
 
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -62,6 +63,7 @@ import so.alaz.slate.player.ClaimSummary
 import so.alaz.slate.storage.OpenOperationState
 import so.alaz.slate.storage.PrizeSnapshot
 import so.alaz.slate.storage.SnapshotItem
+import so.alaz.slate.storage.SnapshotJson
 import so.alaz.slate.storage.PendingPrize
 import so.alaz.slate.storage.DeliveryStep
 import so.alaz.slate.storage.DeliveryStepStatus
@@ -206,7 +208,7 @@ class OpeningPipelineTest {
         assertEquals(OpeningResult.Success(prize.id), result)
         coVerify(exactly = 1) { storage.logOpen(playerId, crate.id, prize.id, prize.name, KeyType.Virtual) }
         coVerify(exactly = 1) { storage.setCooldown(playerId, crate.id, any()) }
-        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any(), any()) }
         assertEquals(1, pipeline.completedOpenings())
     }
 
@@ -437,11 +439,56 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, PrizeSnapshot(commands = listOf("invalid %player%"))) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, PrizeSnapshot(commands = listOf("invalid %player%")), any()) }
         coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
         assertEquals(1, pipeline.completedOpenings())
         assertEquals(listOf("opening"), reported.map { it.first })
         assertEquals("Command delivery failed for 'invalid %player%'", reported.single().second.message)
+    }
+
+    @Test
+    fun `failing receipt writes of an incomplete delivery still write the pending prize`() = runTest {
+        val keyService = mockk<KeyService>()
+        val prizeEngine = mockk<PrizeEngine>()
+        val pityTracker = mockk<PityTracker>()
+        val storage = mockk<StorageService>(relaxed = true)
+        val dispatcher = FakeDispatcher()
+        val crate = testCrate(
+            prize = Prize(
+                id = "p-cmd",
+                name = "Command Prize",
+                tier = null,
+                weight = 1,
+                broadcast = false,
+                broadcastMessage = "",
+                items = emptyList(),
+                commands = listOf("invalid %player%"),
+                messages = emptyList(),
+            ),
+        )
+        val prize = crate.prizes.single()
+        val playerId = player.uniqueId
+
+        every { Bukkit.dispatchCommand(any(), any()) } returns false
+        coEvery { storage.getCooldown(any(), any()) } returns null
+        coEvery { storage.countOpens(any(), any()) } returns 0
+        coEvery { keyService.countKeys(player, crate, KeyType.Virtual) } returns crate.requiredKeys
+        coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } returns true
+        coEvery { prizeEngine.select(crate, null, 0) } returns selection(prize)
+        stubCreatedOperation(storage, player.uniqueId, crate.id, KeyType.Virtual)
+        coEvery { storage.updateOpenOperation(any(), OpenOperationState.RECOVERABLE, any(), any()) } throws
+            IllegalStateException("lock wait timeout")
+        coEvery { storage.appendOpenOperationStep(any(), OpenOperationState.RECOVERABLE, any()) } throws
+            IllegalStateException("deadlock")
+
+        val pipeline = OpeningPipeline(keyService, prizeEngine, pityTracker, storage, dispatcher, CrateEligibilityService())
+        val result = pipeline.execute(player, crate, KeyType.Virtual)
+
+        assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
+        coVerify(exactly = 1) {
+            storage.addPendingSnapshot(playerId, crate.id, prize.id, PrizeSnapshot(commands = listOf("invalid %player%")), any())
+        }
+        assertEquals(1, pipeline.completedOpenings())
     }
 
     @Test
@@ -521,7 +568,7 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending()) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(), any()) }
         assertEquals(emptyMap<Material, Int>(), slots.given)
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
@@ -538,11 +585,62 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending()) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(), any()) }
         coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
+        coVerifyOrder {
+            storage.updateOpenOperation(any(), OpenOperationState.RECOVERABLE, prize.id, any())
+            storage.updateOpenReceipt(any(), match { update -> update.deliverySteps.orEmpty().any { it.status == DeliveryStepStatus.PENDING } })
+            storage.appendOpenOperationStep(any(), OpenOperationState.RECOVERABLE, "delivery incomplete, rest queued pending")
+            storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(), any())
+        }
         io.mockk.verify(exactly = 1) { inventory.addItem(*anyVararg()) }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "reward TestPlayer") }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `a pending prize that cannot be stored is logged with what it owes and recorded on the receipt`() = runTest {
+        val errors = CopyOnWriteArrayList<String>()
+        val reports = ErrorReports()
+        reports.install({ source, error -> reported += source to error }, { source, error -> reported += source to error })
+        LogUtil.init(
+            Logger.getAnonymousLogger().apply {
+                useParentHandlers = false
+                addHandler(object : java.util.logging.Handler() {
+                    override fun publish(record: java.util.logging.LogRecord) {
+                        if (record.level == java.util.logging.Level.SEVERE) errors += record.message
+                    }
+
+                    override fun flush() = Unit
+
+                    override fun close() = Unit
+                })
+            },
+            reports,
+        )
+        val crate = testCrate(prize = itemPrize().copy(commands = listOf("reward %player%")))
+        val prize = crate.prizes.single()
+        val storage = mockk<StorageService>(relaxed = true)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher()) {}
+        every { inventory.addItem(*anyVararg()) } returns hashMapOf(0 to oneItem())
+        coEvery { storage.addPendingSnapshot(any(), any(), any(), any(), any()) } throws IllegalStateException("database gone")
+
+        val result = pipeline.execute(player, crate, KeyType.Virtual)
+
+        assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_INCOMPLETE), result)
+        coVerifyOrder {
+            storage.appendOpenOperationStep(any(), OpenOperationState.RECOVERABLE, "delivery incomplete, rest queued pending")
+            storage.addPendingSnapshot(player.uniqueId, crate.id, prize.id, oneDiamondPending(), any())
+            storage.appendOpenOperationStep(
+                any(),
+                OpenOperationState.RECOVERABLE,
+                "pending prize could not be stored, give it by hand",
+            )
+        }
+        assertEquals(listOf("database gone"), reported.map { it.second.message })
+        val logged = errors.single()
+        assertTrue(SnapshotJson.write(oneDiamondPending())!! in logged, logged)
+        assertTrue("TestPlayer" in logged && "'${prize.id}'" in logged, logged)
     }
 
     @Test
@@ -558,7 +656,7 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, PrizeSnapshot(commands = listOf("second %player%", "third %player%"))) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, PrizeSnapshot(commands = listOf("second %player%", "third %player%")), any()) }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first TestPlayer") }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "second TestPlayer") }
         io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), "third TestPlayer") }
@@ -586,7 +684,7 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, PrizeSnapshot(commands = listOf("third %player%"))) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, PrizeSnapshot(commands = listOf("third %player%")), any()) }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "second TestPlayer") }
         io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), "third TestPlayer") }
         assertEquals(
@@ -611,7 +709,7 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_INCOMPLETE), result)
-        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any(), any()) }
         assertEquals(
             listOf(DeliveryStepStatus.CONFIRMED, DeliveryStepStatus.CONFIRMED, DeliveryStepStatus.ATTEMPTED),
             receipts.values.single().deliverySteps.map { it.status },
@@ -652,7 +750,7 @@ class OpeningPipelineTest {
         )
         assertEquals(2, debits.get())
         assertEquals(listOf(prize.id, prize.id), logged.toList())
-        coVerify(exactly = 2) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending()) }
+        coVerify(exactly = 2) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(), any()) }
         assertEquals(2L, pipeline.completedOpenings())
         assertEquals(
             listOf(listOf(0), listOf(1), listOf(2)),
@@ -675,7 +773,7 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_INCOMPLETE), result)
-        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any(), any()) }
         coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "reward TestPlayer") }
         assertEquals(
@@ -709,9 +807,12 @@ class OpeningPipelineTest {
             listOf(InventorySlots.stack(Material.EMERALD, 64), InventorySlots.stack(Material.EMERALD, 64))
         }
         val written = CopyOnWriteArrayList<PrizeSnapshot>()
-        coEvery { storage.addPendingSnapshot(playerId, crate.id, prize.id, capture(written)) } returns Unit
+        coEvery { storage.addPendingSnapshot(playerId, crate.id, prize.id, capture(written), any()) } returns Unit
         coEvery { storage.getPendingPrizes(playerId) } answers {
             listOf(PendingPrize(crate.id, prize.id, Instant.now(), snapshot = written.last()))
+        }
+        coEvery { storage.settleClaim(playerId, any(), any()) } answers {
+            secondArg<List<PendingPrize>>().forEach { written += requireNotNull(it.snapshot) }
         }
         // Two empty slots and 30 room on a stack of emeralds: the diamonds and 94 emeralds fit.
         fillInventory(emptySlots = 2)
@@ -750,7 +851,7 @@ class OpeningPipelineTest {
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), claims.claimPending(player))
         assertEquals(mapOf(Material.DIAMOND to 64, Material.EMERALD to 128), slots.given)
         assertEquals(2, written.size)
-        coVerify(exactly = 2) { storage.clearPendingPrizes(playerId) }
+        coVerify(exactly = 2) { storage.takePendingPrizes(playerId, any()) }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), any()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
@@ -786,7 +887,7 @@ class OpeningPipelineTest {
             listOf(InventorySlots.stack(Material.DIAMOND, 3))
         }
         val written = CopyOnWriteArrayList<PrizeSnapshot>()
-        coEvery { storage.addPendingSnapshot(playerId, crate.id, prize.id, capture(written)) } returns Unit
+        coEvery { storage.addPendingSnapshot(playerId, crate.id, prize.id, capture(written), any()) } returns Unit
         every { Bukkit.dispatchCommand(any(), "reward TestPlayer") } returns false
         fillInventory()
 
@@ -815,7 +916,7 @@ class OpeningPipelineTest {
         assertEquals(mapOf(Material.DIAMOND to 3), slots.given)
         io.mockk.verify(exactly = 2) { Bukkit.dispatchCommand(any(), "reward TestPlayer") }
         io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), "other TestPlayer") }
-        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, any()) }
         assertEquals(listOf("opening"), reported.map { it.first })
     }
 
@@ -836,9 +937,56 @@ class OpeningPipelineTest {
         dispatcher.refuse()
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), opening.await())
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, unbuiltPending(prize)) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, unbuiltPending(prize), any()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `messages the player's thread does not send are kept pending under the receipt of the opening`() = runTest {
+        val dispatcher = FakeDispatcher()
+        val crate = testCrate(prize = defaultPrize())
+        val prize = crate.prizes.single()
+        val playerId = player.uniqueId
+        val storage = mockk<StorageService>(relaxed = true)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher) { dispatcher.refuse() }
+        val receipts = stubReceipts(storage)
+
+        val result = pipeline.execute(player, crate, KeyType.Virtual)
+
+        assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
+        val receipt = receipts.values.single()
+        coVerify(exactly = 1) {
+            storage.addPendingSnapshot(playerId, crate.id, prize.id, PrizeSnapshot(messages = listOf("<green>win</green>")), receipt.operationId)
+        }
+        assertEquals(listOf(DeliveryStep(DeliveryStep.MESSAGES, DeliveryStepStatus.PENDING, "1 message(s)")), receipt.deliverySteps)
+        assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `messages whose sending throws are failed and not kept pending`() = runTest {
+        val crate = testCrate(prize = defaultPrize())
+        val storage = mockk<StorageService>(relaxed = true)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher()) {}
+        val receipts = stubReceipts(storage)
+        val messages = mockk<so.alaz.slate.message.SlateMessages>()
+        every { messages.sendTemplate(any(), any(), any(), any()) } throws IllegalStateException("chat broke")
+        mockkObject(so.alaz.slate.api.SlateAPI)
+        try {
+            every { so.alaz.slate.api.SlateAPI.messages() } returns messages
+
+            val result = pipeline.execute(player, crate, KeyType.Virtual)
+
+            assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_INCOMPLETE), result)
+        } finally {
+            unmockkObject(so.alaz.slate.api.SlateAPI)
+        }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any(), any()) }
+        assertEquals(
+            listOf(DeliveryStep(DeliveryStep.MESSAGES, DeliveryStepStatus.FAILED, "1 message(s)")),
+            receipts.values.single().deliverySteps,
+        )
+        assertEquals(listOf("chat broke"), reported.map { it.second.message })
     }
 
     @Test
@@ -871,7 +1019,7 @@ class OpeningPipelineTest {
         scheduler.close()
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), opening.await())
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, unbuiltPending(prize)) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, unbuiltPending(prize), any()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
@@ -1100,7 +1248,7 @@ class OpeningPipelineTest {
 
         assertEquals(OpeningResult.Success(crate.prizes.single().id), result)
         assertEquals(listOf(java.math.BigDecimal("500")), economy.deposits)
-        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any(), any()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
 
@@ -1117,7 +1265,7 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending()) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(), any()) }
         assertEquals(1, economy.deposits.size)
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
 
@@ -1149,7 +1297,7 @@ class OpeningPipelineTest {
         opening.join()
 
         assertEquals(listOf(java.math.BigDecimal("500")), economy.deposits)
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending()) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(), any()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
     }
 
@@ -1209,7 +1357,7 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending()) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(), any()) }
         coVerify(exactly = 1) { storage.updateOpenOperation(any(), OpenOperationState.RECOVERABLE, prize.id, "inventory full; currency grants not paid") }
         coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
         assertEquals(
@@ -1253,7 +1401,7 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_INCOMPLETE), result)
-        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any(), any()) }
         assertEquals(listOf(java.math.BigDecimal("500"), java.math.BigDecimal("250")), economy.deposits)
         val unpaid = errors.filter { it.startsWith("Could not pay") }
         assertEquals(2, unpaid.size, "each unpaid grant is logged: $errors")
@@ -1276,7 +1424,7 @@ class OpeningPipelineTest {
         val playerId = player.uniqueId
         val storage = mockk<StorageService>(relaxed = true)
         val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher) { dispatcher.hold() }
-        coEvery { storage.addPendingSnapshot(any(), any(), any(), any()) } coAnswers { yield() }
+        coEvery { storage.addPendingSnapshot(any(), any(), any(), any(), any()) } coAnswers { yield() }
 
         val opening = async { pipeline.execute(player, crate, KeyType.Virtual) }
         testScheduler.runCurrent()
@@ -1286,7 +1434,7 @@ class OpeningPipelineTest {
         opening.join()
         dispatcher.runHeld()
 
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, unbuiltPending(prize)) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, unbuiltPending(prize), any()) }
         coVerify { storage.updateOpenOperation(any(), OpenOperationState.RECOVERABLE, prize.id, any()) }
         coVerify(exactly = 1) { storage.logOpen(any(), crate.id, crate.prizes.single().id, crate.prizes.single().name, KeyType.Virtual) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
@@ -1315,7 +1463,7 @@ class OpeningPipelineTest {
         coVerify(exactly = 1) { storage.setCooldown(playerId, crate.id, any()) }
         coVerify { storage.updateOpenOperation(any(), OpenOperationState.DELIVERED, prize.id, any()) }
         coVerify { storage.appendOpenOperationStep(any(), OpenOperationState.DELIVERED, "prize delivered") }
-        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { storage.updateOpenOperation(any(), OpenOperationState.RECOVERABLE, any(), any()) }
         io.mockk.verify(exactly = 1) { inventory.addItem(*anyVararg()) }
     }
@@ -1336,7 +1484,7 @@ class OpeningPipelineTest {
         dispatcher.refuse()
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), running.await())
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, unbuiltPending(prize)) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, unbuiltPending(prize), any()) }
         assertEquals(0, pipeline.close(java.time.Duration.ZERO))
 
         assertEquals(OpeningResult.Failure(FailureReason.CANCELLED_BY_EVENT), pipeline.execute(player, crate, KeyType.Virtual))
@@ -1408,7 +1556,7 @@ class OpeningPipelineTest {
         val operationId = "grants-op"
         val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher, economy) {}
         val written = CopyOnWriteArrayList<PrizeSnapshot>()
-        coEvery { storage.addPendingSnapshot(playerId, crate.id, prize.id, capture(written)) } returns Unit
+        coEvery { storage.addPendingSnapshot(playerId, crate.id, prize.id, capture(written), any()) } returns Unit
         failPlayerStep()
 
         val result = pipeline.execute(player, crate, KeyType.Virtual, requestId = operationId)

@@ -30,15 +30,41 @@ interface StorageService {
 
     /**
      * Adds a pending prize of [uuid] that owes [remaining] of prize [prizeId] of [crateId], or all of it when null, as
-     * the prize is when the pending prize is claimed.
+     * the prize is when the pending prize is claimed. The row holds no snapshot and no operation id, in the format of
+     * rows written before pending prizes held snapshots. The plugin writes pending prizes through [addPendingSnapshot];
+     * this method writes a row of the older format.
      */
     suspend fun addPendingPrize(uuid: UUID, crateId: String, prizeId: String, remaining: PendingParts?)
 
-    /** Adds a pending prize of [uuid], won from prize [prizeId] of [crateId], that gives what [snapshot] holds. */
-    suspend fun addPendingSnapshot(uuid: UUID, crateId: String, prizeId: String, snapshot: PrizeSnapshot)
+    /**
+     * Adds a pending prize of [uuid], won from prize [prizeId] of [crateId] by the opening whose receipt is
+     * [operationId], that gives what [snapshot] holds.
+     */
+    suspend fun addPendingSnapshot(uuid: UUID, crateId: String, prizeId: String, snapshot: PrizeSnapshot, operationId: String?)
 
+    /** The pending prizes of [uuid], oldest first, each with the [PendingPrize.id] of its row. */
     suspend fun getPendingPrizes(uuid: UUID): List<PendingPrize>
-    suspend fun clearPendingPrizes(uuid: UUID)
+
+    /**
+     * Removes the pending prizes of [uuid] whose rows have the ids [ids], in one transaction that deletes each row by
+     * its id and fails unless that delete removes one row. Two calls that name the same row therefore never both
+     * remove it.
+     *
+     * @throws PendingPrizeTakenException having removed nothing, when a row is no longer stored, such as one that
+     *     another claim removed
+     */
+    suspend fun takePendingPrizes(uuid: UUID, ids: Collection<Long>)
+
+    /**
+     * Ends a claim of [uuid] in one transaction. Each pending prize of [kept] is stored again as a new row with its
+     * crate, prize, creation time, owed parts, snapshot, receipt and [PendingPrize.outcomeUnknown]. In the receipt of
+     * each of [closed], the pending delivery steps become [DeliveryStepStatus.CONFIRMED], or
+     * [DeliveryStepStatus.ATTEMPTED] when [ClosedOperation.unknown] is true, and a step records the claim. The receipt is
+     * then [OpenOperationState.DELIVERED] when every delivery step is confirmed, and
+     * [OpenOperationState.RECOVERABLE] otherwise, as an opening leaves a receipt with a failed or attempted step. A
+     * receipt that is not stored is left out.
+     */
+    suspend fun settleClaim(uuid: UUID, kept: List<PendingPrize>, closed: List<ClosedOperation>)
     suspend fun getCooldown(uuid: UUID, crateId: String): Instant?
     suspend fun setCooldown(uuid: UUID, crateId: String, at: Instant)
     suspend fun countOpens(uuid: UUID, crateId: String): Int
@@ -82,3 +108,12 @@ interface StorageService {
     suspend fun initialize()
     suspend fun shutdown()
 }
+
+/**
+ * A receipt [operationId] whose pending prize a claim gave in full. [unknown] is true when this claim or an earlier one
+ * gave part of it with an unknown outcome, such as a command that threw, which is not given again.
+ */
+data class ClosedOperation(val operationId: String, val unknown: Boolean = false)
+
+/** A pending prize row [id] that a claim was to remove is no longer stored. */
+class PendingPrizeTakenException(val id: Long) : IllegalStateException("Pending prize $id is no longer stored")

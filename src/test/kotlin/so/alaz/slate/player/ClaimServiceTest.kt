@@ -2,12 +2,14 @@ package so.alaz.slate.player
 
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.logging.Logger
@@ -33,8 +35,10 @@ import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeItem
 import so.alaz.slate.opening.FakeItemCodec
 import so.alaz.slate.opening.InventorySlots
+import so.alaz.slate.storage.ClosedOperation
 import so.alaz.slate.storage.PendingParts
 import so.alaz.slate.storage.PendingPrize
+import so.alaz.slate.storage.PendingPrizeTakenException
 import so.alaz.slate.storage.PrizeSnapshot
 import so.alaz.slate.storage.SnapshotItem
 import so.alaz.slate.storage.StorageService
@@ -49,6 +53,7 @@ class ClaimServiceTest {
     private lateinit var slots: InventorySlots
     private val playerId: UUID = UUID.randomUUID()
     private val reported = CopyOnWriteArrayList<Pair<String, Throwable>>()
+    private val sent = CopyOnWriteArrayList<String>()
 
     @BeforeEach
     fun setUp() {
@@ -84,43 +89,44 @@ class ClaimServiceTest {
         val storage = mockk<StorageService>(relaxed = true)
         coEvery { storage.getPendingPrizes(playerId) } returns emptyList()
 
-        val service = ClaimService(storage, mockk<CrateManager>(relaxed = true), FakeDispatcher())
-        val summary = service.claimPending(player)
+        val summary = claims(storage, mockk<CrateManager>(relaxed = true)).claimPending(player)
 
         assertEquals(ClaimSummary(0, 0, 0), summary)
-        coVerify(exactly = 0) { storage.clearPendingPrizes(any()) }
+        coVerify(exactly = 0) { storage.takePendingPrizes(any(), any()) }
+        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any()) }
     }
 
     @Test
-    fun `successful delivery clears pending storage and reports delivered count`() = runTest {
+    fun `a pending prize is taken from storage before it is given and nothing is stored again once it is given`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
-        val crate = stubCrate("vault", "reward")
-        every { crateManager.byId("vault") } returns crate
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
+        every { crateManager.byId("vault") } returns stubCrate("vault", "reward")
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(legacy("vault", "reward", id = 1))
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
 
-        val service = ClaimService(storage, crateManager, FakeDispatcher())
-        val summary = service.claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
-        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
-        coVerify(exactly = 0) { storage.addPendingPrize(playerId, any(), any(), any()) }
+        coVerifyOrder {
+            storage.takePendingPrizes(playerId, listOf(1L))
+            inventory.addItem(*anyVararg())
+            storage.settleClaim(playerId, emptyList(), emptyList())
+        }
+        coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any(), any()) }
     }
 
     @Test
     fun `a pending prize from an earlier version that owes no item and no command is removed`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
-        val crate = stubCrate("vault", "reward", items = emptyList())
-        every { crateManager.byId("vault") } returns crate
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
+        every { crateManager.byId("vault") } returns stubCrate("vault", "reward", items = emptyList())
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(legacy("vault", "reward", id = 1))
 
-        val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
-        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
-        coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L)) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), emptyList()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
         io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -130,19 +136,17 @@ class ClaimServiceTest {
     fun `items that do not fit at all keep the prize pending unchanged`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
-        val crate = stubCrate("vault", "reward")
-        every { crateManager.byId("vault") } returns crate
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
+        every { crateManager.byId("vault") } returns stubCrate("vault", "reward")
+        val entry = legacy("vault", "reward", id = 1)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(oneItem())
         slots.fill()
 
-        val service = ClaimService(storage, crateManager, FakeDispatcher())
-        val summary = service.claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
         assertEquals(emptyMap<Material, Int>(), slots.given)
-        coVerify(exactly = 0) { storage.clearPendingPrizes(any()) }
-        coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(entry), emptyList()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
 
@@ -150,17 +154,18 @@ class ClaimServiceTest {
     fun `items that do not fit stay pending while the owed commands run once`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
-        val crate = stubCrate("vault", "reward", commands = listOf("give %player% diamond"))
-        every { crateManager.byId("vault") } returns crate
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
+        every { crateManager.byId("vault") } returns stubCrate("vault", "reward", commands = listOf("give %player% diamond"))
+        val entry = legacy("vault", "reward", id = 1)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(oneItem())
         every { inventory.addItem(*anyVararg()) } returns hashMapOf(0 to oneItem())
 
-        val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
-        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
-        coVerify(exactly = 1) { storage.addPendingPrize(playerId, "vault", "reward", PendingParts(items = mapOf(0 to null))) }
+        coVerify(exactly = 1) {
+            storage.settleClaim(playerId, listOf(entry.copy(remaining = PendingParts(items = mapOf(0 to null)))), emptyList())
+        }
         io.mockk.verify(exactly = 1) { inventory.addItem(*anyVararg()) }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "give Tester diamond") }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -178,9 +183,11 @@ class ClaimServiceTest {
         )
         every { crateManager.byId("vault") } returns crate
         val written = CopyOnWriteArrayList<PendingParts?>(listOf(null))
-        coEvery { storage.addPendingPrize(playerId, "vault", "reward", captureNullable(written)) } returns Unit
+        coEvery { storage.settleClaim(playerId, any(), any()) } answers {
+            secondArg<List<PendingPrize>>().forEach { written += it.remaining }
+        }
         coEvery { storage.getPendingPrizes(playerId) } answers {
-            listOf(PendingPrize("vault", "reward", java.time.Instant.now(), written.last()))
+            listOf(PendingPrize("vault", "reward", AT, written.last(), id = written.size.toLong()))
         }
         every { ItemUtil.expandPrizeItem(match { it.material == "DIAMOND" }, any()) } answers {
             listOf(InventorySlots.stack(Material.DIAMOND, 64))
@@ -190,7 +197,7 @@ class ClaimServiceTest {
         }
         slots.fill(emptySlots = 1)
         slots.put(0, Material.DIAMOND, 60)
-        val service = ClaimService(storage, crateManager, FakeDispatcher())
+        val service = claims(storage, crateManager)
 
         val first = service.claimPending(player)
 
@@ -205,50 +212,48 @@ class ClaimServiceTest {
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), second)
         assertEquals(mapOf(Material.DIAMOND to 64, Material.EMERALD to 64), slots.given)
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), any()) }
-        coVerify(exactly = 2) { storage.clearPendingPrizes(playerId) }
-        coVerify(exactly = 1) { storage.addPendingPrize(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L)) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(2L)) }
+        assertEquals(2, written.size)
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
 
     @Test
-    fun `a partly delivered claim rewrites only the prizes kept pending`() = runTest {
+    fun `a pending prize that cannot be resolved is neither taken nor stored again`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
-        val crate = stubCrate("vault", "reward")
-        every { crateManager.byId("vault") } returns crate
+        every { crateManager.byId("vault") } returns stubCrate("vault", "reward")
         every { crateManager.byId("missing") } returns null
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(
-            PendingPrize("vault", "reward", java.time.Instant.now()),
-            PendingPrize("missing", "p", java.time.Instant.now()),
+            legacy("vault", "reward", id = 1),
+            legacy("missing", "p", id = 2),
         )
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
 
-        val service = ClaimService(storage, crateManager, FakeDispatcher())
-        val summary = service.claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 2, delivered = 1, remaining = 1), summary)
-        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
-        coVerify(exactly = 1) { storage.addPendingPrize(playerId, "missing", "p", null) }
-        coVerify(exactly = 0) { storage.addPendingPrize(playerId, "vault", "reward", any()) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L)) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), emptyList()) }
     }
 
     @Test
     fun `a command that does not run stays pending without the items given before it and is reported under claim`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
-        val crate = stubCrate("vault", "reward", commands = listOf("give %player% diamond"))
-        every { crateManager.byId("vault") } returns crate
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
+        every { crateManager.byId("vault") } returns stubCrate("vault", "reward", commands = listOf("give %player% diamond"))
+        val entry = legacy("vault", "reward", id = 1)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(oneItem())
         every { Bukkit.dispatchCommand(any(), any()) } returns false
 
-        val service = ClaimService(storage, crateManager, FakeDispatcher())
-        val summary = service.claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
         assertEquals(mapOf(Material.DIAMOND to 1), slots.given)
-        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
-        coVerify(exactly = 1) { storage.addPendingPrize(playerId, "vault", "reward", PendingParts(commands = listOf(0))) }
+        coVerify(exactly = 1) {
+            storage.settleClaim(playerId, listOf(entry.copy(remaining = PendingParts(commands = listOf(0)))), emptyList())
+        }
         assertEquals(listOf("claim"), reported.map { it.first })
         assertEquals("Command delivery failed for 'give %player% diamond'", reported.single().second.message)
     }
@@ -259,15 +264,20 @@ class ClaimServiceTest {
         val crateManager = mockk<CrateManager>(relaxed = true)
         val crate = stubCrate("vault", "reward", commands = listOf("first %player%", "second %player%"), items = emptyList())
         every { crateManager.byId("vault") } returns crate
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(
-            PendingPrize("vault", "reward", java.time.Instant.now(), PendingParts(commands = listOf(0, 1))),
-        )
+        val entry = legacy("vault", "reward", PendingParts(commands = listOf(0, 1)), id = 1)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
         every { Bukkit.dispatchCommand(any(), "first Tester") } throws IllegalStateException("broken command")
 
-        val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
-        coVerify(exactly = 1) { storage.addPendingPrize(playerId, "vault", "reward", PendingParts(commands = listOf(1))) }
+        coVerify(exactly = 1) {
+            storage.settleClaim(
+                playerId,
+                listOf(entry.copy(remaining = PendingParts(commands = listOf(1)), outcomeUnknown = true)),
+                emptyList(),
+            )
+        }
         io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), "second Tester") }
         assertEquals("broken command", reported.single().second.message)
     }
@@ -276,19 +286,17 @@ class ClaimServiceTest {
     fun `a refused player thread keeps the prize pending without reporting it`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
-        val crate = stubCrate("vault", "reward", commands = listOf("give %player% diamond"))
-        every { crateManager.byId("vault") } returns crate
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
+        every { crateManager.byId("vault") } returns stubCrate("vault", "reward", commands = listOf("give %player% diamond"))
+        val entry = legacy("vault", "reward", id = 1)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         val dispatcher = FakeDispatcher()
         dispatcher.refuse()
 
-        val service = ClaimService(storage, crateManager, dispatcher)
-        val summary = service.claimPending(player)
+        val summary = claims(storage, crateManager, dispatcher).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
-        coVerify(exactly = 0) { storage.clearPendingPrizes(any()) }
-        coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(entry), emptyList()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
         io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -299,14 +307,13 @@ class ClaimServiceTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
         every { crateManager.byId("missing") } returns null
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("missing", "p", java.time.Instant.now()))
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(legacy("missing", "p", id = 1))
 
-        val service = ClaimService(storage, crateManager, FakeDispatcher())
-        val summary = service.claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
-        coVerify(exactly = 0) { storage.clearPendingPrizes(any()) }
-        coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { storage.takePendingPrizes(any(), any()) }
+        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
     }
 
@@ -314,13 +321,13 @@ class ClaimServiceTest {
     fun `close waits for a running claim and refuses later claims`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
-        val crate = stubCrate("vault", "reward")
-        every { crateManager.byId("vault") } returns crate
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
+        every { crateManager.byId("vault") } returns stubCrate("vault", "reward")
+        val entry = legacy("vault", "reward", id = 1)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         val dispatcher = FakeDispatcher()
         dispatcher.hold()
-        val service = ClaimService(storage, crateManager, dispatcher)
+        val service = claims(storage, crateManager, dispatcher)
 
         val running = async { service.claimPending(player) }
         testScheduler.runCurrent()
@@ -333,27 +340,22 @@ class ClaimServiceTest {
         assertEquals(0, service.close(java.time.Duration.ZERO))
         assertEquals(ClaimSummary(0, 0, 0), service.claimPending(player))
         coVerify(exactly = 1) { storage.getPendingPrizes(playerId) }
-        coVerify(exactly = 0) { storage.clearPendingPrizes(any()) }
-        coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(entry), emptyList()) }
     }
 
     @Test
-    fun `a claim cancelled after giving a prize removes it from storage and gives no further prize`() = runTest {
+    fun `a claim cancelled after giving a prize stores again only the prize it did not give`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
-        val first = stubCrate("vault", "reward")
-        val second = stubCrate("chest", "bonus")
-        every { crateManager.byId("vault") } returns first
-        every { crateManager.byId("chest") } returns second
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(
-            PendingPrize("vault", "reward", java.time.Instant.now()),
-            PendingPrize("chest", "bonus", java.time.Instant.now()),
-        )
-        coEvery { storage.clearPendingPrizes(playerId) } coAnswers { yield() }
+        every { crateManager.byId("vault") } returns stubCrate("vault", "reward")
+        every { crateManager.byId("chest") } returns stubCrate("chest", "bonus")
+        val bonus = legacy("chest", "bonus", id = 2)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(legacy("vault", "reward", id = 1), bonus)
+        coEvery { storage.settleClaim(playerId, any(), any()) } coAnswers { yield() }
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         val dispatcher = FakeDispatcher()
         dispatcher.hold()
-        val service = ClaimService(storage, crateManager, dispatcher)
+        val service = claims(storage, crateManager, dispatcher)
 
         val running = async { service.claimPending(player) }
         testScheduler.runCurrent()
@@ -362,45 +364,56 @@ class ClaimServiceTest {
         running.join()
 
         io.mockk.verify(exactly = 1) { inventory.addItem(*anyVararg()) }
-        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
-        coVerify(exactly = 1) { storage.addPendingPrize(playerId, "chest", "bonus", null) }
-        coVerify(exactly = 0) { storage.addPendingPrize(playerId, "vault", "reward", any()) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L, 2L)) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(bonus), emptyList()) }
     }
 
     @Test
-    fun `a snapshot gives its stored items and commands without reading the crate`() = runTest {
+    fun `a snapshot gives its stored items, messages and commands without reading the crate`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>()
-        val snapshot = PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 70)), commands = listOf("first %player%"))
+        val snapshot = PrizeSnapshot(
+            items = listOf(stored(Material.DIAMOND, 70)),
+            commands = listOf("first %player%"),
+            messages = listOf("<green>You won"),
+        )
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(pendingSnapshot(snapshot))
 
-        val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
         assertEquals(mapOf(Material.DIAMOND to 70), slots.given)
+        assertEquals(listOf("<green>You won"), sent.toList())
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
         io.mockk.verify(exactly = 0) { crateManager.byId(any()) }
         io.mockk.verify(exactly = 0) { ItemUtil.expandPrizeItem(any(), any()) }
-        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
-        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), emptyList()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
 
     @Test
-    fun `a snapshot item that does not fit keeps only its leftover pending while its commands run`() = runTest {
+    fun `a snapshot item that does not fit keeps only its leftover pending while its messages and commands go out`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
-        val snapshot = PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 100)), commands = listOf("first %player%"))
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(pendingSnapshot(snapshot))
+        val snapshot = PrizeSnapshot(
+            items = listOf(stored(Material.DIAMOND, 100)),
+            commands = listOf("first %player%"),
+            messages = listOf("<green>You won"),
+        )
+        val entry = pendingSnapshot(snapshot)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
         slots.fill(emptySlots = 1)
 
-        val summary = ClaimService(storage, mockk(), FakeDispatcher()).claimPending(player)
+        val summary = claims(storage, mockk()).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
         assertEquals(mapOf(Material.DIAMOND to 64), slots.given)
-        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
+        assertEquals(listOf("<green>You won"), sent.toList())
         coVerify(exactly = 1) {
-            storage.addPendingSnapshot(playerId, "vault", "reward", PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 36))))
+            storage.settleClaim(
+                playerId,
+                listOf(entry.copy(snapshot = PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 36))))),
+                emptyList(),
+            )
         }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -410,18 +423,22 @@ class ClaimServiceTest {
     fun `an unbuilt snapshot item that builds at the claim keeps what does not fit as a stored stack`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val emeralds = PrizeItem("EMERALD", amount = 64)
-        coEvery { storage.getPendingPrizes(playerId) } returns
-            listOf(pendingSnapshot(PrizeSnapshot(items = listOf(SnapshotItem.Unbuilt(emeralds)))))
+        val entry = pendingSnapshot(PrizeSnapshot(items = listOf(SnapshotItem.Unbuilt(emeralds))))
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
         every { ItemUtil.expandPrizeItem(emeralds, "reward") } answers { listOf(InventorySlots.stack(Material.EMERALD, 64)) }
         slots.fill()
         slots.put(0, Material.EMERALD, 54)
 
-        val summary = ClaimService(storage, mockk(), FakeDispatcher()).claimPending(player)
+        val summary = claims(storage, mockk()).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
         assertEquals(mapOf(Material.EMERALD to 10), slots.given)
         coVerify(exactly = 1) {
-            storage.addPendingSnapshot(playerId, "vault", "reward", PrizeSnapshot(items = listOf(stored(Material.EMERALD, 54))))
+            storage.settleClaim(
+                playerId,
+                listOf(entry.copy(snapshot = PrizeSnapshot(items = listOf(stored(Material.EMERALD, 54))))),
+                emptyList(),
+            )
         }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
@@ -432,15 +449,15 @@ class ClaimServiceTest {
         val snapshot = PrizeSnapshot(
             items = listOf(SnapshotItem.Unbuilt(PrizeItem("DIAMOND"), 2), SnapshotItem.Stack("not a stack", 1)),
         )
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(pendingSnapshot(snapshot))
+        val entry = pendingSnapshot(snapshot)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
         every { ItemUtil.expandPrizeItem(any(), any()) } throws IllegalStateException("Invalid prize item 'DIAMOND' in prize 'reward'")
 
-        val summary = ClaimService(storage, mockk(), FakeDispatcher()).claimPending(player)
+        val summary = claims(storage, mockk()).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
         assertEquals(emptyMap<Material, Int>(), slots.given)
-        coVerify(exactly = 0) { storage.clearPendingPrizes(any()) }
-        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(entry), emptyList()) }
         assertEquals(
             listOf("Invalid prize item 'DIAMOND' in prize 'reward'", "A stored item of prize 'reward' could not be decoded"),
             reported.map { it.second.message },
@@ -448,25 +465,23 @@ class ClaimServiceTest {
     }
 
     @Test
-    fun `a claim rewrites a snapshot kept pending as a snapshot and an older pending prize as it was`() = runTest {
+    fun `a claim stores again a snapshot kept pending as a snapshot and leaves an unresolved older pending prize`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
         every { crateManager.byId("missing") } returns null
-        val kept = PrizeSnapshot(commands = listOf("first %player%"))
+        val kept = PendingPrize("vault", "kept", AT, snapshot = PrizeSnapshot(commands = listOf("first %player%")), id = 2)
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(
-            pendingSnapshot(PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 1)))),
-            PendingPrize("vault", "kept", java.time.Instant.now(), snapshot = kept),
-            PendingPrize("missing", "p", java.time.Instant.now(), PendingParts(commands = listOf(1))),
+            pendingSnapshot(PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 1))), id = 1),
+            kept,
+            legacy("missing", "p", PendingParts(commands = listOf(1)), id = 3),
         )
         every { Bukkit.dispatchCommand(any(), "first Tester") } returns false
 
-        val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 3, delivered = 1, remaining = 2), summary)
-        coVerify(exactly = 1) { storage.clearPendingPrizes(playerId) }
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, "vault", "kept", kept) }
-        coVerify(exactly = 1) { storage.addPendingPrize(playerId, "missing", "p", PendingParts(commands = listOf(1))) }
-        coVerify(exactly = 0) { storage.addPendingSnapshot(playerId, "vault", "reward", any()) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L, 2L)) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(kept), emptyList()) }
     }
 
     @Test
@@ -488,20 +503,213 @@ class ClaimServiceTest {
         val storage = mockk<StorageService>(relaxed = true)
         val crateManager = mockk<CrateManager>(relaxed = true)
         every { crateManager.byId("vault") } returns stubCrate("vault", "other")
-        coEvery { storage.getPendingPrizes(playerId) } returns listOf(PendingPrize("vault", "reward", java.time.Instant.now()))
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(legacy("vault", "reward", id = 1))
 
-        val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
+        val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
-        coVerify(exactly = 0) { storage.clearPendingPrizes(any()) }
+        coVerify(exactly = 0) { storage.takePendingPrizes(any(), any()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
         assertEquals(1, warnings.size)
         assertTrue(warnings.single().contains("Pending prize 'reward' of crate 'vault' of Tester"), warnings.single())
     }
 
-    /** A pending prize of prize `reward` of crate `vault` that gives [snapshot]. */
-    private fun pendingSnapshot(snapshot: PrizeSnapshot) =
-        PendingPrize("vault", "reward", java.time.Instant.now(), snapshot = snapshot)
+    @Test
+    fun `a claim while the same player's claim runs is in progress and takes nothing`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        coEvery { storage.getPendingPrizes(playerId) } returns
+            listOf(pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%")), id = 1))
+        val dispatcher = FakeDispatcher()
+        dispatcher.hold()
+        val service = claims(storage, mockk(), dispatcher)
+
+        val running = async { service.claimPending(player) }
+        testScheduler.runCurrent()
+        assertEquals(1, dispatcher.held())
+
+        assertEquals(ClaimSummary(0, 0, 0, inProgress = true), service.claimPending(player))
+
+        dispatcher.runHeld()
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), running.await())
+        coVerify(exactly = 1) { storage.getPendingPrizes(playerId) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L)) }
+        io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
+    }
+
+    @Test
+    fun `claims of different players run at the same time`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val otherId = UUID.randomUUID()
+        val other = mockk<Player>(relaxed = true)
+        every { other.uniqueId } returns otherId
+        every { other.name } returns "Other"
+        every { Bukkit.getPlayer(otherId) } returns other
+        coEvery { storage.getPendingPrizes(any()) } returns
+            listOf(pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%")), id = 1))
+        val dispatcher = FakeDispatcher()
+        dispatcher.hold()
+        val service = claims(storage, mockk(), dispatcher)
+
+        val first = async { service.claimPending(player) }
+        val second = async { service.claimPending(other) }
+        testScheduler.runCurrent()
+
+        assertEquals(2, dispatcher.held())
+        dispatcher.runHeld()
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), first.await())
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), second.await())
+    }
+
+    @Test
+    fun `a claim whose pending prize another claim took gives nothing and is in progress`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        coEvery { storage.getPendingPrizes(playerId) } returns
+            listOf(pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%")), id = 1))
+        coEvery { storage.takePendingPrizes(playerId, any()) } throws PendingPrizeTakenException(1)
+
+        val summary = claims(storage, mockk()).claimPending(player)
+
+        assertEquals(ClaimSummary(0, 0, 0, inProgress = true), summary)
+        io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
+        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a claim whose pending prizes cannot be taken gives nothing, fails and logs each row with what it owes`() = runTest {
+        val errors = CopyOnWriteArrayList<String>()
+        val reports = ErrorReports()
+        reports.install({ source, error -> reported += source to error }, { source, error -> reported += source to error })
+        LogUtil.init(
+            Logger.getAnonymousLogger().apply {
+                useParentHandlers = false
+                addHandler(object : java.util.logging.Handler() {
+                    override fun publish(record: java.util.logging.LogRecord) {
+                        if (record.level == java.util.logging.Level.SEVERE) errors += record.message
+                    }
+
+                    override fun flush() = Unit
+
+                    override fun close() = Unit
+                })
+            },
+            reports,
+        )
+        val storage = mockk<StorageService>(relaxed = true)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(
+            pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%")), id = 1),
+            pendingSnapshot(PrizeSnapshot(commands = listOf("second %player%")), id = 2),
+        )
+        coEvery { storage.takePendingPrizes(playerId, any()) } throws IllegalStateException("connection lost")
+
+        val summary = claims(storage, mockk()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 2, delivered = 0, remaining = 2, failed = true), summary)
+        io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
+        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any()) }
+        assertEquals(listOf("connection lost"), reported.map { it.second.message })
+        val logged = errors.single()
+        assertTrue(
+            listOf("Tester", "row 1, prize 'reward'", "first %player%", "row 2, prize 'reward'", "second %player%")
+                .all { it in logged },
+            logged,
+        )
+    }
+
+    @Test
+    fun `a claim closes the receipt of a prize given in full and keeps the receipt of a prize given in part`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val partial = pendingSnapshot(PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 100))), id = 2)
+            .copy(prizeId = "partial", operationId = "op-partial")
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(
+            pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%")), id = 1).copy(operationId = "op-full"),
+            partial,
+        )
+        slots.fill(emptySlots = 1)
+
+        val summary = claims(storage, mockk()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 2, delivered = 1, remaining = 1), summary)
+        coVerify(exactly = 1) {
+            storage.settleClaim(
+                playerId,
+                listOf(partial.copy(snapshot = PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 36))))),
+                listOf(ClosedOperation("op-full")),
+            )
+        }
+    }
+
+    @Test
+    fun `messages that throw are not sent again and the receipt closes with an unknown outcome`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(
+            pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%"), messages = listOf("<green>You won")), id = 1)
+                .copy(operationId = "op"),
+        )
+        val service = ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> throw IllegalStateException("chat broke") }
+
+        val summary = service.claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
+        io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), listOf(ClosedOperation("op", unknown = true))) }
+        assertEquals(listOf("chat broke"), reported.map { it.second.message })
+    }
+
+    @Test
+    fun `an unknown outcome of a claim that gave part of a prize closes the receipt when a later claim gives the rest`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val entry = pendingSnapshot(
+            PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 1)), messages = listOf("<green>You won")),
+            id = 1,
+        ).copy(operationId = "op")
+        val kept = mutableListOf<PendingPrize>()
+        coEvery { storage.settleClaim(playerId, any(), any()) } answers { kept += secondArg<List<PendingPrize>>() }
+        coEvery { storage.getPendingPrizes(playerId) } answers { listOf(kept.lastOrNull()?.copy(id = 2) ?: entry) }
+        slots.fill(emptySlots = 0)
+        val service = ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> throw IllegalStateException("chat broke") }
+
+        val first = service.claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), first)
+        val left = entry.copy(snapshot = PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 1))), outcomeUnknown = true)
+        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(left), emptyList()) }
+
+        slots.clear()
+        val second = service.claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), second)
+        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), listOf(ClosedOperation("op", unknown = true))) }
+    }
+
+    @Test
+    fun `a pending prize that cannot be stored again is logged with what it owes`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val crateManager = mockk<CrateManager>(relaxed = true)
+        every { crateManager.byId("vault") } returns stubCrate("vault", "reward", commands = listOf("give %player% diamond"))
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(legacy("vault", "reward", id = 1))
+        every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(oneItem())
+        slots.fill()
+        coEvery { storage.settleClaim(playerId, any(), any()) } throws IllegalStateException("database gone")
+
+        val summary = claims(storage, crateManager).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
+        assertEquals(listOf("database gone"), reported.map { it.second.message })
+    }
+
+    private fun claims(
+        storage: StorageService,
+        crateManager: CrateManager,
+        dispatcher: FakeDispatcher = FakeDispatcher(),
+    ) = ClaimService(storage, crateManager, dispatcher) { _, message -> sent += message }
+
+    /** A pending prize of prize [prizeId] of crate [crateId], written before snapshots, stored as row [id]. */
+    private fun legacy(crateId: String, prizeId: String, remaining: PendingParts? = null, id: Long) =
+        PendingPrize(crateId, prizeId, AT, remaining, id = id)
+
+    /** A pending prize of prize `reward` of crate `vault` that gives [snapshot], stored as row [id]. */
+    private fun pendingSnapshot(snapshot: PrizeSnapshot, id: Long = 1) =
+        PendingPrize("vault", "reward", AT, snapshot = snapshot, id = id)
 
     /** [amount] stored units of [material]. */
     private fun stored(material: Material, amount: Int) = SnapshotItem.Stack(FakeItemCodec.encoded(material), amount)
@@ -545,5 +753,6 @@ class ClaimServiceTest {
 
     private companion object {
         const val STORAGE_SLOTS = 36
+        val AT: Instant = Instant.parse("2026-12-01T00:00:00Z")
     }
 }

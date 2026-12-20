@@ -34,6 +34,9 @@ object MessageKeys {
 
     const val CLAIM_PROCESSING = "messages.chat.claim.processing"
     const val CLAIM_RESULT = "messages.chat.claim.result"
+    const val CLAIM_IN_PROGRESS = "messages.chat.claim.in_progress"
+    const val CLAIM_FAILED = "messages.chat.claim.failed"
+    const val CLAIM_PENDING_ON_JOIN = "messages.chat.claim.pending_on_join"
 
     const val ANCHOR_SET_SUCCESS = "messages.chat.anchor.set_success"
     const val ANCHOR_REMOVE_SUCCESS = "messages.chat.anchor.remove_success"

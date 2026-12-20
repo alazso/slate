@@ -60,6 +60,7 @@ import so.alaz.slate.key.KeyType
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.ClaimSummary
 import so.alaz.slate.prize.PrizeEngine
+import so.alaz.slate.storage.ClosedOperation
 import so.alaz.slate.storage.DeliveryStep
 import so.alaz.slate.storage.DeliveryStepStatus
 import so.alaz.slate.storage.OpenOperationState
@@ -151,9 +152,9 @@ class QuitDuringAnimationTest {
 
     /**
      * Opens a crate whose animation uses [template], lets the animation render a few frames, and has the player leave
-     * through [leave]. Asserts that the animation stopped, cancelling its task when [stopsTask], nothing reached the player, the receipt shows the items and
-     * commands pending, the grant paid and the messages failed, and that the player, rejoined, can open the crate again
-     * at once and claim the prize kept pending, each part given once.
+     * through [leave]. Asserts that the animation stopped, cancelling its task when [stopsTask], nothing reached the player, the receipt shows the items,
+     * messages and commands pending and the grant paid, and that the player, rejoined, can open the crate again at
+     * once and claim the prize kept pending, each part given once, which closes the receipt.
      */
     private suspend fun TestScope.assertQuitKeepsPrizePending(
         template: String,
@@ -170,7 +171,7 @@ class QuitDuringAnimationTest {
         coEvery { storage.getCooldown(any(), any()) } returns null
         coEvery { storage.countOpens(any(), any()) } returns 0
         val pending = CopyOnWriteArrayList<PrizeSnapshot>()
-        coEvery { storage.addPendingSnapshot(playerId, crate.id, prize.id, capture(pending)) } returns Unit
+        coEvery { storage.addPendingSnapshot(playerId, crate.id, prize.id, capture(pending), any()) } returns Unit
         val keyService = mockk<KeyService>()
         coEvery { keyService.countKeys(any(), crate, KeyType.Virtual) } returns crate.requiredKeys
         coEvery { keyService.consumeKey(any(), crate, KeyType.Virtual) } returns true
@@ -217,6 +218,7 @@ class QuitDuringAnimationTest {
                 PrizeSnapshot(
                     items = listOf(SnapshotItem.Stack(FakeItemCodec.encoded(Material.DIAMOND), 1)),
                     commands = listOf("reward %player%"),
+                    messages = listOf("<green>win</green>"),
                 ),
             ),
             pending.toList(),
@@ -228,7 +230,7 @@ class QuitDuringAnimationTest {
             listOf(
                 DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.PENDING, "item 1: DIAMOND"),
                 DeliveryStep(DeliveryStep.CURRENCY_GRANT, DeliveryStepStatus.CONFIRMED, "500"),
-                DeliveryStep(DeliveryStep.MESSAGES, DeliveryStepStatus.FAILED, "1 message(s)"),
+                DeliveryStep(DeliveryStep.MESSAGES, DeliveryStepStatus.PENDING, "1 message(s)"),
                 DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.PENDING, "reward %player%"),
             ),
             receipt.deliverySteps,
@@ -254,10 +256,16 @@ class QuitDuringAnimationTest {
 
         assertEquals(OpeningResult.Success(prize.id), reopening.await())
         assertEquals(mapOf(Material.DIAMOND to 1), slots.given)
-        coEvery { storage.getPendingPrizes(playerId) } returns
-            listOf(PendingPrize(crate.id, prize.id, Instant.now(), snapshot = pending.single()))
-        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), ClaimService(storage, crateManager, dispatcher).claimPending(rejoined))
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(
+            PendingPrize(crate.id, prize.id, Instant.now(), snapshot = pending.single(), operationId = receipt.operationId, id = 7),
+        )
+        val sent = CopyOnWriteArrayList<String>()
+        val claims = ClaimService(storage, crateManager, dispatcher) { _, message -> sent += message }
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), claims.claimPending(rejoined))
         assertEquals(mapOf(Material.DIAMOND to 2), slots.given)
+        assertEquals(listOf("<green>win</green>"), sent.toList())
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(7L)) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), listOf(ClosedOperation(receipt.operationId))) }
         verify(exactly = 2) { Bukkit.dispatchCommand(any(), "reward Alex") }
         assertEquals(listOf(BigDecimal("500"), BigDecimal("500")), economy.deposits)
         assertNotNull(receipts.values.firstOrNull { it.state == OpenOperationState.DELIVERED })

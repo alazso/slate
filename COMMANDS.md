@@ -137,7 +137,7 @@ Every `slate.player.*` node defaults to every player, so a server without a perm
 | `/crates list` | `slate.player.list` | _(none)_ | Lists loaded crate ids. |
 | `/crates preview <crate>` | `slate.player.preview` | `slate.preview.<crate>` not set to false (see above) | Opens configured preview GUI (falls back to text preview when GUI preview is disabled). |
 | `/crates open <crate> [amount]` | `slate.player.open` | `slate.open.<crate>` not set to false (see above) | Opens crate (bulk amount capped by config). |
-| `/crates claim` | `slate.player.claim` | _(none)_ | Attempts to deliver pending rewards. |
+| `/crates claim` | `slate.player.claim` | _(none)_ | Attempts to deliver pending rewards. One claim runs per player at a time. |
 | `/crates locate` | `slate.player.locate` | _(none)_ | Shows nearest anchor in current world. |
 | `/crates history [crate]` | `slate.player.history` | _(none)_ | Shows recent crate open history (optionally filtered by crate). |
 | `/crates pity [crate]` | `slate.player.pity` | _(none)_ | Shows current pity counter(s) for player. |

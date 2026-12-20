@@ -25,10 +25,12 @@ import so.alaz.slate.key.KeyRecipeGuard
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.listener.CrateInteractListener
 import so.alaz.slate.listener.DisplayLifecycleListener
+import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.metrics.SlateMetrics
 import so.alaz.slate.metrics.StartedMetrics
 import so.alaz.slate.player.ClaimService
+import so.alaz.slate.player.PendingClaimOffer
 import so.alaz.slate.player.PlayerCrateQueryService
 import so.alaz.slate.gui.GuiService
 import so.alaz.slate.gui.preview.PreviewGui
@@ -264,6 +266,12 @@ class SlatePlugin : JavaPlugin() {
             loading = SlateCustomItems::loading,
         )
         server.pluginManager.registerEvents(heldKeyGives, this)
+        server.pluginManager.registerEvents(
+            PendingClaimOffer(pluginScope, claimService::pendingCount) { player, count ->
+                messages.send(player, MessageKeys.CLAIM_PENDING_ON_JOIN, mapOf("count" to count))
+            },
+            this,
+        )
         KeyRecipeGuard.protect(this, errorReports)
 
         SlateAPI.init(

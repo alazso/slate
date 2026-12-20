@@ -32,6 +32,14 @@ class SnapshotJsonTest {
     }
 
     @Test
+    fun `the messages of a snapshot read back and a snapshot without messages writes none`() {
+        val snapshot = PrizeSnapshot(commands = listOf("say hi"), messages = listOf("<green>You won", "<gray>\"quoted\""))
+
+        assertEquals(snapshot, SnapshotJson.read(SnapshotJson.write(snapshot)))
+        assertEquals("""{"items":[],"commands":["say hi"]}""", SnapshotJson.write(PrizeSnapshot(commands = listOf("say hi"))))
+    }
+
+    @Test
     fun `no snapshot is stored as null`() {
         assertNull(SnapshotJson.write(null))
         assertNull(SnapshotJson.read(null))

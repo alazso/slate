@@ -395,7 +395,7 @@ class OpeningPipelineCurrencyTest {
         assertEquals(listOf(BigDecimal("25")), economy.withdraws)
         assertEquals(emptyList<BigDecimal>(), economy.deposits)
         coVerify(exactly = 0) { keyService.giveVirtualKeys(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, itemCrate.id, prize.id, PrizeSnapshot(commands = listOf("say %player%"))) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, itemCrate.id, prize.id, PrizeSnapshot(commands = listOf("say %player%")), any()) }
     }
 
     @Test

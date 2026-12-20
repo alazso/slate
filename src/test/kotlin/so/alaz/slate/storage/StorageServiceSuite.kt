@@ -4,7 +4,9 @@ import com.mojang.brigadier.CommandDispatcher
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import java.nio.file.Files
@@ -14,6 +16,7 @@ import java.sql.SQLException
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +25,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import org.bukkit.Bukkit
 import org.bukkit.command.CommandSender
+import org.bukkit.command.ConsoleCommandSender
+import org.bukkit.entity.Player
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -44,10 +50,13 @@ import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
+import so.alaz.slate.player.ClaimService
+import so.alaz.slate.player.ClaimSummary
 import so.alaz.slate.prize.StorageBackedPityTracker
 import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.platform.Dispatcher
 import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.platform.FakeDispatcher
 import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.Storage
 import so.alaz.taffy.storage.TxWork
@@ -106,14 +115,13 @@ abstract class StorageServiceSuite {
     }
 
     @Test
-    fun `add and clear pending prizes`() = runTest {
+    fun `pending prizes are read oldest first`() = runTest {
         val playerId = UUID.randomUUID()
         withStorage { storage ->
             storage.addPendingPrize(playerId, "rare", "prize_a", null)
             storage.addPendingPrize(playerId, "rare", "prize_b", null)
             assertEquals(listOf("prize_a", "prize_b"), storage.getPendingPrizes(playerId).map { it.prizeId })
-            storage.clearPendingPrizes(playerId)
-            assertTrue(storage.getPendingPrizes(playerId).isEmpty())
+            assertTrue(storage.getPendingPrizes(UUID.randomUUID()).isEmpty())
         }
     }
 
@@ -159,8 +167,8 @@ abstract class StorageServiceSuite {
         )
         withStorage { storage ->
             storage.addPendingPrize(playerId, "rare", "prize_a", PendingParts(commands = listOf(1)))
-            storage.addPendingSnapshot(playerId, "rare", "prize_b", snapshot)
-            storage.addPendingSnapshot(playerId, "rare", "prize_c", PrizeSnapshot(commands = listOf("say hi")))
+            storage.addPendingSnapshot(playerId, "rare", "prize_b", snapshot, null)
+            storage.addPendingSnapshot(playerId, "rare", "prize_c", PrizeSnapshot(commands = listOf("say hi")), null)
         }
 
         withStorage { storage ->
@@ -169,6 +177,195 @@ abstract class StorageServiceSuite {
             assertEquals(listOf(PendingParts(commands = listOf(1)), null, null), pending.map { it.remaining })
             assertEquals(listOf(null, snapshot, PrizeSnapshot(commands = listOf("say hi"))), pending.map { it.snapshot })
         }
+    }
+
+    @Test
+    fun `a take removes each named pending prize once and removes nothing when one is gone`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            for (prizeId in listOf("a", "b", "c")) {
+                storage.addPendingSnapshot(playerId, "rare", prizeId, PrizeSnapshot(commands = listOf("say $prizeId")), null)
+            }
+            val (a, b, c) = storage.getPendingPrizes(playerId)
+
+            storage.takePendingPrizes(playerId, listOf(a.id))
+            val gone = runCatching { storage.takePendingPrizes(playerId, listOf(b.id, a.id)) }.exceptionOrNull()
+            val otherPlayer = runCatching { storage.takePendingPrizes(UUID.randomUUID(), listOf(c.id)) }.exceptionOrNull()
+
+            assertTrue(gone is PendingPrizeTakenException) { gone?.stackTraceToString().orEmpty() }
+            assertEquals(a.id, (gone as PendingPrizeTakenException).id)
+            assertTrue(otherPlayer is PendingPrizeTakenException) { otherPlayer?.stackTraceToString().orEmpty() }
+            assertEquals(listOf(b.id, c.id), storage.getPendingPrizes(playerId).map { it.id })
+        }
+    }
+
+    @Test
+    fun `settling a claim stores the kept prizes as they were and closes the receipts of the prizes given`() = runTest {
+        val playerId = UUID.randomUUID()
+        val wonAt = Instant.parse("2026-03-04T05:06:07Z")
+        val pendingSteps = listOf(
+            DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.CONFIRMED, "item 1: DIAMOND x64"),
+            DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.PENDING, "item 1: DIAMOND x36"),
+            DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.PENDING, "say a"),
+        )
+        val kept = PendingPrize(
+            "rare",
+            "b",
+            wonAt,
+            snapshot = PrizeSnapshot(commands = listOf("say b"), messages = listOf("<green>You won")),
+            operationId = "op-kept",
+            outcomeUnknown = true,
+            id = 41,
+        )
+        val keptOlder = PendingPrize("rare", "c", wonAt, remaining = PendingParts(commands = listOf(1)), id = 42)
+        val failedSteps = pendingSteps + DeliveryStep(DeliveryStep.CURRENCY_GRANT, DeliveryStepStatus.FAILED, "100 coins")
+        withStorage { storage ->
+            for (operationId in listOf("op-claimed", "op-unknown", "op-failed")) {
+                storage.recordOpenOperation(receiptCreate(operationId, "req-$operationId", playerId, "rare"), debitVirtualKeys = false)
+                storage.updateOpenOperation(operationId, OpenOperationState.RECOVERABLE, prizeId = "a")
+                val steps = if (operationId == "op-failed") failedSteps else pendingSteps
+                storage.updateOpenReceipt(operationId, OpenReceiptUpdate(deliverySteps = steps))
+            }
+
+            storage.settleClaim(
+                playerId,
+                listOf(kept, keptOlder),
+                listOf(
+                    ClosedOperation("op-claimed"),
+                    ClosedOperation("op-unknown", unknown = true),
+                    ClosedOperation("op-failed"),
+                    ClosedOperation("op-gone"),
+                ),
+            )
+
+            assertEquals(listOf(kept.copy(id = 0), keptOlder.copy(id = 0)), storage.getPendingPrizes(playerId).map { it.copy(id = 0) })
+            val claimed = requireNotNull(storage.findOpenOperationByRequest("req-op-claimed", playerId, "rare"))
+            assertEquals(OpenOperationState.DELIVERED, claimed.state)
+            assertEquals(pendingSteps.map { it.copy(status = DeliveryStepStatus.CONFIRMED) }, claimed.deliverySteps)
+            val unknown = requireNotNull(storage.findOpenOperationByRequest("req-op-unknown", playerId, "rare"))
+            assertEquals(OpenOperationState.RECOVERABLE, unknown.state)
+            assertEquals(
+                listOf(pendingSteps[0]) + pendingSteps.drop(1).map { it.copy(status = DeliveryStepStatus.ATTEMPTED) },
+                unknown.deliverySteps,
+            )
+            val failed = requireNotNull(storage.findOpenOperationByRequest("req-op-failed", playerId, "rare"))
+            assertEquals(OpenOperationState.RECOVERABLE, failed.state)
+            assertEquals(
+                pendingSteps.map { it.copy(status = DeliveryStepStatus.CONFIRMED) } + failedSteps.last(),
+                failed.deliverySteps,
+            )
+            val steps = database.rows().getValue("open_operation_steps")
+            assertTrue(
+                steps.any { it.contains("op-claimed") && it.contains(OpenOperationState.DELIVERED.name) && it.contains(TaffyStorage.CLAIMED_STEP) },
+            ) { steps.toString() }
+            assertTrue(
+                steps.any {
+                    it.contains("op-unknown") && it.contains(OpenOperationState.RECOVERABLE.name) &&
+                        it.contains(TaffyStorage.CLAIMED_UNKNOWN_STEP)
+                },
+            ) { steps.toString() }
+            assertTrue(
+                steps.any {
+                    it.contains("op-failed") && it.contains(OpenOperationState.RECOVERABLE.name) &&
+                        it.contains(TaffyStorage.CLAIMED_INCOMPLETE_STEP)
+                },
+            ) { steps.toString() }
+            assertFalse(steps.any { it.contains("op-gone") }) { steps.toString() }
+        }
+    }
+
+    @Test
+    fun `concurrent claims of one pending prize from the command, the menu and other servers deliver it once`() = runTest {
+        val playerId = UUID.randomUUID()
+        val player = claimant(playerId)
+        val ran = AtomicInteger()
+        mockkStatic(Bukkit::class)
+        try {
+            stubCommands(player) { ran.incrementAndGet() > 0 }
+            withStorage { storage ->
+                storage.recordOpenOperation(receiptCreate("op-race", "req-race", playerId, "rare"), debitVirtualKeys = false)
+                storage.updateOpenOperation("op-race", OpenOperationState.RECOVERABLE, prizeId = "a")
+                storage.updateOpenReceipt(
+                    "op-race",
+                    OpenReceiptUpdate(deliverySteps = listOf(DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.PENDING, "say %player%"))),
+                )
+                storage.addPendingSnapshot(playerId, "rare", "a", PrizeSnapshot(commands = listOf("say %player%")), "op-race")
+                // The command and the menu share the server's claim service; each other contender is a server of its own.
+                val server = ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> }
+
+                val summaries = RaceRunner.race(RACE_CONTENDERS) { index ->
+                    val claims = if (index % 2 == 0) server else ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> }
+                    runBlocking { claims.claimPending(player) }
+                }
+
+                assertEquals(1, ran.get())
+                assertEquals(1, summaries.sumOf { it.delivered }) { summaries.toString() }
+                assertEquals(0, summaries.sumOf { it.remaining }) { summaries.toString() }
+                assertEquals(emptyList<PendingPrize>(), storage.getPendingPrizes(playerId))
+                val receipt = requireNotNull(storage.findOpenOperationByRequest("req-race", playerId, "rare"))
+                assertEquals(OpenOperationState.DELIVERED, receipt.state)
+                assertEquals(DeliveryStepStatus.CONFIRMED, receipt.deliverySteps.single().status)
+            }
+        } finally {
+            unmockkStatic(Bukkit::class)
+        }
+    }
+
+    @Test
+    fun `a pending prize queued while a claim runs is kept beside the part the claim kept`() = runTest {
+        val playerId = UUID.randomUUID()
+        val player = claimant(playerId)
+        val wonAt = Instant.parse("2026-03-04T05:06:07Z")
+        mockkStatic(Bukkit::class)
+        try {
+            withStorage { storage ->
+                stubCommands(player) { command ->
+                    if (command == "say first") {
+                        runBlocking {
+                            storage.addPendingSnapshot(playerId, "rare", "queued", PrizeSnapshot(commands = listOf("say queued")), null)
+                        }
+                    }
+                    command != "say refused"
+                }
+                storage.settleClaim(
+                    playerId,
+                    listOf(PendingPrize("rare", "won", wonAt, snapshot = PrizeSnapshot(commands = listOf("say first", "say refused")))),
+                    emptyList(),
+                )
+
+                val summary = ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> }.claimPending(player)
+
+                assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
+                val pending = storage.getPendingPrizes(playerId)
+                assertEquals(listOf("won", "queued"), pending.map { it.prizeId })
+                assertEquals(wonAt, pending.first().createdAt)
+                assertEquals(
+                    listOf(PrizeSnapshot(commands = listOf("say refused")), PrizeSnapshot(commands = listOf("say queued"))),
+                    pending.map { it.snapshot },
+                )
+            }
+        } finally {
+            unmockkStatic(Bukkit::class)
+        }
+    }
+
+    /** An online player [playerId] named Alex. */
+    private fun claimant(playerId: UUID): Player {
+        val player = mockk<Player>(relaxed = true)
+        every { player.uniqueId } returns playerId
+        every { player.name } returns "Alex"
+        return player
+    }
+
+    /**
+     * Has the mocked [Bukkit] find [player] online and run each console command through [run], which returns whether
+     * the command ran. Call with [Bukkit] mocked.
+     */
+    private fun stubCommands(player: Player, run: (String) -> Boolean) {
+        val playerId = player.uniqueId
+        every { Bukkit.getPlayer(playerId) } returns player
+        every { Bukkit.getConsoleSender() } returns mockk<ConsoleCommandSender>(relaxed = true)
+        every { Bukkit.dispatchCommand(any(), any()) } answers { run(secondArg()) }
     }
 
     @Test

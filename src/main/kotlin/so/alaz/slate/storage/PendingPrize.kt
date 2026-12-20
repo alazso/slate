@@ -16,6 +16,10 @@ import so.alaz.slate.item.InvalidItemReferenceException
  * before snapshots, and the claim resolves it against the prize as the crate holds it then: [remaining] is the parts
  * of that prize the claim still gives, or null for a row that Slate 0.7.0 or earlier wrote, which owes every item and
  * reward command of the prize.
+ *
+ * [operationId] names the receipt of the opening that won the prize, or is null on a row written before pending prizes
+ * named one. [outcomeUnknown] is true when a claim gave part of the prize with an unknown outcome and kept the rest
+ * pending. [id] is the id of the stored row, and 0 on a pending prize that is not read from storage.
  */
 data class PendingPrize(
     val crateId: String,
@@ -23,18 +27,23 @@ data class PendingPrize(
     val createdAt: Instant,
     val remaining: PendingParts? = null,
     val snapshot: PrizeSnapshot? = null,
+    val operationId: String? = null,
+    val outcomeUnknown: Boolean = false,
+    val id: Long = 0,
 )
 
 /**
- * What a pending prize gives, taken from the prize when it was won: [items], given in order, then the reward
- * [commands], run in order as the prize held them, with their placeholders filled when they run.
+ * What a pending prize gives, taken from the prize when it was won: [items], given in order, then the [messages] of the
+ * prize, sent as they were rendered when it was won, then the reward [commands], run in order as the prize held them,
+ * with their placeholders filled when they run.
  */
 data class PrizeSnapshot(
     val items: List<SnapshotItem> = emptyList(),
     val commands: List<String> = emptyList(),
+    val messages: List<String> = emptyList(),
 ) {
     /** Whether nothing is owed. */
-    fun isEmpty(): Boolean = items.isEmpty() && commands.isEmpty()
+    fun isEmpty(): Boolean = items.isEmpty() && commands.isEmpty() && messages.isEmpty()
 }
 
 /** One item a [PrizeSnapshot] gives. */
@@ -111,7 +120,8 @@ internal object PendingJson {
 /**
  * The JSON text the column `pending_prizes.snapshot` holds, such as
  * `{"items":[{"stack":"<Base64>","amount":37},{"item":{"material":"DIAMOND","amount":3},"amount":2}],`
- * `"commands":["give %player% diamond"]}`. An item is either a `stack` with its `amount`, or an `item` definition with
+ * `"commands":["give %player% diamond"],"messages":["<green>You won"]}`, where `messages` is left out when there is
+ * none. An item is either a `stack` with its `amount`, or an `item` definition with
  * an optional `amount`, owed in full without one. A definition holds `material`, `amount`, and when set `customItem`,
  * `ignoredItemId`, `serialized`, `customModelData` and `pdc`.
  */
@@ -120,6 +130,7 @@ internal object SnapshotJson {
         JsonObject().apply {
             add("items", JsonArray().apply { it.items.forEach { item -> add(writeItem(item)) } })
             add("commands", JsonArray().apply { it.commands.forEach(::add) })
+            if (it.messages.isNotEmpty()) add("messages", JsonArray().apply { it.messages.forEach(::add) })
         }.toString()
     }
 
@@ -128,7 +139,8 @@ internal object SnapshotJson {
         val json = JsonParser.parseString(text).asJsonObject
         val items = json.getAsJsonArray("items")?.map { readItem(it.asJsonObject) }.orEmpty()
         val commands = json.getAsJsonArray("commands")?.map { it.asString }.orEmpty()
-        return PrizeSnapshot(items, commands)
+        val messages = json.getAsJsonArray("messages")?.map { it.asString }.orEmpty()
+        return PrizeSnapshot(items, commands, messages)
     }
 
     private fun writeItem(item: SnapshotItem): JsonObject = JsonObject().apply {

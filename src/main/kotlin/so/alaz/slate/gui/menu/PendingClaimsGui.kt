@@ -148,7 +148,11 @@ class PendingClaimsGui(
             val claimService = SlateAPI.claimService() ?: return@StaticSlot
             GuiSounds.success(context.player)
             scope.launch {
-                claimService.claimPending(context.player)
+                val summary = claimService.claimPending(context.player)
+                when {
+                    summary.inProgress -> SlateAPI.messages()?.send(context.player, MessageKeys.CLAIM_IN_PROGRESS)
+                    summary.failed -> SlateAPI.messages()?.send(context.player, MessageKeys.CLAIM_FAILED)
+                }
                 rebuildAndRefresh(context.player, context.session.inventory)
             }
         }
