@@ -34,7 +34,10 @@ class SqliteTakeoverTest : TakeoverSuite() {
 
         withStorage { }
 
-        assertEquals(expected + ("key_deliveries" to 0), database.connect().use { it.uuidBlobs() })
+        assertEquals(
+            expected + ("key_deliveries" to 0) + ("queued_key_gives" to 0),
+            database.connect().use { it.uuidBlobs() },
+        )
     }
 
     @Test

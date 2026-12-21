@@ -32,6 +32,41 @@ interface StorageService {
      */
     suspend fun removeKeyDelivery(transactionId: String, uuid: UUID, crateId: String): Boolean
 
+    /**
+     * Stores [give] as a queued give held by no delivery, with the time of the call as [QueuedKeyGive.createdAt], its
+     * player name cut to [QueuedKeyGive.MAX_PLAYER_NAME_LENGTH] characters and its [QueuedKeyGive.id],
+     * [QueuedKeyGive.heldBy] and [QueuedKeyGive.heldSince] ignored. With [delivery], the same transaction first records
+     * it as [recordKeyDelivery] does without crediting virtual keys, and stores nothing when it is already recorded.
+     * Returns whether [give] was stored.
+     */
+    suspend fun queueKeyGive(give: QueuedKeyGive, delivery: KeyDelivery? = null): Boolean
+
+    /** Whether a queued give of [uuid] is held by no delivery. */
+    suspend fun hasQueuedKeyGives(uuid: UUID): Boolean
+
+    /**
+     * Takes every queued give of [uuid] that no delivery holds for the delivery [claimId] of the server [serverId], in
+     * one transaction, and returns them oldest first. Of concurrent calls, also from other servers sharing the
+     * database, each row is taken by one.
+     */
+    suspend fun takeQueuedKeyGives(uuid: UUID, claimId: String, serverId: String): List<QueuedKeyGive>
+
+    /**
+     * Removes the queued give row [id] held by the delivery [claimId] and adds [virtualKeys] virtual keys of its crate
+     * to its player, held at most [Int.MAX_VALUE], in one transaction. Returns false, having changed nothing, when
+     * [claimId] does not hold the row.
+     */
+    suspend fun settleQueuedKeyGive(id: Long, claimId: String, virtualKeys: Int): Boolean
+
+    /**
+     * Gives the queued give row [id] held by the delivery [claimId] back to no delivery, so the next delivery of its
+     * player takes it. Returns false, having changed nothing, when [claimId] does not hold the row.
+     */
+    suspend fun releaseQueuedKeyGive(id: Long, claimId: String): Boolean
+
+    /** The queued gives a delivery of any server took before [heldBefore] and still holds, newest first, up to [limit]. */
+    suspend fun listHeldKeyGives(limit: Int, heldBefore: Instant): List<QueuedKeyGive>
+
     suspend fun getPityCount(uuid: UUID, crateId: String): Int
 
     /**

@@ -14,6 +14,7 @@ import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.storage.DeliveryStepStatus
 import so.alaz.slate.storage.OpenOperation
 import so.alaz.slate.storage.OpenOperationState
+import so.alaz.slate.storage.QueuedKeyGive
 import so.alaz.slate.storage.RecoveredClaim
 import so.alaz.taffy.platform.CommandHelpers
 
@@ -37,7 +38,8 @@ object AuditCommand {
      * in [OpenOperationState.UNKNOWN], those whose delivery ended with a step in [DeliveryStepStatus.ATTEMPTED], the
      * unfinished openings that name no server, which startup recovery never ends, the openings of any server left
      * unfinished for longer than [STALE_AFTER], the parts of pending prizes whose claim stopped while giving them, and
-     * the pending prizes a claim of any server has held for longer than [STALE_AFTER].
+     * the pending prizes a claim of any server has held for longer than [STALE_AFTER], and the queued physical key gives
+     * a delivery of any server has held for longer than [STALE_AFTER].
      */
     private fun listRecent(source: CommandSourceStack, limit: Int): Int {
         val storage = SlateAPI.storageService()
@@ -52,6 +54,7 @@ object AuditCommand {
             val staleBefore = Instant.now().minus(STALE_AFTER)
             val unknown = storage.listUnknownOpenOperations(limit, staleBefore)
             val claims = storage.listUnknownClaims(limit, staleBefore)
+            val keyGives = storage.listHeldKeyGives(limit, staleBefore)
             CommandMessages.dispatchForSender(source.sender) {
                 if (rows.isEmpty()) {
                     CommandMessages.chat(source.sender, MessageKeys.AUDIT_EMPTY)
@@ -71,19 +74,31 @@ object AuditCommand {
                         )
                     }
                 }
-                listUnknown(source, unknown, claims)
+                listUnknown(source, unknown, claims, keyGives)
             }
         }
         return Command.SINGLE_SUCCESS
     }
 
-    /** Lists the openings [operations] and the claims [claims] that staff check by hand. Call on the sender's thread. */
-    private fun listUnknown(source: CommandSourceStack, operations: List<OpenOperation>, claims: List<RecoveredClaim>) {
-        if (operations.isEmpty() && claims.isEmpty()) {
+    /**
+     * Lists the openings [operations], the claims [claims] and the queued key gives [keyGives] that staff check by hand.
+     * Call on the sender's thread.
+     */
+    private fun listUnknown(
+        source: CommandSourceStack,
+        operations: List<OpenOperation>,
+        claims: List<RecoveredClaim>,
+        keyGives: List<QueuedKeyGive>,
+    ) {
+        if (operations.isEmpty() && claims.isEmpty() && keyGives.isEmpty()) {
             CommandMessages.chat(source.sender, MessageKeys.AUDIT_UNKNOWN_EMPTY)
             return
         }
-        CommandMessages.chat(source.sender, MessageKeys.AUDIT_UNKNOWN_HEADER, mapOf("count" to operations.size + claims.size))
+        CommandMessages.chat(
+            source.sender,
+            MessageKeys.AUDIT_UNKNOWN_HEADER,
+            mapOf("count" to operations.size + claims.size + keyGives.size),
+        )
         operations.forEach { op ->
             val unknownSteps = op.deliverySteps
                 .filter { it.status == DeliveryStepStatus.ATTEMPTED }
@@ -119,8 +134,22 @@ object AuditCommand {
                 )
             }
         }
+        keyGives.forEach { give ->
+            CommandMessages.chat(
+                source.sender,
+                MessageKeys.AUDIT_HELD_KEY_GIVE_ROW,
+                mapOf(
+                    "amount" to give.amount,
+                    "crate" to give.crateId,
+                    "player" to give.playerName,
+                    "uuid" to give.uuid.toString(),
+                    "transaction" to (give.transactionId ?: "-"),
+                    "server" to (give.heldBy ?: "-"),
+                ),
+            )
+        }
     }
 
-    /** How long an opening or claim stays unfinished before it is listed for staff. */
+    /** How long an opening, claim or queued key give delivery stays unfinished before it is listed for staff. */
     private val STALE_AFTER: Duration = Duration.ofHours(1)
 }

@@ -301,6 +301,77 @@ class TaffyStorage(
         } > 0
     }
 
+    override suspend fun queueKeyGive(give: QueuedKeyGive, delivery: KeyDelivery?): Boolean = write { tx ->
+        if (delivery != null) {
+            val recorded = tx.update(tx.dialect().insertOrIgnore("key_deliveries", KEY_DELIVERY_COLUMNS, KEY_DELIVERY_KEY)) {
+                it.text(delivery.transactionId).uuid(delivery.uuid).text(delivery.crateId).intValue(delivery.amount)
+                    .text(delivery.keyType.serialized).time(tx.now())
+            } > 0
+            if (!recorded) return@write false
+        }
+        tx.update(INSERT_QUEUED_KEY_GIVE) {
+            it.uuid(give.uuid).text(give.playerName.take(QueuedKeyGive.MAX_PLAYER_NAME_LENGTH)).text(give.crateId)
+                .intValue(give.amount).bool(give.silent).text(give.transactionId).time(tx.now())
+        }
+        true
+    }
+
+    override suspend fun hasQueuedKeyGives(uuid: UUID): Boolean = read { tx ->
+        tx.queryOne(
+            "SELECT COUNT(*) AS queued FROM queued_key_gives WHERE uuid = ? AND claim_id IS NULL",
+            { it.uuid(uuid) },
+            { it.long("queued") },
+        ).orElse(0L) > 0
+    }
+
+    override suspend fun takeQueuedKeyGives(uuid: UUID, claimId: String, serverId: String): List<QueuedKeyGive> = write { tx ->
+        val taken = tx.update(
+            "UPDATE queued_key_gives SET claim_id = ?, claim_server = ?, claimed_at = ? WHERE uuid = ? AND claim_id IS NULL",
+        ) { it.text(claimId).text(serverId).time(tx.now()).uuid(uuid) }
+        if (taken == 0) return@write emptyList()
+        tx.query(
+            "SELECT $QUEUED_KEY_GIVE_COLUMNS FROM queued_key_gives WHERE uuid = ? AND claim_id = ? ORDER BY created_at, id",
+            { it.uuid(uuid).text(claimId) },
+            { it.toQueuedKeyGive() },
+        )
+    }
+
+    override suspend fun settleQueuedKeyGive(id: Long, claimId: String, virtualKeys: Int): Boolean = write { tx ->
+        val give = tx.queryOne(
+            "SELECT $QUEUED_KEY_GIVE_COLUMNS FROM queued_key_gives WHERE id = ? AND claim_id = ?" + tx.dialect().forUpdate(),
+            { it.integer(id).text(claimId) },
+            { it.toQueuedKeyGive() },
+        ).orElse(null) ?: return@write false
+        if (tx.update("DELETE FROM queued_key_gives WHERE id = ? AND claim_id = ?") { it.integer(id).text(claimId) } != 1) {
+            return@write false
+        }
+        if (virtualKeys > 0) {
+            tx.update(tx.dialect().insertOrIgnore("virtual_keys", VIRTUAL_KEY_COLUMNS, PLAYER_CRATE)) {
+                it.uuid(give.uuid).text(give.crateId).intValue(0)
+            }
+            tx.update(ADD_VIRTUAL_KEYS) {
+                val delta = virtualKeys.toLong()
+                it.integer(delta).integer(delta).integer(delta).uuid(give.uuid).text(give.crateId)
+            }
+        }
+        true
+    }
+
+    override suspend fun releaseQueuedKeyGive(id: Long, claimId: String): Boolean = write { tx ->
+        tx.update(
+            "UPDATE queued_key_gives SET claim_id = NULL, claim_server = NULL, claimed_at = NULL WHERE id = ? AND claim_id = ?",
+        ) { it.integer(id).text(claimId) } > 0
+    }
+
+    override suspend fun listHeldKeyGives(limit: Int, heldBefore: Instant): List<QueuedKeyGive> = read { tx ->
+        tx.query(
+            "SELECT $QUEUED_KEY_GIVE_COLUMNS FROM queued_key_gives WHERE claim_id IS NOT NULL AND claimed_at < ? " +
+                "ORDER BY claimed_at DESC, id DESC LIMIT ?",
+            { it.time(heldBefore).intValue(limit.coerceIn(1, 500)) },
+            { it.toQueuedKeyGive() },
+        )
+    }
+
     override suspend fun getPityCount(uuid: UUID, crateId: String): Int = read { tx ->
         tx.queryOne(
             "SELECT count FROM pity WHERE uuid = ? AND crate_id = ?",
@@ -1102,6 +1173,19 @@ class TaffyStorage(
         id = long("id"),
     )
 
+    private fun Row.toQueuedKeyGive() = QueuedKeyGive(
+        uuid = playerId("uuid"),
+        playerName = string("player_name"),
+        crateId = string("crate_id"),
+        amount = int("amount"),
+        silent = bool("silent") ?: false,
+        transactionId = text("transaction_id"),
+        createdAt = instant("created_at"),
+        id = long("id"),
+        heldBy = text("claim_server"),
+        heldSince = time("claimed_at"),
+    )
+
     private fun Row.toOpenHistoryEntry() = OpenHistoryEntry(
         crateId = string("crate_id"),
         prizeId = string("prize_id"),
@@ -1154,6 +1238,7 @@ class TaffyStorage(
             Migration(11, "pending_operations"),
             Migration(12, "open_recovery"),
             Migration(13, "key_deliveries"),
+            Migration(14, "queued_key_gives"),
         )
 
         /**
@@ -1217,6 +1302,13 @@ class TaffyStorage(
         private val PITY_COLUMNS = listOf("uuid", "crate_id", "count")
         private val KEY_DELIVERY_COLUMNS = listOf("transaction_id", "uuid", "crate_id", "amount", "key_type", "delivered_at")
         private val KEY_DELIVERY_KEY = listOf("transaction_id", "uuid", "crate_id")
+
+        private const val QUEUED_KEY_GIVE_COLUMNS =
+            "id, uuid, player_name, crate_id, amount, silent, transaction_id, created_at, claim_server, claimed_at"
+
+        private const val INSERT_QUEUED_KEY_GIVE =
+            "INSERT INTO queued_key_gives (uuid, player_name, crate_id, amount, silent, transaction_id, created_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?)"
 
         /** Adds a whole number to a stored key balance, held between 0 and [Int.MAX_VALUE]. */
         private const val ADD_VIRTUAL_KEYS =

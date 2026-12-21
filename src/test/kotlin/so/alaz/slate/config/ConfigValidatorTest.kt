@@ -57,6 +57,23 @@ class ConfigValidatorTest {
     }
 
     @Test
+    fun `keys inventory-full accepts drop and virtual and rejects any other value`() {
+        val file = File("config.yml")
+        fun errors(value: Any?): List<String> {
+            val yaml = YamlConfiguration()
+            yaml.set("config-version", 3)
+            yaml.set("database.type", "sqlite")
+            yaml.set("keys.inventory-full", value)
+            return validator.validate(file, yaml).errors.filter { it.keyPath == "keys.inventory-full" }.map { it.message }
+        }
+
+        listOf(null, "drop", "virtual", "VIRTUAL", " drop ").forEach { assertEquals(emptyList<String>(), errors(it), "$it") }
+        listOf("delete", "", "physical", 1, true).forEach {
+            assertEquals(listOf("keys.inventory-full must be drop or virtual"), errors(it), "$it")
+        }
+    }
+
+    @Test
     fun `root config rejects invalid config version`() {
         val file = File("config.yml")
         val yaml = YamlConfiguration()

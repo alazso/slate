@@ -1,6 +1,7 @@
 package so.alaz.slate.storage
 
 import com.mojang.brigadier.CommandDispatcher
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -16,6 +17,7 @@ import java.sql.SQLException
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -31,6 +33,7 @@ import org.bukkit.Server
 import org.bukkit.command.CommandSender
 import org.bukkit.command.ConsoleCommandSender
 import org.bukkit.entity.Player
+import org.bukkit.event.player.PlayerJoinEvent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -47,14 +50,18 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlateCommands
 import so.alaz.slate.command.sub.KeyCommand
 import so.alaz.slate.command.sub.PlayerLookup
+import so.alaz.slate.config.InventoryFull
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.PrizeItem
 import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.key.KeyDeliveries
+import so.alaz.slate.key.KeyGives
+import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.key.KeysNotGivenException
 import so.alaz.slate.key.KeyType
+import so.alaz.slate.key.PhysicalKeyDelivery
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.opening.OpenRecovery
@@ -1199,6 +1206,143 @@ abstract class StorageServiceSuite {
     }
 
     @Test
+    fun `a queued key give is taken by one delivery, given back, and removed with its overflow credited in one step`() = runTest {
+        val playerId = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        withStorage { storage ->
+            assertFalse(storage.hasQueuedKeyGives(playerId))
+            assertTrue(storage.queueKeyGive(QueuedKeyGive(playerId, "Buyer", "alpha", 2, silent = false)))
+            assertTrue(storage.queueKeyGive(QueuedKeyGive(playerId, "Buyer", "beta", 3, silent = true, transactionId = "tbx-q")))
+            assertTrue(storage.queueKeyGive(QueuedKeyGive(other, "Other", "alpha", 1, silent = false)))
+            assertTrue(storage.hasQueuedKeyGives(playerId))
+
+            val taken = storage.takeQueuedKeyGives(playerId, "server-a:run:1", "server-a")
+            assertEquals(listOf("alpha" to 2, "beta" to 3), taken.map { it.crateId to it.amount })
+            assertEquals(listOf(false, true), taken.map { it.silent })
+            assertEquals(listOf(null, "tbx-q"), taken.map { it.transactionId })
+            assertFalse(storage.hasQueuedKeyGives(playerId))
+            assertEquals(emptyList<QueuedKeyGive>(), storage.takeQueuedKeyGives(playerId, "server-b:run:1", "server-b"))
+
+            val (alpha, beta) = taken
+            assertFalse(storage.releaseQueuedKeyGive(beta.id, "server-b:run:1"))
+            assertTrue(storage.releaseQueuedKeyGive(beta.id, "server-a:run:1"))
+            assertTrue(storage.hasQueuedKeyGives(playerId))
+            assertEquals(listOf(beta.id), storage.takeQueuedKeyGives(playerId, "server-b:run:1", "server-b").map { it.id })
+
+            storage.setVirtualKeys(playerId, "alpha", 4)
+            assertFalse(storage.settleQueuedKeyGive(alpha.id, "server-b:run:1", 2))
+            assertTrue(storage.settleQueuedKeyGive(alpha.id, "server-a:run:1", 2))
+            assertFalse(storage.settleQueuedKeyGive(alpha.id, "server-a:run:1", 2))
+            assertEquals(6, storage.getVirtualKeys(playerId, "alpha"))
+
+            val held = storage.listHeldKeyGives(10, Instant.now().plusSeconds(60)).single()
+            assertEquals(beta.id to "server-b", held.id to held.heldBy)
+            assertNotNull(held.heldSince)
+            assertEquals(emptyList<QueuedKeyGive>(), storage.listHeldKeyGives(10, Instant.EPOCH))
+            assertTrue(storage.settleQueuedKeyGive(beta.id, "server-b:run:1", 0))
+            assertEquals(0, storage.getVirtualKeys(playerId, "beta"))
+            assertEquals(emptyList<QueuedKeyGive>(), storage.listHeldKeyGives(10, Instant.now().plusSeconds(60)))
+            assertEquals(listOf(1), storage.takeQueuedKeyGives(other, "server-a:run:2", "server-a").map { it.amount })
+        }
+    }
+
+    @Test
+    fun `a queued key give with a store transaction is queued once, and the deliveries of several servers take it once`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            val delivery = KeyDelivery("tbx-queue", playerId, "alpha", 2, KeyType.Physical)
+            val give = QueuedKeyGive(playerId, "Buyer", "alpha", 2, silent = false, transactionId = "tbx-queue")
+
+            val queued = RaceRunner.race(RACE_CONTENDERS) { runBlocking { storage.queueKeyGive(give, delivery) } }
+            assertEquals(1, queued.count { it })
+            assertFalse(storage.recordKeyDelivery(delivery, creditVirtualKeys = false))
+
+            val taken = RaceRunner.race(RACE_CONTENDERS) { index ->
+                runBlocking { storage.takeQueuedKeyGives(playerId, "server-$index:run:1", "server-$index") }
+            }
+            assertEquals(listOf(2), taken.flatten().map { it.amount })
+        }
+    }
+
+    @Test
+    fun `an offline give to a full inventory is delivered on the next join and exactly once over three rejoins`() = runTest {
+        for (inventoryFull in InventoryFull.entries) {
+            val playerId = UUID.randomUUID()
+            withStorage { storage ->
+                val delivered = AtomicInteger()
+                val keys = mockk<KeyService>()
+                coEvery { keys.deliverPhysicalKeys(any(), any(), 2, any()) } answers {
+                    delivered.incrementAndGet()
+                    if (arg<InventoryFull>(3) == InventoryFull.DROP) PhysicalKeyDelivery(0, 2, 0) else PhysicalKeyDelivery(0, 0, 2)
+                }
+                val crate = mockk<CrateDefinition> {
+                    every { id } returns "alpha"
+                    every { name } returns "Alpha"
+                }
+                val player = mockk<Player> {
+                    every { uniqueId } returns playerId
+                    every { name } returns "Buyer"
+                }
+                var online: Player? = null
+                val told = CopyOnWriteArrayList<String>()
+                val job = SupervisorJob()
+                val gives = KeyGives(
+                    scope = CoroutineScope(job + Dispatchers.IO),
+                    keyService = keys,
+                    storage = storage,
+                    identity = ServerIdentity("server-a"),
+                    crates = { id -> crate.takeIf { id == "alpha" } },
+                    onlinePlayer = { id -> online?.takeIf { id == playerId } },
+                    onlinePlayers = { listOfNotNull(online) },
+                    inventoryFull = { inventoryFull },
+                    loading = { false },
+                    notify = { _, key, _ -> told += key },
+                )
+
+                assertTrue(gives.queue(playerId, "Buyer", crate, 2, silent = false))
+                job.children.toList().forEach { it.join() }
+                assertEquals(0, delivered.get())
+
+                online = player
+                repeat(3) {
+                    gives.onJoin(mockk<PlayerJoinEvent> { every { this@mockk.player } returns player })
+                    job.children.toList().forEach { it.join() }
+                }
+
+                assertEquals(1, delivered.get(), inventoryFull.id)
+                assertFalse(storage.hasQueuedKeyGives(playerId))
+                assertEquals(emptyList<QueuedKeyGive>(), storage.listHeldKeyGives(10, Instant.now().plusSeconds(60)))
+                if (inventoryFull == InventoryFull.DROP) {
+                    assertEquals(listOf(MessageKeys.KEYS_PHYSICAL_DROPPED), told.toList())
+                    assertEquals(0, storage.getVirtualKeys(playerId, "alpha"))
+                } else {
+                    assertEquals(listOf(MessageKeys.KEYS_OVERFLOW_VIRTUAL), told.toList())
+                    assertEquals(2, storage.getVirtualKeys(playerId, "alpha"))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a physical give to an offline player by command is queued, and a store repeat queues nothing`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            val command = "slate key give $playerId alpha 2 --physical --transaction tbx-offline"
+            val replies = (1..2).map { runSlateCommand(command, storage) { withKeyCommandServices(storage) } }
+
+            verify(exactly = 1) {
+                replies[0].second.send(replies[0].first, MessageKeys.KEYS_GIVE_SUCCESS, match { it["message"].toString().startsWith("Queued 2 physical") })
+            }
+            verify(exactly = 1) {
+                replies[1].second.send(replies[1].first, MessageKeys.KEYS_GIVE_REPEATED, match { it["transaction"] == "tbx-offline" })
+            }
+            val queued = storage.takeQueuedKeyGives(playerId, "server-a:run:1", "server-a").single()
+            assertEquals(Triple("alpha", 2, "tbx-offline"), Triple(queued.crateId, queued.amount, queued.transactionId))
+            assertEquals(0, storage.getVirtualKeys(playerId, "alpha"))
+        }
+    }
+
+    @Test
     fun `a transaction id is refused on a take and when it is missing or too long, and nothing changes`() = runTest {
         val playerId = UUID.randomUUID()
         val tooLong = "t".repeat(KeyDelivery.MAX_TRANSACTION_ID_LENGTH + 1)
@@ -1238,7 +1382,7 @@ abstract class StorageServiceSuite {
 
     /**
      * Gives the commands of [runSlateCommand] a server that knows no player by name and an offline player for every
-     * UUID, a crate `alpha`, the key service over [storage] and no held physical key give.
+     * UUID, a crate `alpha`, and the key service and key gives over [storage], with no player online.
      */
     private fun withKeyCommandServices(storage: TaffyStorage) {
         val server = mockk<Server>()
@@ -1255,12 +1399,29 @@ abstract class StorageServiceSuite {
         every { Bukkit.getServer() } returns server
         val crateManager = mockk<CrateManager>()
         every { crateManager.byId(any()) } returns null
-        every { crateManager.byId("alpha") } returns mockk<CrateDefinition>()
+        val alpha = mockk<CrateDefinition> {
+            every { id } returns "alpha"
+            every { name } returns "Alpha"
+        }
+        every { crateManager.byId("alpha") } returns alpha
         every { SlateAPI.crateManager() } returns crateManager
-        every { SlateAPI.keyService() } returns KeyServiceImpl(crateManager, storage, mockk<Dispatcher>())
+        val keys = KeyServiceImpl(crateManager, storage, mockk<Dispatcher>())
+        every { SlateAPI.keyService() } returns keys
         every { SlateAPI.storageService() } returns storage
         every { SlateAPI.scheduler() } returns null
-        every { SlateAPI.plugin()!!.heldKeyGives } returns mockk()
+        every { Bukkit.getPlayer(any<UUID>()) } returns null
+        every { SlateAPI.plugin()!!.keyGives } returns KeyGives(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            keyService = keys,
+            storage = storage,
+            identity = ServerIdentity("server-a"),
+            crates = crateManager::byId,
+            onlinePlayer = { null },
+            onlinePlayers = { emptyList() },
+            inventoryFull = { InventoryFull.DROP },
+            loading = { false },
+            notify = { _, _, _ -> },
+        )
     }
 
     @Test
@@ -1803,6 +1964,7 @@ abstract class StorageServiceSuite {
             "slate_currency_balances",
             "slate_currency_transactions",
             "key_deliveries",
+            "queued_key_gives",
         )
     }
 }

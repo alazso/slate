@@ -15,15 +15,18 @@ import kotlinx.coroutines.withContext
 import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
 import org.bukkit.command.CommandSender
+import org.bukkit.entity.Player
 import org.jetbrains.annotations.VisibleForTesting
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.crate.CrateConfigException
+import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.key.KeyDeliveries
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
+import so.alaz.slate.key.KeyGives
 import so.alaz.slate.key.KeysNotGivenException
-import so.alaz.slate.key.PhysicalKeyGive
+import so.alaz.slate.key.PhysicalGive
 import so.alaz.slate.storage.KeyDelivery
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateText
@@ -179,7 +182,7 @@ object KeyCommand {
         }
 
         val target = CommandHelpers.target(Bukkit.getServer(), playerArg)
-        val lookUp = target == null && type == MutationType.GIVE && !usePhysical && PlayerLookup.isPlayerName(playerArg)
+        val lookUp = target == null && type == MutationType.GIVE && PlayerLookup.isPlayerName(playerArg)
         if (target == null && !lookUp) {
             CommandMessages.chat(sender, MessageKeys.KEYS_PLAYER_NOT_FOUND)
             return 0
@@ -194,13 +197,14 @@ object KeyCommand {
 
         val scope = SlateAPI.pluginScope()
         val keyService = SlateAPI.keyService()
-        val heldKeyGives = SlateAPI.plugin()?.heldKeyGives
+        val keyGives = SlateAPI.plugin()?.keyGives
         val deliveries = SlateAPI.storageService()?.let(::KeyDeliveries)
-        if (scope == null || keyService == null || heldKeyGives == null || (transactionId != null && deliveries == null)) {
+        if (scope == null || keyService == null || keyGives == null || (transactionId != null && deliveries == null)) {
             CommandMessages.notInitialized(sender)
             return 0
         }
         val report = Report(sender, type, crateId, transactionId, reason)
+        val give = Give(keyService, keyGives, deliveries, transactionId, crate, amount, silent)
 
         if (target == null) {
             scope.launch {
@@ -210,40 +214,24 @@ object KeyCommand {
                     return@launch
                 }
                 val result = runCatching {
-                    giveVirtual(keyService, deliveries, transactionId, uuid, crateId, amount, playerArg, silent)
+                    if (usePhysical) give.queuePhysical(uuid, playerArg) else give.virtual(uuid, playerArg)
                 }
-                report.send(playerArg, physical = false, result)
+                report.send(playerArg, physical = usePhysical, result)
             }
             return Command.SINGLE_SUCCESS
         }
         val targetUuid = target.uniqueId
-        val physicalDelivery = transactionId?.let { KeyDelivery(it, targetUuid, crateId, amount, KeyType.Physical) }
-
         val physicalTarget = if (usePhysical) Bukkit.getPlayer(targetUuid) else null
-        if (usePhysical && physicalTarget == null && type == MutationType.GIVE) {
-            val targetName = target.name ?: playerArg
-            if (physicalDelivery != null && deliveries != null) {
-                scope.launch {
-                    val result = runCatching {
-                        deliveries.givePhysical(physicalDelivery) {
-                            val held = heldKeyGives.holdForOffline(targetUuid, targetName, crate, amount)
-                                ?: throw KeysNotGivenException(PHYSICAL_TARGET_OFFLINE)
-                            GiveOutcome.Done(heldOfflineMessage(amount, crateId, targetName, held))
-                        } ?: GiveOutcome.Repeated
-                    }
-                    report.send(targetName, physical = true, result)
+
+        if (usePhysical && type == MutationType.GIVE) {
+            val targetName = physicalTarget?.name ?: target.name ?: playerArg
+            scope.launch {
+                val result = runCatching {
+                    if (physicalTarget != null) give.physical(physicalTarget) else give.queuePhysical(targetUuid, targetName)
                 }
-                return Command.SINGLE_SUCCESS
+                report.send(targetName, physical = true, result)
             }
-            val held = heldKeyGives.holdForOffline(targetUuid, targetName, crate, amount)
-            if (held != null) {
-                CommandMessages.chat(
-                    sender,
-                    MessageKeys.KEYS_GIVE_SUCCESS,
-                    mapOf("message" to heldOfflineMessage(amount, crateId, targetName, held), "suffix" to reasonSuffix(reason)),
-                )
-                return Command.SINGLE_SUCCESS
-            }
+            return Command.SINGLE_SUCCESS
         }
         val inputError = when {
             usePhysical && physicalTarget == null -> PHYSICAL_TARGET_OFFLINE
@@ -262,31 +250,11 @@ object KeyCommand {
         scope.launch {
             val result = runCatching {
                 if (physicalTarget != null) {
-                    if (type == MutationType.GIVE) {
-                        val give: suspend () -> GiveOutcome = {
-                            GiveOutcome.Done(
-                                when (val given = heldKeyGives.give(physicalTarget, crate, amount)) {
-                                    is PhysicalKeyGive.Given ->
-                                        "Granted ${given.given}/$amount physical key(s) for '$crateId' to ${physicalTarget.name}."
-                                    is PhysicalKeyGive.Held ->
-                                        "Holding $amount physical key(s) for '$crateId' for ${physicalTarget.name} until " +
-                                            "${given.plugin.plugin()} has loaded its items; they are given then."
-                                },
-                            )
-                        }
-                        if (physicalDelivery == null || deliveries == null) {
-                            give()
-                        } else {
-                            deliveries.givePhysical(physicalDelivery, give) ?: GiveOutcome.Repeated
-                        }
-                    } else {
-                        val removed = keyService.takePhysicalKeys(physicalTarget, crate, amount)
-                        GiveOutcome.Done("Removed $removed/$amount physical key(s) for '$crateId' from ${physicalTarget.name}.")
-                    }
+                    val removed = keyService.takePhysicalKeys(physicalTarget, crate, amount)
+                    GiveOutcome.Done("Removed $removed/$amount physical key(s) for '$crateId' from ${physicalTarget.name}.")
                 } else {
                     when (type) {
-                        MutationType.GIVE ->
-                            giveVirtual(keyService, deliveries, transactionId, targetUuid, crateId, amount, playerArg, silent)
+                        MutationType.GIVE -> give.virtual(targetUuid, playerArg)
 
                         MutationType.TAKE -> {
                             keyService.takeVirtualKeys(targetUuid, crateId, amount)
@@ -306,25 +274,68 @@ object KeyCommand {
     }
 
     /**
-     * Gives [amount] virtual keys of [crateId] to [uuid], named [playerName]. With [transactionId], the give is recorded
-     * through [deliveries] and gives nothing when that transaction already gave keys of the crate to the player.
+     * A give of [amount] keys of [crate] that tells the player what arrived unless [silent]. With [transactionId], the
+     * give is recorded through [deliveries] and gives nothing when that transaction already gave keys of the crate to
+     * the player.
      */
-    private suspend fun giveVirtual(
-        keyService: KeyService,
-        deliveries: KeyDeliveries?,
-        transactionId: String?,
-        uuid: UUID,
-        crateId: String,
-        amount: Int,
-        playerName: String,
-        silent: Boolean,
-    ): GiveOutcome {
-        if (transactionId == null || deliveries == null) {
-            keyService.giveVirtualKeys(uuid, crateId, amount, silent = silent)
-        } else if (!deliveries.giveVirtual(KeyDelivery(transactionId, uuid, crateId, amount, KeyType.Virtual))) {
-            return GiveOutcome.Repeated
+    private class Give(
+        private val keyService: KeyService,
+        private val keyGives: KeyGives,
+        private val deliveries: KeyDeliveries?,
+        private val transactionId: String?,
+        private val crate: CrateDefinition,
+        private val amount: Int,
+        private val silent: Boolean,
+    ) {
+        /** Gives virtual keys to [uuid], named [playerName]. */
+        suspend fun virtual(uuid: UUID, playerName: String): GiveOutcome {
+            if (transactionId == null || deliveries == null) {
+                keyService.giveVirtualKeys(uuid, crate.id, amount, silent = silent)
+            } else if (!deliveries.giveVirtual(KeyDelivery(transactionId, uuid, crate.id, amount, KeyType.Virtual))) {
+                return GiveOutcome.Repeated
+            }
+            keyGives.notifyVirtual(uuid, crate, amount, silent)
+            return GiveOutcome.Done("Granted $amount virtual key(s) for '${crate.id}' to $playerName.")
         }
-        return GiveOutcome.Done("Granted $amount virtual key(s) for '$crateId' to $playerName.")
+
+        /** Gives physical keys to the online [player], or queues them when the player's thread takes no task. */
+        suspend fun physical(player: Player): GiveOutcome {
+            val name = player.name
+            return when (val given = keyGives.givePhysical(player, crate, amount, silent, delivery(player.uniqueId))) {
+                is PhysicalGive.Delivered -> {
+                    val delivered = given.delivery
+                    val overflow = listOfNotNull(
+                        "${delivered.dropped} dropped at their feet".takeIf { delivered.dropped > 0 },
+                        "${delivered.virtual} credited as virtual keys".takeIf { delivered.virtual > 0 },
+                    )
+                    val rest = if (overflow.isEmpty()) "" else " The inventory was full: ${overflow.joinToString(", ")}."
+                    GiveOutcome.Done("Granted ${delivered.given}/$amount physical key(s) for '${crate.id}' to $name.$rest")
+                }
+
+                is PhysicalGive.Queued -> GiveOutcome.Done(
+                    given.waitingFor?.let {
+                        "Queued $amount physical key(s) for '${crate.id}' for $name until ${it.plugin()} has loaded its " +
+                            "items; they are given then."
+                    } ?: queuedMessage(name),
+                )
+
+                PhysicalGive.Repeated -> GiveOutcome.Repeated
+            }
+        }
+
+        /** Queues physical keys for the offline player [uuid], named [playerName], given when the player is online. */
+        suspend fun queuePhysical(uuid: UUID, playerName: String): GiveOutcome =
+            if (keyGives.queue(uuid, playerName, crate, amount, silent, delivery(uuid))) {
+                GiveOutcome.Done(queuedMessage(playerName))
+            } else {
+                GiveOutcome.Repeated
+            }
+
+        private fun delivery(uuid: UUID): KeyDelivery? =
+            transactionId?.let { KeyDelivery(it, uuid, crate.id, amount, KeyType.Physical) }
+
+        private fun queuedMessage(playerName: String): String =
+            "Queued $amount physical key(s) for '${crate.id}' for $playerName; they are given when $playerName is online."
     }
 
     /** The UUID [playerLookup] finds for [name] on a thread of [Dispatchers.IO], or null when none is found or it fails. */
@@ -335,10 +346,6 @@ object KeyCommand {
         LogUtil.warn("Could not look up the UUID of player $name: ${failure.message}")
         null
     }
-
-    private fun heldOfflineMessage(amount: Int, crateId: String, targetName: String, held: PhysicalKeyGive.Held): String =
-        "Holding $amount physical key(s) for '$crateId' for $targetName until " +
-            "${held.plugin.plugin()} has loaded its items and $targetName is online; they are given then."
 
     /** What a key give, take or set did: [Done] with the message for the sender, or [Repeated] for a repeated transaction. */
     private sealed interface GiveOutcome {

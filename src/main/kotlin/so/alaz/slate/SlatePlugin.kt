@@ -38,7 +38,7 @@ import so.alaz.slate.gui.GuiService
 import so.alaz.slate.gui.preview.PreviewGui
 import so.alaz.slate.item.ItemPluginLoads
 import so.alaz.slate.item.SlateCustomItems
-import so.alaz.slate.key.HeldKeyGives
+import so.alaz.slate.key.KeyGives
 import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.opening.OpenRecovery
 import so.alaz.slate.opening.OpenService
@@ -98,7 +98,7 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var playerCrateQueryService: PlayerCrateQueryService
         private set
-    internal lateinit var heldKeyGives: HeldKeyGives
+    internal lateinit var keyGives: KeyGives
         private set
 
     /** Answers the `%slate_*%` placeholders from a cache, for [so.alaz.slate.placeholder.SlatePlaceholderExpansion]. */
@@ -207,7 +207,7 @@ class SlatePlugin : JavaPlugin() {
                     guiService.refreshOpen { gui -> gui is PreviewGui && gui.crateId in crateIds }
                 }
             },
-            deliverHeld = ::deliverHeldKeyGives,
+            deliverQueued = ::deliverQueuedKeyGives,
         )
         detectCustomItems()
         detectRegions()
@@ -279,14 +279,19 @@ class SlatePlugin : JavaPlugin() {
             DisplayLifecycleListener(displayService),
             this,
         )
-        heldKeyGives = HeldKeyGives(
+        keyGives = KeyGives(
             scope = pluginScope,
             keyService = keyService,
+            storage = storageService,
+            identity = identity,
             crates = crateManager::byId,
             onlinePlayer = { id -> server.getPlayer(id) },
+            onlinePlayers = { server.onlinePlayers },
+            inventoryFull = { configManager.current.keys.inventoryFull },
             loading = SlateCustomItems::loading,
+            notify = { player, key, values -> messages.send(player, key, values) },
         )
-        server.pluginManager.registerEvents(heldKeyGives, this)
+        server.pluginManager.registerEvents(keyGives, this)
         server.pluginManager.registerEvents(
             PendingClaimOffer(pluginScope, claimService::pendingCount) { player, count ->
                 messages.send(player, MessageKeys.CLAIM_PENDING_ON_JOIN, mapOf("count" to count))
@@ -360,7 +365,7 @@ class SlatePlugin : JavaPlugin() {
             scheduler = if (this::scheduler.isInitialized) scheduler else null,
             openingPipeline = if (this::openingPipeline.isInitialized) openingPipeline else null,
             claimService = if (this::claimService.isInitialized) claimService else null,
-            closeHeldKeyGives = { if (this::heldKeyGives.isInitialized) heldKeyGives.close() },
+            keyGives = if (this::keyGives.isInitialized) keyGives else null,
             closeCustomItems = SlateCustomItems::close,
             storageService = if (this::storageService.isInitialized) storageService else null,
             scope = supervisorJob,
@@ -372,7 +377,7 @@ class SlatePlugin : JavaPlugin() {
     /**
      * Detects the custom item plugins through [SlateCustomItems.detect]. Once a plugin loads or reloads its items,
      * [ItemPluginLoads.itemsLoaded] checks the crate items again, redraws the open previews of the crates that use it
-     * and gives the held physical key gives on the global region thread. Crate anchor displays are built from the
+     * and delivers the queued physical key gives of the online players on the global region thread. Crate anchor displays are built from the
      * crate file alone, with no custom item, so they are not redrawn. Call on the server thread while Slate is enabled.
      */
     internal fun detectCustomItems() {
@@ -391,9 +396,9 @@ class SlatePlugin : JavaPlugin() {
         if (this::placeholders.isInitialized) placeholders.clear()
     }
 
-    /** Gives every held physical key give whose item plugin has loaded its items, through [HeldKeyGives.deliverReady]. */
-    internal fun deliverHeldKeyGives() {
-        if (this::heldKeyGives.isInitialized) heldKeyGives.deliverReady()
+    /** Delivers the queued physical key gives of every online player, through [KeyGives.deliverOnline]. */
+    internal fun deliverQueuedKeyGives() {
+        if (this::keyGives.isInitialized) keyGives.deliverOnline()
     }
 
     /**

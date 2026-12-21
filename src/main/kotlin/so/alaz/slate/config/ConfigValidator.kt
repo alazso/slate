@@ -340,6 +340,15 @@ class ConfigValidator {
                 "anchors.break-confirmation.window-seconds must be > 0",
             )
         }
+
+        val inventoryFull = config.get("keys.inventory-full")
+        if (inventoryFull != null && (inventoryFull !is String || InventoryFull.parse(inventoryFull) == null)) {
+            errors += ValidationError(
+                file.path,
+                "keys.inventory-full",
+                "keys.inventory-full must be ${InventoryFull.entries.joinToString(" or ") { it.id }}",
+            )
+        }
     }
 
     /**

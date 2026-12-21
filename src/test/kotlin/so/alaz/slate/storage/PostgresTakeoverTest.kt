@@ -38,7 +38,7 @@ class PostgresTakeoverTest : TakeoverSuite() {
 
         withStorage { }
 
-        assertEquals(expected + ("key_deliveries" to "uuid"), uuidColumnTypes())
+        assertEquals(expected + ("key_deliveries" to "uuid") + ("queued_key_gives" to "uuid"), uuidColumnTypes())
     }
 
     private fun uuidColumnTypes(): Map<String, String> = database.connect().use { connection ->

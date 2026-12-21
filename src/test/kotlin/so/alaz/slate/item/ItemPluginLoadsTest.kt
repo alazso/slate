@@ -33,14 +33,14 @@ class ItemPluginLoadsTest {
     }
 
     @Test
-    fun `no crate is redrawn when no crate uses the plugin, and the held gives are still delivered`() {
+    fun `no crate is redrawn when no crate uses the plugin, and the queued gives are still delivered`() {
         loads(recheck = { emptySet() }).refresh(CustomItemPlugin.CRAFTENGINE)
 
         assertEquals(listOf("deliver"), steps.toList())
     }
 
     @Test
-    fun `a recheck that throws is reported and the held gives are still delivered`() {
+    fun `a recheck that throws is reported and the queued gives are still delivered`() {
         val reported = CopyOnWriteArrayList<String>()
         LogUtil.init(
             Logger.getAnonymousLogger().apply { useParentHandlers = false },
@@ -57,6 +57,6 @@ class ItemPluginLoadsTest {
         runGlobal = { task -> handedOn += task; true },
         recheck = recheck,
         redraw = { crateIds -> steps += "redraw ${crateIds.sorted()}" },
-        deliverHeld = { steps += "deliver" },
+        deliverQueued = { steps += "deliver" },
     )
 }

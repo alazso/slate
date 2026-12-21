@@ -114,6 +114,7 @@ object MessageKeys {
     const val AUDIT_UNKNOWN_ROW = "messages.chat.audit.unknown_row"
     const val AUDIT_UNKNOWN_CLAIM_ROW = "messages.chat.audit.unknown_claim_row"
     const val AUDIT_HELD_CLAIM_ROW = "messages.chat.audit.held_claim_row"
+    const val AUDIT_HELD_KEY_GIVE_ROW = "messages.chat.audit.held_key_give_row"
 
     const val HEALTH_SUMMARY = "messages.chat.health.summary"
     const val VERSION = "messages.chat.version.value"
@@ -207,6 +208,9 @@ object MessageKeys {
     const val DEBUG_ELIGIBILITY_OPENS = "messages.chat.debug.eligibility_opens"
 
     const val KEYS_VIRTUAL_RECEIVED = "messages.chat.keys.virtual_received"
+    const val KEYS_PHYSICAL_RECEIVED = "messages.chat.keys.physical_received"
+    const val KEYS_PHYSICAL_DROPPED = "messages.chat.keys.physical_dropped"
+    const val KEYS_OVERFLOW_VIRTUAL = "messages.chat.keys.overflow_virtual"
 
     // ---- GUI: common controls --------------------------------------------------------------
     const val GUI_CONTROL_BACK_NAME = "messages.gui.common.back.name"

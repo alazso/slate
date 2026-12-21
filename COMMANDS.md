@@ -27,7 +27,7 @@ This document describes all currently registered command paths, flags, and permi
 
 | Command | Permission | Flags | Notes |
 |---|---|---|---|
-| `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--transaction <id>`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. `<player>` is an online player, a cached name or a UUID; a virtual give also looks up a name the server has not cached. A physical give whose key item plugin is still loading its items is held, also for an offline target, and given once that plugin has loaded them and the target is online. With `--transaction`, a repeat of the same transaction id, player and crate gives nothing. |
+| `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--transaction <id>`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. `<player>` is an online player, a cached name or a UUID; a give also looks up a name the server has not cached. The player is told what arrived unless `--silent` is present. Physical keys that do not fit in the inventory are dropped at the player's feet, or credited as virtual keys when `keys.inventory-full` in `config.yml` is `virtual`. A physical give to an offline player, or whose key item plugin is still loading its items, is queued and given when the player is online and that plugin has loaded them. With `--transaction`, a repeat of the same transaction id, player and crate gives nothing. |
 | `/sla key take <player> <crate> <amount> [flags]` | `slate.admin.key.take` | `--virtual`, `--physical`, `--reason "<text>"` | Physical take requires target online. |
 | `/sla key set <player> <crate> <amount> [flags]` | `slate.admin.key.set` | `--virtual`, `--reason "<text>"` | Physical `set` is explicitly unsupported. |
 | `/sla key clear <player> [crate] [flags]` | `slate.admin.key.clear` | `--confirm`, `--reason "<text>"` | `--confirm` is required. Clears virtual keys. |
@@ -41,7 +41,7 @@ Run key gives from a store (Tebex, CraftingStore and others) by the buyer's UUID
 slate key give <uuid> <crate> <amount> --transaction <transaction id>
 ```
 
-Use the store's placeholders for the buyer's UUID and the transaction id. One purchase may give keys of several crates under one transaction id, and each crate is credited. When one purchase holds two packages that give keys of the same crate, give each its own id, such as the transaction id followed by the package, or the second is taken for a repeat.
+Add `--physical` to give key items: a buyer who is offline gets them on the next join, once. Use the store's placeholders for the buyer's UUID and the transaction id. One purchase may give keys of several crates under one transaction id, and each crate is credited. When one purchase holds two packages that give keys of the same crate, give each its own id, such as the transaction id followed by the package, or the second is taken for a repeat.
 
 ### Anchor Administration
 
@@ -130,7 +130,7 @@ Aggregate access accepted by this namespace:
 | `/sla pity reset <player> <crate>` | `slate.admin.pity` | Resets pity count to 0 for target player/crate. |
 | `/sla backup` | `slate.admin.backup` | Copies the running SQLite database to `plugins/Slate/backups/manual-admin-<time>.db` and keeps the newest 10 of those copies. On MySQL, MariaDB and PostgreSQL it names the database server's own tools instead. |
 | `/sla restore <backupFile>` | `slate.admin.restore` | Restores the SQLite database from a `manual-`, `data-` or `slate-<seconds>.db.bak` file in `plugins/Slate/backups` while the server runs, first copying the database as it is to `manual-pre-restore-<time>.db`. Database writes wait until it ends. Any other path is refused. On MySQL, MariaDB and PostgreSQL it names the database server's own tools instead. |
-| `/sla audit [limit]` | `slate.admin.audit` | Lists recent operation-ledger state transitions, then the openings and claims for staff to check by hand: those whose outcome is not known, unfinished openings from before Slate 0.8.0, which startup recovery never ends, and openings and claims of any server left unfinished for over an hour, with the server id. |
+| `/sla audit [limit]` | `slate.admin.audit` | Lists recent operation-ledger state transitions, then the openings, claims and key gives for staff to check by hand: those whose outcome is not known, unfinished openings from before Slate 0.8.0, which startup recovery never ends, openings and claims of any server left unfinished for over an hour, with the server id, and queued physical key gives whose delivery has been unfinished for over an hour, whose keys may have arrived. |
 
 ---
 
@@ -170,8 +170,8 @@ Flags are currently parsed only for `/sla key ...` commands.
 | Flag | Applies To | Behavior |
 |---|---|---|
 | `--virtual` | `key give/take/set` | Forces virtual mode. |
-| `--physical` | `key give/take` | Forces physical mode (target must be online, except for a give held while the key item plugin is loading its items). |
-| `--silent` | `key give` (virtual path) | Passes silent mode to virtual key grant. |
+| `--physical` | `key give/take` | Forces physical mode. A take needs the target online; a give to an offline target is queued until the target joins. |
+| `--silent` | `key give` | The player is not told that keys arrived. |
 | `--confirm` | `key clear` | Required safety flag; command fails without it. |
 | `--transaction <id>` | `key give` | The store's transaction id, 1 to 128 characters with no spaces. The give credits once per transaction id, player and crate, also when the store runs the command again or another server sharing the database runs it. |
 | `--reason "<text>"` | `key give/take/set/clear` | Optional reason text appended to response output. |

@@ -3,10 +3,12 @@ package so.alaz.slate.key
 import java.util.UUID
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import so.alaz.slate.config.InventoryFull
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.slate.storage.StorageService
+import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.Dispatcher
 import so.alaz.taffy.platform.EntityUnavailableException
 
@@ -61,8 +63,44 @@ class KeyServiceImpl(
 
     override suspend fun givePhysicalKeys(player: Player, crate: CrateDefinition, amount: Int): Int = dispatcher.runForPlayer(player) {
         if (amount <= 0) return@runForPlayer 0
-        val sample = KeyItems.mint(crate, 1)
-        val maxStack = sample.type.maxStackSize.coerceAtLeast(1)
+        val stacks = keyStacks(crate, amount)
+        val overflow = player.inventory.addItem(*stacks.toTypedArray())
+        val overflowAmount = overflow.values.sumOf { it.amount }
+        amount - overflowAmount
+    }
+
+    override suspend fun deliverPhysicalKeys(
+        player: Player,
+        crate: CrateDefinition,
+        amount: Int,
+        inventoryFull: InventoryFull,
+    ): PhysicalKeyDelivery = dispatcher.runForPlayer(player) {
+        if (amount <= 0) return@runForPlayer PhysicalKeyDelivery(0, 0, 0)
+        val stacks = keyStacks(crate, amount)
+        val left = player.inventory.addItem(*stacks.toTypedArray()).values
+        val leftAmount = left.sumOf { it.amount }
+        var dropped = 0
+        if (inventoryFull == InventoryFull.DROP) {
+            left.forEach { stack ->
+                player.world.dropItem(player.location, stack)
+                dropped += stack.amount
+            }
+        }
+        try {
+            player.saveData()
+        } catch (failure: Exception) {
+            LogUtil.error("keys", "Could not save the data of ${player.name} after giving physical keys of crate ${crate.id}", failure)
+        }
+        PhysicalKeyDelivery(
+            given = amount - leftAmount,
+            dropped = dropped,
+            virtual = if (inventoryFull == InventoryFull.VIRTUAL) leftAmount else 0,
+        )
+    }
+
+    /** [amount] keys of [crate] in stacks of at most the key item's stack size, all built before any is returned. */
+    private fun keyStacks(crate: CrateDefinition, amount: Int): List<ItemStack> {
+        val maxStack = KeyItems.mint(crate, 1).type.maxStackSize.coerceAtLeast(1)
         var remaining = amount
         val stacks = mutableListOf<ItemStack>()
         while (remaining > 0) {
@@ -70,9 +108,7 @@ class KeyServiceImpl(
             stacks += PhysicalKeyUtil.markAsKey(KeyItems.mint(crate, take), crate)
             remaining -= take
         }
-        val overflow = player.inventory.addItem(*stacks.toTypedArray())
-        val overflowAmount = overflow.values.sumOf { it.amount }
-        amount - overflowAmount
+        return stacks
     }
 
     override suspend fun takePhysicalKeys(player: Player, crate: CrateDefinition, amount: Int): Int = dispatcher.runForPlayer(player) {

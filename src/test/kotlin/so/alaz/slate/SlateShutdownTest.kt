@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import so.alaz.slate.display.DisplayService
 import so.alaz.slate.gui.GuiService
+import so.alaz.slate.key.KeyGives
 import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.storage.StorageService
@@ -61,6 +62,12 @@ class SlateShutdownTest {
             0
         }
     }
+    private val keyGives = mockk<KeyGives> {
+        every { close(any()) } answers {
+            steps += "key deliveries"
+            0
+        }
+    }
     private val storageService = mockk<StorageService> { coEvery { shutdown() } answers { steps += "storage" } }
     private val scope = Job().apply { invokeOnCompletion { steps += "scope" } }
     private val metrics = mockk<Metrics> { every { shutdown() } answers { steps += "metrics" } }
@@ -70,7 +77,7 @@ class SlateShutdownTest {
         shutDown()
 
         assertEquals(
-            listOf("placeholders", "placeholder cache", "menus", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope", "metrics"),
+            listOf("placeholders", "placeholder cache", "menus", "displays", "scheduler", "openings", "claims", "key deliveries", "custom items", "storage", "scope", "metrics"),
             steps.toList(),
         )
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -85,7 +92,7 @@ class SlateShutdownTest {
         shutDown()
 
         assertEquals(
-            listOf("placeholders", "placeholder cache", "displays", "scheduler", "openings", "claims", "held key gives", "custom items", "storage", "scope", "metrics"),
+            listOf("placeholders", "placeholder cache", "displays", "scheduler", "openings", "claims", "key deliveries", "custom items", "storage", "scope", "metrics"),
             steps.toList(),
         )
         assertEquals(listOf("shutdown" to failure), reported.toList())
@@ -117,7 +124,7 @@ class SlateShutdownTest {
             scheduler = null,
             openingPipeline = null,
             claimService = null,
-            closeHeldKeyGives = { steps += "held key gives" },
+            keyGives = null,
             closeCustomItems = { steps += "custom items" },
             storageService = null,
             scope = scope,
@@ -125,7 +132,7 @@ class SlateShutdownTest {
             settleWait = Duration.ZERO,
         )
 
-        assertEquals(listOf("placeholders", "placeholder cache", "held key gives", "custom items", "scope"), steps.toList())
+        assertEquals(listOf("placeholders", "placeholder cache", "custom items", "scope"), steps.toList())
     }
 
     private fun shutDown() = shutDownSlate(
@@ -138,7 +145,7 @@ class SlateShutdownTest {
         scheduler = scheduler,
         openingPipeline = openingPipeline,
         claimService = claimService,
-        closeHeldKeyGives = { steps += "held key gives" },
+        keyGives = keyGives,
         closeCustomItems = { steps += "custom items" },
         storageService = storageService,
         scope = scope,
