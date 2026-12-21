@@ -21,14 +21,19 @@ import org.junit.jupiter.api.Test
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.opening.AnimationEnd
+import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Scheduler
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.logging.Logger
 
 class AnimationCompatibilityTest {
     @AfterEach
     fun tearDown() {
         clearAllMocks()
         unmockkAll()
+        LogUtil.init(Logger.getLogger("Slate"), ErrorReports().apply { clear() })
     }
 
     @Test
@@ -41,7 +46,7 @@ class AnimationCompatibilityTest {
         every { AnimationItemFactory.fromPrize(match { it.id != prize.id }) } returns decoyStack
 
         val animation = CsgoAnimation(totalTicks = 40, tickInterval = 1, spinSpeedMultiplier = 1.0, revealTailTicks = 5)
-        val frame = animation.frame(tick = 39, prize = prize, decoys = decoys)
+        val frame = animation.frame(tick = 39, prize = prize, decoys = decoys, display = PrizeDisplay.build(prize, decoys))
 
         assertEquals(prizeStack, frame.slotItems[13])
         assertEquals(7, frame.slotItems.size)
@@ -57,8 +62,8 @@ class AnimationCompatibilityTest {
         every { AnimationItemFactory.fromPrize(match { it.id != prize.id }) } returns decoyStack
 
         val animation = AgencyPickAnimation(totalTicks = 4, tickInterval = 1, spinSpeedMultiplier = 1.0, revealTailTicks = 5)
-        val frameAtStart = animation.frame(tick = 0, prize = prize, decoys = decoys)
-        val frameAtEnd = animation.frame(tick = 4, prize = prize, decoys = decoys)
+        val frameAtStart = animation.frame(tick = 0, prize = prize, decoys = decoys, display = PrizeDisplay.build(prize, decoys))
+        val frameAtEnd = animation.frame(tick = 4, prize = prize, decoys = decoys, display = PrizeDisplay.build(prize, decoys))
 
         assertNotEquals(prizeStack, frameAtStart.slotItems[13])
         assertEquals(prizeStack, frameAtEnd.slotItems[13])
@@ -74,7 +79,7 @@ class AnimationCompatibilityTest {
         every { AnimationItemFactory.fromPrize(match { it.id != prize.id }) } returns decoyStack
 
         val animation = SlotMachineAnimation(totalTicks = 30, tickInterval = 1, spinSpeedMultiplier = 1.0, revealTailTicks = 9)
-        val frame = animation.frame(tick = 30, prize = prize, decoys = decoys)
+        val frame = animation.frame(tick = 30, prize = prize, decoys = decoys, display = PrizeDisplay.build(prize, decoys))
 
         assertEquals(prizeStack, frame.slotItems[11])
         assertEquals(prizeStack, frame.slotItems[13])
@@ -99,8 +104,9 @@ class AnimationCompatibilityTest {
 
         val normal = AgencyPickAnimation(totalTicks = 40, tickInterval = 1, spinSpeedMultiplier = 1.0, revealTailTicks = 5)
         val faster = AgencyPickAnimation(totalTicks = 40, tickInterval = 1, spinSpeedMultiplier = 2.0, revealTailTicks = 5)
-        val normalSlot = normal.frame(tick = 1, prize = prize, decoys = listOf(d1, d2, d3)).slotItems[11]
-        val fasterSlot = faster.frame(tick = 1, prize = prize, decoys = listOf(d1, d2, d3)).slotItems[11]
+        val display = PrizeDisplay.build(prize, listOf(d1, d2, d3))
+        val normalSlot = normal.frame(tick = 1, prize = prize, decoys = listOf(d1, d2, d3), display = display).slotItems[11]
+        val fasterSlot = faster.frame(tick = 1, prize = prize, decoys = listOf(d1, d2, d3), display = display).slotItems[11]
 
         assertNotEquals(normalSlot, fasterSlot)
     }
@@ -118,7 +124,7 @@ class AnimationCompatibilityTest {
             gui = mockk(relaxed = true),
             inventory = inventory,
         )
-        val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
+        val gui = animationGui(template)
         gui.onAfterOpen(player, session)
 
         assertEquals(AnimationEnd.FINISHED, gui.play(player, session, scheduler))
@@ -141,7 +147,7 @@ class AnimationCompatibilityTest {
             gui = mockk(relaxed = true),
             inventory = inventory,
         )
-        val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
+        val gui = animationGui(template)
         gui.onAfterOpen(player, session)
         gui.requestImmediateCompletion(sessionId)
 
@@ -155,7 +161,7 @@ class AnimationCompatibilityTest {
         val scheduler = immediateScheduler()
         val player = mockk<Player>(relaxed = true)
         every { player.isOnline } returns true
-        val gui = AnimationGui(template = RecordingTemplate(totalTicks = 4, tickInterval = 1), prize = prize("win"), decoys = emptyList())
+        val gui = animationGui(RecordingTemplate(totalTicks = 4, tickInterval = 1))
 
         gui.play(player, animationSession(), scheduler)
 
@@ -173,7 +179,7 @@ class AnimationCompatibilityTest {
         }
         val template = RecordingTemplate(totalTicks = 10, tickInterval = 1)
         val session = animationSession()
-        val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
+        val gui = animationGui(template)
         gui.onAfterOpen(mockk(relaxed = true), session)
 
         assertEquals(AnimationEnd.FINISHED, gui.play(mockk(relaxed = true), session, scheduler))
@@ -190,7 +196,7 @@ class AnimationCompatibilityTest {
             mockk<ScheduledTask>(relaxed = true)
         }
         val session = animationSession()
-        val gui = AnimationGui(template = RecordingTemplate(totalTicks = 10, tickInterval = 1), prize = prize("win"), decoys = emptyList())
+        val gui = animationGui(RecordingTemplate(totalTicks = 10, tickInterval = 1))
         gui.onAfterOpen(mockk(relaxed = true), session)
 
         assertEquals(AnimationEnd.PLAYER_LEFT, gui.play(mockk(relaxed = true), session, scheduler))
@@ -207,7 +213,7 @@ class AnimationCompatibilityTest {
             mockk<ScheduledTask>(relaxed = true)
         }
         val session = animationSession()
-        val gui = AnimationGui(template = RecordingTemplate(totalTicks = 10, tickInterval = 1), prize = prize("win"), decoys = emptyList())
+        val gui = animationGui(RecordingTemplate(totalTicks = 10, tickInterval = 1))
         gui.onAfterOpen(mockk(relaxed = true), session)
 
         val playing = async { gui.play(mockk(relaxed = true), session, scheduler) }
@@ -224,7 +230,7 @@ class AnimationCompatibilityTest {
         val template = RecordingTemplate(totalTicks = 10, tickInterval = 1)
         val player = mockk<Player>(relaxed = true)
         every { player.isOnline } returns false
-        val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
+        val gui = animationGui(template)
 
         assertEquals(AnimationEnd.PLAYER_LEFT, gui.play(player, animationSession(), immediateScheduler()))
 
@@ -240,7 +246,7 @@ class AnimationCompatibilityTest {
         every { scheduler.repeatingEntity(any(), any(), any(), any(), any()) } returns handle
         val template = RecordingTemplate(totalTicks = 10, tickInterval = 1)
         val session = animationSession()
-        val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
+        val gui = animationGui(template)
         gui.onAfterOpen(mockk(relaxed = true), session)
 
         val playing = async { gui.play(mockk(relaxed = true), session, scheduler) }
@@ -261,7 +267,7 @@ class AnimationCompatibilityTest {
         every { scheduler.repeatingEntity(any(), any(), any(), any(), any()) } returns handle
         val template = RecordingTemplate(totalTicks = 10, tickInterval = 1)
         val session = animationSession()
-        val gui = AnimationGui(template = template, prize = prize("win"), decoys = emptyList())
+        val gui = animationGui(template)
         gui.onAfterOpen(mockk(relaxed = true), session)
 
         val playing = async { gui.play(mockk(relaxed = true), session, scheduler) }
@@ -277,11 +283,38 @@ class AnimationCompatibilityTest {
     }
 
     @Test
+    fun `a template that throws at every step ends the animation at its first error and reports it once`() = runTest {
+        val reported = CopyOnWriteArrayList<String>()
+        val reports = ErrorReports().apply { install { source, _ -> reported += source } }
+        LogUtil.init(Logger.getAnonymousLogger().apply { useParentHandlers = false }, reports)
+        val template = ThrowingTemplate(totalTicks = 10)
+        val player = mockk<Player>(relaxed = true)
+        every { player.isOnline } returns true
+        val session = animationSession()
+        val gui = animationGui(template)
+        gui.onAfterOpen(player, session)
+
+        assertEquals(AnimationEnd.FINISHED, gui.play(player, session, immediateScheduler()))
+
+        assertEquals(listOf(0, 10), template.ticks)
+        assertEquals(listOf(AnimationGui.TICK_ERROR_SOURCE), reported.toList())
+        assertTrue(gui.isComplete(session.sessionId))
+    }
+
+    @Test
     fun `aborting a session with no running animation does nothing`() {
-        val gui = AnimationGui(template = RecordingTemplate(totalTicks = 10, tickInterval = 1), prize = prize("win"), decoys = emptyList())
+        val gui = animationGui(RecordingTemplate(totalTicks = 10, tickInterval = 1))
 
         gui.abort(UUID.randomUUID())
     }
+
+    private fun animationGui(template: AnimationTemplate): AnimationGui = AnimationGui(
+        crateId = "crate",
+        template = template,
+        prize = prize("win"),
+        decoys = emptyList(),
+        display = { mockk<ItemStack>(relaxed = true) },
+    )
 
     private fun animationSession(): GuiSession = GuiSession(
         sessionId = UUID.randomUUID(),
@@ -314,9 +347,21 @@ class AnimationCompatibilityTest {
         override val id: String = "recording"
         val ticks = mutableListOf<Int>()
         override fun shouldRenderOnTick(tick: Int): Boolean = tick % tickInterval == 0
-        override fun frame(tick: Int, prize: Prize, decoys: List<Prize>): AnimationFrame {
+        override fun frame(tick: Int, prize: Prize, decoys: List<Prize>, display: PrizeDisplay): AnimationFrame {
             ticks += tick
             return AnimationFrame(emptyMap())
+        }
+    }
+
+    /** A template whose every frame throws after recording its tick. */
+    private class ThrowingTemplate(override val totalTicks: Int) : AnimationTemplate {
+        override val id: String = "throwing"
+        override val tickInterval: Int = 1
+        val ticks = mutableListOf<Int>()
+        override fun shouldRenderOnTick(tick: Int): Boolean = true
+        override fun frame(tick: Int, prize: Prize, decoys: List<Prize>, display: PrizeDisplay): AnimationFrame {
+            ticks += tick
+            throw IllegalStateException("frame $tick")
         }
     }
 

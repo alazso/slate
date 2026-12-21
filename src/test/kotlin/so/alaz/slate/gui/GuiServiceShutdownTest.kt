@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.crate.Prize
+import so.alaz.slate.gui.animation.PrizeDisplay
 import so.alaz.taffy.platform.FakeDispatcher
 import so.alaz.taffy.platform.Scheduler
 
@@ -55,10 +56,17 @@ class GuiServiceShutdownTest {
         val player = mockk<Player>(relaxed = true)
         every { player.uniqueId } returns UUID.randomUUID()
         every { Bukkit.getPlayer(player.uniqueId) } returns player
-        val service = GuiService(mockk(relaxed = true), scheduler, FakeDispatcher(), this) { PluginConfig() }
+        val service = GuiService(
+            mockk(relaxed = true),
+            scheduler,
+            FakeDispatcher(),
+            this,
+            pluginConfigProvider = { PluginConfig() },
+            prizeDisplay = { _, _ -> PrizeDisplay { mockk(relaxed = true) } },
+        )
 
         val opening = launch {
-            service.playAnimation(player, CrateAnimationConfig(enabled = true), prize(), emptyList())
+            service.playAnimation(player, "crate", CrateAnimationConfig(enabled = true), prize(), emptyList())
         }
         withTimeout(5.seconds) { animationStarted.await() }
         assertFalse(opening.isCompleted)

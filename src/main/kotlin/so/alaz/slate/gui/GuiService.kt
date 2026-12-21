@@ -31,6 +31,7 @@ import so.alaz.slate.gui.animation.AgencyPickAnimation
 import so.alaz.slate.gui.animation.AnimationGui
 import so.alaz.slate.gui.animation.AnimationTemplate
 import so.alaz.slate.gui.animation.CsgoAnimation
+import so.alaz.slate.gui.animation.PrizeDisplay
 import so.alaz.slate.gui.animation.SlotMachineAnimation
 import so.alaz.slate.opening.AnimationEnd
 import so.alaz.slate.opening.OpeningAnimator
@@ -50,6 +51,7 @@ class GuiService(
     private val scheduler: Scheduler,
     private val dispatcher: Dispatcher,
     private val pluginScope: CoroutineScope,
+    private val prizeDisplay: (Prize, List<Prize>) -> PrizeDisplay = PrizeDisplay::build,
     private val pluginConfigProvider: () -> PluginConfig,
 ) : Listener, OpeningAnimator {
     private val sessionsByPlayer = ConcurrentHashMap<UUID, GuiSession>()
@@ -84,21 +86,37 @@ class GuiService(
     }
 
     /**
-     * Opens the animation menu for [player] and plays it. A quit or a kick of the player while it plays stops it at
-     * once and gives [AnimationEnd.PLAYER_LEFT]. Returns [AnimationEnd.FINISHED] without playing when the menu does not
-     * open, and when the animation runs past the configured timeout or fails.
+     * Builds the display items of [prize] and [decoys] through [prizeDisplay], opens the animation menu for [player]
+     * and plays it. A quit or a kick of the player while it plays stops it at once and gives
+     * [AnimationEnd.PLAYER_LEFT]. Returns [AnimationEnd.FINISHED] without playing when a display item cannot be built,
+     * which is logged as one warning and reported under [ITEMS_ERROR_SOURCE], when the menu does not open, and when the
+     * animation runs past the configured timeout or fails.
      */
     override suspend fun playAnimation(
         player: Player,
+        crateId: String,
         animationConfig: CrateAnimationConfig,
         prize: Prize,
         decoys: List<Prize>,
     ): AnimationEnd {
         val template = templateFor(animationConfig)
+        val display = try {
+            prizeDisplay(prize, decoys)
+        } catch (error: Exception) {
+            LogUtil.warn(
+                ITEMS_ERROR_SOURCE,
+                "The animation items of crate '$crateId' could not be built for prize '${prize.id}' and template " +
+                    "'${template.id}'; the opening of ${player.name} continues without its animation",
+                error,
+            )
+            return AnimationEnd.FINISHED
+        }
         val gui = AnimationGui(
+            crateId = crateId,
             template = template,
             prize = prize,
             decoys = decoys,
+            display = display,
             tickSound = animationConfig.soundTick,
             revealSound = animationConfig.soundReveal,
             tickVolume = animationConfig.soundTickVolume,
@@ -333,6 +351,11 @@ class GuiService(
 
     /** The animation [gui] that a coroutine plays for the player [playerId]. */
     private data class PlayingAnimation(val playerId: UUID, val gui: AnimationGui)
+
+    companion object {
+        /** The [so.alaz.taffy.platform.ErrorReports] source of an animation item that cannot be built. */
+        const val ITEMS_ERROR_SOURCE = "animation.items"
+    }
 
     internal fun templateFor(config: CrateAnimationConfig): AnimationTemplate = when (config.template.lowercase()) {
         "slot-machine" -> SlotMachineAnimation(

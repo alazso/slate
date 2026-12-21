@@ -26,7 +26,7 @@ class CsgoAnimation(
         else -> fastPhaseRender(tick, tickInterval)
     }
 
-    override fun frame(tick: Int, prize: Prize, decoys: List<Prize>): AnimationFrame {
+    override fun frame(tick: Int, prize: Prize, decoys: List<Prize>, display: PrizeDisplay): AnimationFrame {
         val items = mutableMapOf<Int, ItemStack>()
         val pool = if (decoys.isEmpty()) listOf(prize) else decoys
         val shiftOffset = (renderIndexAt(tick, ::shouldRenderOnTick) * spinSpeedMultiplier.coerceAtLeast(0.1)).toInt()
@@ -37,7 +37,7 @@ class CsgoAnimation(
             } else {
                 pool[(shiftOffset + index).mod(pool.size)]
             }
-            items[slot] = AnimationItemFactory.fromPrize(source)
+            items[slot] = display.of(source)
         }
         return AnimationFrame(items)
     }

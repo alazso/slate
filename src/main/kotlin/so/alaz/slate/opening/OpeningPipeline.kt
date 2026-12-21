@@ -338,7 +338,7 @@ class OpeningPipeline(
                     .shuffled()
                     .take(animationConfig.decoyCount.coerceAtLeast(0))
                 animationEnd = runCatching {
-                    animator.playAnimation(player, animationConfig, prize, decoys)
+                    animator.playAnimation(player, crate.id, animationConfig, prize, decoys)
                 }.onFailure {
                     if (it !is CancellationException && it !is EntityUnavailableException) {
                         LogUtil.error("opening", "Animation phase failed for crate ${crate.id}", it)

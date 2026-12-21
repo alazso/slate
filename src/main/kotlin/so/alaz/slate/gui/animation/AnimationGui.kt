@@ -19,6 +19,7 @@ import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.opening.AnimationEnd
+import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.Scheduler
 
 enum class AnimationState {
@@ -29,10 +30,16 @@ enum class AnimationState {
     COMPLETE,
 }
 
+/**
+ * The opening animation menu of crate [crateId], playing [template] to land on [prize] among [decoys], with the prize
+ * items of [display].
+ */
 class AnimationGui(
+    private val crateId: String,
     private val template: AnimationTemplate,
     private val prize: Prize,
     private val decoys: List<Prize>,
+    private val display: PrizeDisplay,
     private val tickSound: String? = null,
     private val revealSound: String? = null,
     private val tickVolume: Float = 1.0f,
@@ -63,6 +70,10 @@ class AnimationGui(
      * Plays the animation of [session] to [player], one step a tick on the player's thread, and returns how it ended:
      * [AnimationEnd.PLAYER_LEFT] when the player went offline or retired while it ran, or [playerLeft] was called, and
      * [AnimationEnd.FINISHED] when it ran to its last frame, [abort] ended it, or [scheduler] did not schedule it.
+     *
+     * A step that throws ends the animation at once with [AnimationEnd.FINISHED]: its task is cancelled, the last
+     * frame is shown when it can be rendered, and the error is logged as one warning naming the crate, the template and
+     * the prize, and reported under [TICK_ERROR_SOURCE].
      */
     suspend fun play(
         player: Player,
@@ -99,31 +110,44 @@ class AnimationGui(
 
             fun renderFinalFrame() {
                 stateBySession[session.sessionId] = AnimationState.COMPLETE
-                val frame = template.frame(template.totalTicks, prize, decoys)
+                val frame = template.frame(template.totalTicks, prize, decoys, display)
                 frame.slotItems.forEach { (slotIndex, item) ->
                     session.inventory.setItem(slotIndex, item)
                 }
             }
 
-            val step = Runnable {
-                if (completed.get()) {
-                    return@Runnable
+            fun fail(error: Throwable) {
+                cancelTask()
+                try {
+                    renderFinalFrame()
+                } catch (finalFrameError: Throwable) {
+                    error.addSuppressed(finalFrameError)
                 }
+                LogUtil.warn(
+                    TICK_ERROR_SOURCE,
+                    "Animation template '${template.id}' of crate '$crateId' failed at tick $tick while showing prize " +
+                        "'${prize.id}' to ${player.name}; it was ended at its last frame and the opening continues",
+                    error,
+                )
+                finish(AnimationEnd.FINISHED)
+            }
+
+            fun advance() {
                 if (!player.isOnline) {
                     endAnimation(AnimationEnd.PLAYER_LEFT)
-                    return@Runnable
+                    return
                 }
 
                 if (forceCompleteRequests.remove(session.sessionId) == true) {
                     renderFinalFrame()
                     revealPlayed = playRevealSound(player, revealPlayed)
                     endAnimation()
-                    return@Runnable
+                    return
                 }
 
                 if (tick < template.totalTicks && template.shouldRenderOnTick(tick)) {
                     stateBySession[session.sessionId] = stateForTick(tick)
-                    val frame = template.frame(tick, prize, decoys)
+                    val frame = template.frame(tick, prize, decoys, display)
                     frame.slotItems.forEach { (slotIndex, item) ->
                         session.inventory.setItem(slotIndex, item)
                     }
@@ -135,6 +159,17 @@ class AnimationGui(
                     renderFinalFrame()
                     revealPlayed = playRevealSound(player, revealPlayed)
                     endAnimation()
+                }
+            }
+
+            val step = Runnable {
+                if (completed.get()) {
+                    return@Runnable
+                }
+                try {
+                    advance()
+                } catch (error: Throwable) {
+                    fail(error)
                 }
             }
             endsBySession[session.sessionId] = { end -> endAnimation(end) }
@@ -210,6 +245,9 @@ class AnimationGui(
 
     companion object {
         private val ONE_TICK = Duration.ofMillis(50)
+
+        /** The [so.alaz.taffy.platform.ErrorReports] source of an error thrown by a step of an animation. */
+        const val TICK_ERROR_SOURCE = "animation.tick"
 
         /**
          * The last tick before the reveal tail that the template renders, which is the last tick that can play the
