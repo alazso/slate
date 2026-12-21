@@ -120,7 +120,7 @@ Aggregate access accepted by this namespace:
 | `/sla pity reset <player> <crate>` | `slate.admin.pity` | Resets pity count to 0 for target player/crate. |
 | `/sla backup` | `slate.admin.backup` | Copies the running SQLite database to `plugins/Slate/backups/manual-admin-<time>.db` and keeps the newest 10 of those copies. On MySQL, MariaDB and PostgreSQL it names the database server's own tools instead. |
 | `/sla restore <backupFile>` | `slate.admin.restore` | Restores the SQLite database from a `manual-`, `data-` or `slate-<seconds>.db.bak` file in `plugins/Slate/backups` while the server runs, first copying the database as it is to `manual-pre-restore-<time>.db`. Database writes wait until it ends. Any other path is refused. On MySQL, MariaDB and PostgreSQL it names the database server's own tools instead. |
-| `/sla audit [limit]` | `slate.admin.audit` | Lists recent operation-ledger state transitions. |
+| `/sla audit [limit]` | `slate.admin.audit` | Lists recent operation-ledger state transitions, then the openings and claims for staff to check by hand: those whose outcome is not known, unfinished openings from before Slate 0.8.0, which startup recovery never ends, and openings and claims of any server left unfinished for over an hour, with the server id. |
 
 ---
 

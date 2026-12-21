@@ -7,6 +7,7 @@ import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
 import java.util.HexFormat
+import java.util.Properties
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
 import kotlin.time.Duration.Companion.seconds
@@ -19,6 +20,7 @@ import org.testcontainers.utility.DockerImageName
 import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.StorageSettings
+import so.alaz.taffy.test.FaultyDataSource
 
 /** The server images the storage suites run against, the versions taffy-storage's own suites use. */
 object DatabaseImages {
@@ -55,6 +57,12 @@ interface TestDatabase {
     /** A new connection to the database, in autocommit mode, which the caller closes. */
     fun connect(): Connection
 
+    /**
+     * A data source whose statements and commits fail on demand, over new connections to the database with the
+     * properties [so.alaz.taffy.storage.Storage.start] gives them, for [so.alaz.taffy.storage.Storage.over].
+     */
+    fun faultyDataSource(): FaultyDataSource
+
     /** The names of the tables the database holds, in lowercase. */
     fun tables(): Set<String> = connect().use { it.tableNames(dialect) }
 }
@@ -72,8 +80,11 @@ object SqliteTestDatabases : TestDatabaseSource {
 
         override val settings: StorageSettings = StorageSettings.sqlite(SQLITE_FILE)
 
-        override fun connect(): Connection =
-            DriverManager.getConnection("jdbc:sqlite:${dataPath.resolve(SQLITE_FILE).toAbsolutePath()}")
+        private val url = "jdbc:sqlite:${dataPath.resolve(SQLITE_FILE).toAbsolutePath()}"
+
+        override fun connect(): Connection = DriverManager.getConnection(url)
+
+        override fun faultyDataSource(): FaultyDataSource = FaultyDataSource(url, sqliteProperties())
     }
 }
 
@@ -119,15 +130,31 @@ class ServerTestDatabase(
         ),
     )
 
-    override fun connect(): Connection {
-        val url = when (dialect) {
-            Dialect.MYSQL -> "jdbc:mysql://$host:$port/$name?sslMode=DISABLED&allowPublicKeyRetrieval=true"
-            Dialect.MARIADB -> "jdbc:mariadb://$host:$port/$name"
-            Dialect.POSTGRES -> "jdbc:postgresql://$host:$port/$name"
-            Dialect.SQLITE -> error("a server database is not SQLite")
-        }
-        return DriverManager.getConnection(url, container.username, container.password)
+    private val url = when (dialect) {
+        Dialect.MYSQL -> "jdbc:mysql://$host:$port/$name?sslMode=DISABLED&allowPublicKeyRetrieval=true"
+        Dialect.MARIADB -> "jdbc:mariadb://$host:$port/$name"
+        Dialect.POSTGRES -> "jdbc:postgresql://$host:$port/$name"
+        Dialect.SQLITE -> error("a server database is not SQLite")
     }
+
+    override fun connect(): Connection = DriverManager.getConnection(url, container.username, container.password)
+
+    override fun faultyDataSource(): FaultyDataSource = FaultyDataSource(
+        url,
+        Properties().apply {
+            setProperty("user", container.username)
+            setProperty("password", container.password)
+        },
+    )
+}
+
+/** The connection properties of a SQLite database that behaves as [so.alaz.taffy.storage.Storage.start] opens it. */
+fun sqliteProperties(): Properties = Properties().apply {
+    setProperty("journal_mode", "WAL")
+    setProperty("synchronous", "FULL")
+    setProperty("busy_timeout", "5000")
+    setProperty("foreign_keys", "true")
+    setProperty("transaction_mode", "IMMEDIATE")
 }
 
 /**

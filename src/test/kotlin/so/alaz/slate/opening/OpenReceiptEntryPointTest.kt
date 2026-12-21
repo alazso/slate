@@ -146,7 +146,7 @@ class OpenReceiptEntryPointTest {
     }
 
     @Test
-    fun `a click with a held key writes a full receipt whose first state follows the key removal`() = runTest {
+    fun `a click with a held key writes a full receipt whose first steps bracket the key removal`() = runTest {
         physicalKeys.set(2)
 
         val result = openService.openFromInteraction(player, crate, keyItem)
@@ -155,7 +155,10 @@ class OpenReceiptEntryPointTest {
         val receipt = receipts().single()
         assertReceipt(receipt, KeyType.Physical, "interact:", pulls = 0, pityBefore = 0, pityAfter = 1)
         assertEquals(1, physicalKeys.get())
-        assertEquals("KEY_CONSUMED physical key removed", steps(receipt.operationId).first())
+        assertEquals(
+            listOf("CREATED physical key removal started", "KEY_CONSUMED physical key removed"),
+            steps(receipt.operationId).take(2),
+        )
     }
 
     @Test
@@ -214,7 +217,7 @@ class OpenReceiptEntryPointTest {
             receipt.deliverySteps,
         )
         assertNull(receipt.errorMessage)
-        val firstStep = if (keyType == KeyType.Virtual) "KEY_CONSUMED key consumed" else "KEY_CONSUMED physical key removed"
+        val firstStep = if (keyType == KeyType.Virtual) "KEY_CONSUMED key consumed" else "CREATED physical key removal started"
         assertEquals(firstStep, steps(receipt.operationId).first())
     }
 

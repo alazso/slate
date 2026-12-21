@@ -35,6 +35,7 @@ import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeItem
 import so.alaz.slate.opening.FakeItemCodec
 import so.alaz.slate.opening.InventorySlots
+import so.alaz.slate.storage.ClaimPart
 import so.alaz.slate.storage.ClosedOperation
 import so.alaz.slate.storage.PendingParts
 import so.alaz.slate.storage.PendingPrize
@@ -92,8 +93,8 @@ class ClaimServiceTest {
         val summary = claims(storage, mockk<CrateManager>(relaxed = true)).claimPending(player)
 
         assertEquals(ClaimSummary(0, 0, 0), summary)
-        coVerify(exactly = 0) { storage.takePendingPrizes(any(), any()) }
-        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.takePendingPrizes(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -108,9 +109,9 @@ class ClaimServiceTest {
 
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
         coVerifyOrder {
-            storage.takePendingPrizes(playerId, listOf(1L))
+            storage.takePendingPrizes(playerId, listOf(1L), any(), any())
             inventory.addItem(*anyVararg())
-            storage.settleClaim(playerId, emptyList(), emptyList())
+            storage.settleClaim(playerId, any(), any(), emptyList(), emptyList())
         }
         coVerify(exactly = 0) { storage.addPendingPrize(any(), any(), any(), any()) }
     }
@@ -125,8 +126,8 @@ class ClaimServiceTest {
         val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
-        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L)) }
-        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), emptyList()) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L), any(), any()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), emptyList(), emptyList()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
         io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -146,7 +147,7 @@ class ClaimServiceTest {
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
         assertEquals(emptyMap<Material, Int>(), slots.given)
-        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(entry), emptyList()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), listOf(entry), emptyList()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
 
@@ -164,7 +165,7 @@ class ClaimServiceTest {
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
         coVerify(exactly = 1) {
-            storage.settleClaim(playerId, listOf(entry.copy(remaining = PendingParts(items = mapOf(0 to null)))), emptyList())
+            storage.settleClaim(playerId, any(), any(), listOf(entry.copy(remaining = PendingParts(items = mapOf(0 to null)))), emptyList())
         }
         io.mockk.verify(exactly = 1) { inventory.addItem(*anyVararg()) }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "give Tester diamond") }
@@ -183,8 +184,8 @@ class ClaimServiceTest {
         )
         every { crateManager.byId("vault") } returns crate
         val written = CopyOnWriteArrayList<PendingParts?>(listOf(null))
-        coEvery { storage.settleClaim(playerId, any(), any()) } answers {
-            secondArg<List<PendingPrize>>().forEach { written += it.remaining }
+        coEvery { storage.settleClaim(playerId, any(), any(), any(), any()) } answers {
+            arg<List<PendingPrize>>(3).forEach { written += it.remaining }
         }
         coEvery { storage.getPendingPrizes(playerId) } answers {
             listOf(PendingPrize("vault", "reward", AT, written.last(), id = written.size.toLong()))
@@ -212,8 +213,8 @@ class ClaimServiceTest {
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), second)
         assertEquals(mapOf(Material.DIAMOND to 64, Material.EMERALD to 64), slots.given)
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), any()) }
-        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L)) }
-        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(2L)) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L), any(), any()) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(2L), any(), any()) }
         assertEquals(2, written.size)
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
@@ -233,8 +234,8 @@ class ClaimServiceTest {
         val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 2, delivered = 1, remaining = 1), summary)
-        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L)) }
-        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), emptyList()) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L), any(), any()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), emptyList(), emptyList()) }
     }
 
     @Test
@@ -252,7 +253,7 @@ class ClaimServiceTest {
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
         assertEquals(mapOf(Material.DIAMOND to 1), slots.given)
         coVerify(exactly = 1) {
-            storage.settleClaim(playerId, listOf(entry.copy(remaining = PendingParts(commands = listOf(0)))), emptyList())
+            storage.settleClaim(playerId, any(), any(), listOf(entry.copy(remaining = PendingParts(commands = listOf(0)))), emptyList())
         }
         assertEquals(listOf("claim"), reported.map { it.first })
         assertEquals("Command delivery failed for 'give %player% diamond'", reported.single().second.message)
@@ -274,6 +275,8 @@ class ClaimServiceTest {
         coVerify(exactly = 1) {
             storage.settleClaim(
                 playerId,
+                any(),
+                any(),
                 listOf(entry.copy(remaining = PendingParts(commands = listOf(1)), outcomeUnknown = true)),
                 emptyList(),
             )
@@ -296,7 +299,7 @@ class ClaimServiceTest {
         val summary = claims(storage, crateManager, dispatcher).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
-        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(entry), emptyList()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), listOf(entry), emptyList()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
         io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -312,8 +315,8 @@ class ClaimServiceTest {
         val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
-        coVerify(exactly = 0) { storage.takePendingPrizes(any(), any()) }
-        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.takePendingPrizes(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any(), any(), any()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
     }
 
@@ -340,7 +343,7 @@ class ClaimServiceTest {
         assertEquals(0, service.close(java.time.Duration.ZERO))
         assertEquals(ClaimSummary(0, 0, 0), service.claimPending(player))
         coVerify(exactly = 1) { storage.getPendingPrizes(playerId) }
-        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(entry), emptyList()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), listOf(entry), emptyList()) }
     }
 
     @Test
@@ -351,7 +354,7 @@ class ClaimServiceTest {
         every { crateManager.byId("chest") } returns stubCrate("chest", "bonus")
         val bonus = legacy("chest", "bonus", id = 2)
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(legacy("vault", "reward", id = 1), bonus)
-        coEvery { storage.settleClaim(playerId, any(), any()) } coAnswers { yield() }
+        coEvery { storage.settleClaim(playerId, any(), any(), any(), any()) } coAnswers { yield() }
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(mockk<ItemStack>(relaxed = true))
         val dispatcher = FakeDispatcher()
         dispatcher.hold()
@@ -364,8 +367,8 @@ class ClaimServiceTest {
         running.join()
 
         io.mockk.verify(exactly = 1) { inventory.addItem(*anyVararg()) }
-        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L, 2L)) }
-        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(bonus), emptyList()) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L, 2L), any(), any()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), listOf(bonus), emptyList()) }
     }
 
     @Test
@@ -387,7 +390,7 @@ class ClaimServiceTest {
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
         io.mockk.verify(exactly = 0) { crateManager.byId(any()) }
         io.mockk.verify(exactly = 0) { ItemUtil.expandPrizeItem(any(), any()) }
-        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), emptyList()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), emptyList(), emptyList()) }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
     }
 
@@ -411,6 +414,8 @@ class ClaimServiceTest {
         coVerify(exactly = 1) {
             storage.settleClaim(
                 playerId,
+                any(),
+                any(),
                 listOf(entry.copy(snapshot = PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 36))))),
                 emptyList(),
             )
@@ -436,6 +441,8 @@ class ClaimServiceTest {
         coVerify(exactly = 1) {
             storage.settleClaim(
                 playerId,
+                any(),
+                any(),
                 listOf(entry.copy(snapshot = PrizeSnapshot(items = listOf(stored(Material.EMERALD, 54))))),
                 emptyList(),
             )
@@ -457,7 +464,7 @@ class ClaimServiceTest {
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
         assertEquals(emptyMap<Material, Int>(), slots.given)
-        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(entry), emptyList()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), listOf(entry), emptyList()) }
         assertEquals(
             listOf("Invalid prize item 'DIAMOND' in prize 'reward'", "A stored item of prize 'reward' could not be decoded"),
             reported.map { it.second.message },
@@ -480,8 +487,8 @@ class ClaimServiceTest {
         val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 3, delivered = 1, remaining = 2), summary)
-        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L, 2L)) }
-        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(kept), emptyList()) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L, 2L), any(), any()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), listOf(kept), emptyList()) }
     }
 
     @Test
@@ -508,7 +515,7 @@ class ClaimServiceTest {
         val summary = claims(storage, crateManager).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
-        coVerify(exactly = 0) { storage.takePendingPrizes(any(), any()) }
+        coVerify(exactly = 0) { storage.takePendingPrizes(any(), any(), any(), any()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
         assertEquals(1, warnings.size)
         assertTrue(warnings.single().contains("Pending prize 'reward' of crate 'vault' of Tester"), warnings.single())
@@ -532,7 +539,7 @@ class ClaimServiceTest {
         dispatcher.runHeld()
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), running.await())
         coVerify(exactly = 1) { storage.getPendingPrizes(playerId) }
-        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L)) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(1L), any(), any()) }
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
     }
 
@@ -565,13 +572,13 @@ class ClaimServiceTest {
         val storage = mockk<StorageService>(relaxed = true)
         coEvery { storage.getPendingPrizes(playerId) } returns
             listOf(pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%")), id = 1))
-        coEvery { storage.takePendingPrizes(playerId, any()) } throws PendingPrizeTakenException(1)
+        coEvery { storage.takePendingPrizes(playerId, any(), any(), any()) } throws PendingPrizeTakenException(1)
 
         val summary = claims(storage, mockk()).claimPending(player)
 
         assertEquals(ClaimSummary(0, 0, 0, inProgress = true), summary)
         io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
-        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -599,13 +606,13 @@ class ClaimServiceTest {
             pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%")), id = 1),
             pendingSnapshot(PrizeSnapshot(commands = listOf("second %player%")), id = 2),
         )
-        coEvery { storage.takePendingPrizes(playerId, any()) } throws IllegalStateException("connection lost")
+        coEvery { storage.takePendingPrizes(playerId, any(), any(), any()) } throws IllegalStateException("connection lost")
 
         val summary = claims(storage, mockk()).claimPending(player)
 
         assertEquals(ClaimSummary(total = 2, delivered = 0, remaining = 2, failed = true), summary)
         io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
-        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.settleClaim(any(), any(), any(), any(), any()) }
         assertEquals(listOf("connection lost"), reported.map { it.second.message })
         val logged = errors.single()
         assertTrue(
@@ -629,13 +636,82 @@ class ClaimServiceTest {
         val summary = claims(storage, mockk()).claimPending(player)
 
         assertEquals(ClaimSummary(total = 2, delivered = 1, remaining = 1), summary)
-        coVerify(exactly = 1) {
+        io.mockk.coVerifyOrder {
+            storage.startPendingClaim(playerId, any(), match { it.id == 1L }, ClaimPart.COMMAND)
+            storage.settleClaim(playerId, any(), listOf(1L), emptyList(), listOf(ClosedOperation("op-full")))
+            storage.startPendingClaim(playerId, any(), match { it.id == 2L }, ClaimPart.ITEMS)
             storage.settleClaim(
                 playerId,
+                any(),
+                listOf(2L),
                 listOf(partial.copy(snapshot = PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 36))))),
-                listOf(ClosedOperation("op-full")),
+                emptyList(),
             )
         }
+    }
+
+    @Test
+    fun `a claim records the start of each part with what the pending prize still owes before it`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val snapshot = PrizeSnapshot(
+            items = listOf(stored(Material.DIAMOND, 5)),
+            commands = listOf("first %player%", "second %player%"),
+            messages = listOf("<green>You won"),
+        )
+        val entry = pendingSnapshot(snapshot, id = 1)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
+
+        val summary = claims(storage, mockk()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
+        coVerifyOrder {
+            storage.startPendingClaim(playerId, any(), entry, ClaimPart.ITEMS)
+            inventory.addItem(*anyVararg())
+            storage.startPendingClaim(playerId, any(), entry.copy(snapshot = snapshot.copy(items = emptyList())), ClaimPart.MESSAGES)
+            storage.startPendingClaim(
+                playerId,
+                any(),
+                entry.copy(snapshot = PrizeSnapshot(commands = listOf("first %player%", "second %player%"))),
+                ClaimPart.COMMAND,
+            )
+            Bukkit.dispatchCommand(any(), "first Tester")
+            storage.startPendingClaim(playerId, any(), entry.copy(snapshot = PrizeSnapshot(commands = listOf("second %player%"))), ClaimPart.COMMAND)
+            Bukkit.dispatchCommand(any(), "second Tester")
+            storage.settleClaim(playerId, any(), listOf(1L), emptyList(), emptyList())
+        }
+    }
+
+    @Test
+    fun `a part whose start is not stored is not given and the rest of the pending prize is stored again`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val entry = pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%", "second %player%")), id = 1)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
+        val second = entry.copy(snapshot = PrizeSnapshot(commands = listOf("second %player%")))
+        coEvery { storage.startPendingClaim(playerId, any(), second, ClaimPart.COMMAND) } throws IllegalStateException("database gone")
+
+        val summary = claims(storage, mockk()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
+        io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
+        io.mockk.verify(exactly = 0) { Bukkit.dispatchCommand(any(), "second Tester") }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), listOf(1L), listOf(second), emptyList()) }
+    }
+
+    @Test
+    fun `a pending prize whose outcome cannot be stored is logged and the next pending prize is still given`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val first = pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%")), id = 1)
+        val second = pendingSnapshot(PrizeSnapshot(commands = listOf("second %player%")), id = 2)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(first, second)
+        coEvery { storage.settleClaim(playerId, any(), listOf(1L), any(), any()) } throws IllegalStateException("database gone")
+
+        val summary = claims(storage, mockk()).claimPending(player)
+
+        assertEquals(ClaimSummary(total = 2, delivered = 2, remaining = 0), summary)
+        io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
+        io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "second Tester") }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), listOf(2L), emptyList(), emptyList()) }
+        assertEquals(listOf("claim"), reported.map { it.first })
     }
 
     @Test
@@ -651,7 +727,7 @@ class ClaimServiceTest {
 
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
         io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
-        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), listOf(ClosedOperation("op", unknown = true))) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), emptyList(), listOf(ClosedOperation("op", unknown = true))) }
         assertEquals(listOf("chat broke"), reported.map { it.second.message })
     }
 
@@ -663,7 +739,7 @@ class ClaimServiceTest {
             id = 1,
         ).copy(operationId = "op")
         val kept = mutableListOf<PendingPrize>()
-        coEvery { storage.settleClaim(playerId, any(), any()) } answers { kept += secondArg<List<PendingPrize>>() }
+        coEvery { storage.settleClaim(playerId, any(), any(), any(), any()) } answers { kept += arg<List<PendingPrize>>(3) }
         coEvery { storage.getPendingPrizes(playerId) } answers { listOf(kept.lastOrNull()?.copy(id = 2) ?: entry) }
         slots.fill(emptySlots = 0)
         val service = ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> throw IllegalStateException("chat broke") }
@@ -672,13 +748,13 @@ class ClaimServiceTest {
 
         assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), first)
         val left = entry.copy(snapshot = PrizeSnapshot(items = listOf(stored(Material.DIAMOND, 1))), outcomeUnknown = true)
-        coVerify(exactly = 1) { storage.settleClaim(playerId, listOf(left), emptyList()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), listOf(left), emptyList()) }
 
         slots.clear()
         val second = service.claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), second)
-        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), listOf(ClosedOperation("op", unknown = true))) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), emptyList(), listOf(ClosedOperation("op", unknown = true))) }
     }
 
     @Test
@@ -689,7 +765,7 @@ class ClaimServiceTest {
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(legacy("vault", "reward", id = 1))
         every { ItemUtil.expandPrizeItem(any(), any()) } returns listOf(oneItem())
         slots.fill()
-        coEvery { storage.settleClaim(playerId, any(), any()) } throws IllegalStateException("database gone")
+        coEvery { storage.settleClaim(playerId, any(), any(), any(), any()) } throws IllegalStateException("database gone")
 
         val summary = claims(storage, crateManager).claimPending(player)
 

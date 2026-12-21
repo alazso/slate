@@ -33,6 +33,47 @@ data class PendingPrize(
 )
 
 /**
+ * A part of a pending prize that a claim gives in one task on the player's thread, recording its start before. A claim
+ * gives the parts in this order.
+ */
+enum class ClaimPart {
+    /** Every item still owed, followed by `Player#saveData`. */
+    ITEMS,
+
+    /** Every message still owed. */
+    MESSAGES,
+
+    /** The first reward command still owed. */
+    COMMAND,
+}
+
+/** Whether this pending prize owes nothing. False on a row that Slate 0.7.0 or earlier wrote, which owes the whole prize. */
+internal fun PendingPrize.owesNothing(): Boolean = snapshot?.isEmpty() ?: remaining?.isEmpty() ?: false
+
+/**
+ * This pending prize split at [part], as startup recovery splits a pending prize whose claim stopped while giving
+ * [part]: first what [part] gives of it, then what it owes without [part], with [PendingPrize.outcomeUnknown] set. Null
+ * on a row that Slate 0.7.0 or earlier wrote, which holds neither a snapshot nor owed parts.
+ */
+internal fun PendingPrize.splitAt(part: ClaimPart): Pair<PendingPrize, PendingPrize>? {
+    snapshot?.let { owed ->
+        val (started, rest) = when (part) {
+            ClaimPart.ITEMS -> PrizeSnapshot(items = owed.items) to owed.copy(items = emptyList())
+            ClaimPart.MESSAGES -> PrizeSnapshot(messages = owed.messages) to owed.copy(messages = emptyList())
+            ClaimPart.COMMAND -> PrizeSnapshot(commands = owed.commands.take(1)) to owed.copy(commands = owed.commands.drop(1))
+        }
+        return copy(snapshot = started) to copy(snapshot = rest, outcomeUnknown = true)
+    }
+    val owed = remaining ?: return null
+    val (started, rest) = when (part) {
+        ClaimPart.ITEMS -> PendingParts(items = owed.items) to owed.copy(items = emptyMap())
+        ClaimPart.MESSAGES -> PendingParts() to owed
+        ClaimPart.COMMAND -> PendingParts(commands = owed.commands.take(1)) to owed.copy(commands = owed.commands.drop(1))
+    }
+    return copy(remaining = started) to copy(remaining = rest, outcomeUnknown = true)
+}
+
+/**
  * What a pending prize gives, taken from the prize when it was won: [items], given in order, then the [messages] of the
  * prize, sent as they were rendered when it was won, then the reward [commands], run in order as the prize held them,
  * with their placeholders filled when they run.

@@ -1,8 +1,10 @@
 package so.alaz.slate
 
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -38,6 +40,7 @@ import so.alaz.slate.item.ItemPluginLoads
 import so.alaz.slate.item.SlateCustomItems
 import so.alaz.slate.key.HeldKeyGives
 import so.alaz.slate.opening.OpeningPipeline
+import so.alaz.slate.opening.OpenRecovery
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.placeholder.PlaceholderQuitListener
 import so.alaz.slate.placeholder.PlaceholderResolverService
@@ -47,6 +50,7 @@ import so.alaz.slate.prize.StorageBackedPityTracker
 import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.scheduler.runOnPlayerThread
+import so.alaz.slate.storage.ServerIdentity
 import so.alaz.slate.storage.TaffyStorage
 import so.alaz.slate.storage.toStorageSettings
 import so.alaz.slate.util.LogUtil
@@ -133,6 +137,20 @@ class SlatePlugin : JavaPlugin() {
             server.pluginManager.disablePlugin(this)
             return
         }
+        val idFile = File(dataFolder, ServerIdentity.FILE_NAME).path
+        val identity = try {
+            ServerIdentity.load(dataFolder.toPath()) { replaced ->
+                if (replaced != null) LogUtil.warn("$idFile held no valid server id ('$replaced'), so a new one was written")
+            }
+        } catch (failure: IOException) {
+            LogUtil.error("Cannot read or write $idFile, which holds the id of this server: ${failure.message}")
+            server.pluginManager.disablePlugin(this)
+            return
+        }
+        LogUtil.info(
+            "Server id ${identity.serverId} (from $idFile): startup recovery ends only the openings and claims of this " +
+                "id, so give each server that shares a database its own file",
+        )
         val configResult = configManager.load()
         LogUtil.info("Running on ${ServerPlatform.of(scheduler.mode())}")
         if (!configResult.isValid) {
@@ -163,7 +181,7 @@ class SlatePlugin : JavaPlugin() {
         }
         val storageType = configManager.current.database.type.id
         try {
-            startServices(amountUnits)
+            startServices(amountUnits, identity)
         } catch (failure: Throwable) {
             metrics = StartedMetrics(metricsSwitchedOn, metricsBuilder.start())
             throw failure
@@ -174,7 +192,7 @@ class SlatePlugin : JavaPlugin() {
     }
 
     /** Starts the services, listeners and integrations that need storage, once [startStorage] has succeeded. */
-    private fun startServices(amountUnits: CrateAmountUnits) {
+    private fun startServices(amountUnits: CrateAmountUnits, identity: ServerIdentity) {
         vaultWatch = EconomyProvider.watchVault(
             VaultOptions.of(this, errorReports, scheduler.mode() == Scheduler.Mode.FOLIA)
                 .switchedOn(configManager.current.currency.vaultEnabled),
@@ -218,10 +236,13 @@ class SlatePlugin : JavaPlugin() {
             crateEligibilityService,
             economy = ::economy,
             crateFile = crateManager::filePath,
+            serverId = identity.serverId,
         )
         openService = OpenService(crateManager, keyService, openingPipeline)
         anchorService = AnchorService(storageService)
-        claimService = ClaimService(storageService, crateManager, scheduler)
+        claimService = ClaimService(storageService, crateManager, scheduler, identity)
+        val recovery = OpenRecovery(storageService, scheduler, ::economy)
+        val startedAt = Instant.now()
         playerCrateQueryService = PlayerCrateQueryService(
             storage = storageService,
             crateManager = crateManager,
@@ -308,6 +329,13 @@ class SlatePlugin : JavaPlugin() {
         placeholderHook.register(this)
         if (!scheduler.global { integrations.summaries().forEach(LogUtil::info) }) {
             LogUtil.warn("The integration states are not logged on the first tick")
+        }
+        // Recovery runs on the first tick, once every plugin has enabled and registered its economy with Vault.
+        val recovers = scheduler.global {
+            pluginScope.launch { recovery.recover(startedAt, identity) }
+        }
+        if (!recovers) {
+            LogUtil.warn("The unfinished openings were not recovered; the next startup recovers them")
         }
     }
 

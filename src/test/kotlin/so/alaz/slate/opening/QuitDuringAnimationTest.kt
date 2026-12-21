@@ -237,10 +237,10 @@ class QuitDuringAnimationTest {
         )
         assertTrue(receipt.errorMessage.orEmpty().contains("player left during the opening"), receipt.errorMessage)
         coVerify(exactly = 1) {
-            storage.appendOpenOperationStep(
+            storage.advanceOpenOperation(
                 receipt.operationId,
-                OpenOperationState.RECOVERABLE,
-                "player left during the opening, prize queued pending",
+                setOf(OpenOperationState.PRIZE_SELECTED),
+                match { it.to == OpenOperationState.RECOVERABLE && it.step == "player left during the opening, prize queued pending" },
             )
         }
         coVerify(exactly = 1) { storage.logOpen(playerId, crate.id, prize.id, prize.name, KeyType.Virtual) }
@@ -264,8 +264,8 @@ class QuitDuringAnimationTest {
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), claims.claimPending(rejoined))
         assertEquals(mapOf(Material.DIAMOND to 2), slots.given)
         assertEquals(listOf("<green>win</green>"), sent.toList())
-        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(7L)) }
-        coVerify(exactly = 1) { storage.settleClaim(playerId, emptyList(), listOf(ClosedOperation(receipt.operationId))) }
+        coVerify(exactly = 1) { storage.takePendingPrizes(playerId, listOf(7L), any(), any()) }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), emptyList(), listOf(ClosedOperation(receipt.operationId))) }
         verify(exactly = 2) { Bukkit.dispatchCommand(any(), "reward Alex") }
         assertEquals(listOf(BigDecimal("500"), BigDecimal("500")), economy.deposits)
         assertNotNull(receipts.values.firstOrNull { it.state == OpenOperationState.DELIVERED })

@@ -81,7 +81,7 @@ messages:
           reset: "Reset a player's pity count for a crate."
         backup: "Back up the SQLite database."
         restore: "Restore the SQLite database from a backup."
-        audit: "List recent crate openings and their state."
+        audit: "List recent crate openings and their state, then the openings and claims to check by hand."
         editor: "Open the admin panel."
 
     version:
@@ -209,6 +209,11 @@ messages:
       empty: "<yellow>No open operations found.</yellow>"
       header: "<green>Recent operations ({count}):</green>"
       row: "<gray>{operationId} crate={crate} state={state} prize={prize} err={error}</gray>"
+      unknown_empty: "<green>No opening or claim has an outcome to check.</green>"
+      unknown_header: "<yellow>Openings and claims to check by hand ({count}): their outcome is not known, they were left unfinished before Slate 0.8.0, or they have been unfinished for over an hour. Slate never runs them again or refunds them on its own, except that the next startup of the server they name ends its own unfinished ones:</yellow>"
+      unknown_row: "<gray>{operationId} player={player} crate={crate} server={server} state={state} unknown steps={steps} err={error}</gray>"
+      unknown_claim_row: "<gray>claim of pending prize {prize} of crate {crate} for {player}, receipt {operationId}</gray>"
+      held_claim_row: "<gray>pending prize {prize} of crate {crate} for {player}, held for over an hour by an unfinished claim of server {server}, receipt {operationId}</gray>"
 
     crate:
       chances_header: "<green>Chance table for '{crate}'</green> <gray>| Mode: {mode} | Layout: {structure} | Total: {total}</gray>"

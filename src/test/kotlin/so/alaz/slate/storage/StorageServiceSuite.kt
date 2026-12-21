@@ -50,6 +50,8 @@ import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
+import so.alaz.slate.opening.OpenRecovery
+import so.alaz.slate.opening.RecoverySummary
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.player.ClaimSummary
 import so.alaz.slate.prize.StorageBackedPityTracker
@@ -180,7 +182,7 @@ abstract class StorageServiceSuite {
     }
 
     @Test
-    fun `a take removes each named pending prize once and removes nothing when one is gone`() = runTest {
+    fun `a take holds each named pending prize once and takes nothing when one is taken`() = runTest {
         val playerId = UUID.randomUUID()
         withStorage { storage ->
             for (prizeId in listOf("a", "b", "c")) {
@@ -188,9 +190,9 @@ abstract class StorageServiceSuite {
             }
             val (a, b, c) = storage.getPendingPrizes(playerId)
 
-            storage.takePendingPrizes(playerId, listOf(a.id))
-            val gone = runCatching { storage.takePendingPrizes(playerId, listOf(b.id, a.id)) }.exceptionOrNull()
-            val otherPlayer = runCatching { storage.takePendingPrizes(UUID.randomUUID(), listOf(c.id)) }.exceptionOrNull()
+            storage.takePendingPrizes(playerId, listOf(a.id), "claim-1", TEST_SERVER_ID)
+            val gone = runCatching { storage.takePendingPrizes(playerId, listOf(b.id, a.id), "claim-2", TEST_SERVER_ID) }.exceptionOrNull()
+            val otherPlayer = runCatching { storage.takePendingPrizes(UUID.randomUUID(), listOf(c.id), "claim-3", TEST_SERVER_ID) }.exceptionOrNull()
 
             assertTrue(gone is PendingPrizeTakenException) { gone?.stackTraceToString().orEmpty() }
             assertEquals(a.id, (gone as PendingPrizeTakenException).id)
@@ -229,6 +231,8 @@ abstract class StorageServiceSuite {
 
             storage.settleClaim(
                 playerId,
+                "claim-1",
+                emptyList(),
                 listOf(kept, keptOlder),
                 listOf(
                     ClosedOperation("op-claimed"),
@@ -329,6 +333,8 @@ abstract class StorageServiceSuite {
                 }
                 storage.settleClaim(
                     playerId,
+                    "seed",
+                    emptyList(),
                     listOf(PendingPrize("rare", "won", wonAt, snapshot = PrizeSnapshot(commands = listOf("say first", "say refused")))),
                     emptyList(),
                 )
@@ -366,6 +372,570 @@ abstract class StorageServiceSuite {
         every { Bukkit.getPlayer(playerId) } returns player
         every { Bukkit.getConsoleSender() } returns mockk<ConsoleCommandSender>(relaxed = true)
         every { Bukkit.dispatchCommand(any(), any()) } answers { run(secondArg()) }
+    }
+
+    @Test
+    fun `an advance moves a receipt only from the states it names and writes the parts of its transition with it`() = runTest {
+        val playerId = UUID.randomUUID()
+        val snapshot = PrizeSnapshot(commands = listOf("say won"))
+        val planned = listOf(DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.PLANNED, "say won"))
+        withStorage { storage ->
+            storage.recordOpenOperation(receiptCreate("op-1", "req-1", playerId, "rare", keysDebited = 2), debitVirtualKeys = false)
+
+            val notCharging = runCatching {
+                storage.advanceOpenOperation(
+                    "op-1",
+                    setOf(OpenOperationState.CHARGING),
+                    OpenTransition(OpenOperationState.FAILED, "refunded", creditVirtualKeys = 2),
+                )
+            }.exceptionOrNull()
+            val selected = storage.advanceOpenOperation(
+                "op-1",
+                setOf(OpenOperationState.KEY_CONSUMED),
+                OpenTransition(
+                    OpenOperationState.PRIZE_SELECTED,
+                    "prize selected",
+                    prizeId = "won",
+                    update = OpenReceiptUpdate(deliverySteps = planned, prizeSnapshot = snapshot),
+                    openLog = OpenLogEntry("won", "Won", KeyType.Virtual),
+                ),
+            )
+            val kept = storage.advanceOpenOperation(
+                "op-1",
+                setOf(OpenOperationState.PRIZE_SELECTED),
+                OpenTransition(OpenOperationState.RECOVERABLE, "kept pending", errorMessage = "player left", pending = snapshot),
+            )
+            val keptAgain = runCatching {
+                storage.advanceOpenOperation(
+                    "op-1",
+                    setOf(OpenOperationState.PRIZE_SELECTED),
+                    OpenTransition(OpenOperationState.RECOVERABLE, "kept pending", pending = snapshot),
+                )
+            }.exceptionOrNull()
+            val missing = runCatching {
+                storage.advanceOpenOperation("op-none", setOf(OpenOperationState.KEY_CONSUMED), OpenTransition(OpenOperationState.FAILED))
+            }.exceptionOrNull()
+
+            assertTrue(notCharging is OpenOperationMovedException) { notCharging?.stackTraceToString().orEmpty() }
+            assertEquals(OpenOperationState.KEY_CONSUMED, (notCharging as OpenOperationMovedException).actual)
+            assertEquals(0, storage.getVirtualKeys(playerId, "rare"))
+            assertEquals(OpenOperationState.PRIZE_SELECTED, selected.state)
+            assertEquals("won", selected.prizeId)
+            assertEquals(planned, selected.deliverySteps)
+            assertEquals(snapshot, selected.prizeSnapshot)
+            assertEquals(1, storage.countOpens(playerId, "rare"))
+            assertEquals(OpenOperationState.RECOVERABLE, kept.state)
+            assertEquals("player left", kept.errorMessage)
+            assertEquals(snapshot, kept.prizeSnapshot)
+            assertTrue(keptAgain is OpenOperationMovedException) { keptAgain?.stackTraceToString().orEmpty() }
+            assertTrue(missing is OpenOperationMovedException && missing.actual == null) { missing?.stackTraceToString().orEmpty() }
+            val pending = storage.getPendingPrizes(playerId).single()
+            assertEquals(snapshot, pending.snapshot)
+            assertEquals("op-1", pending.operationId)
+            assertEquals(
+                listOf("KEY_CONSUMED key consumed", "PRIZE_SELECTED prize selected", "RECOVERABLE kept pending"),
+                steps("op-1"),
+            )
+        }
+    }
+
+    @Test
+    fun `an advance that sets step statuses keeps the steps a claim settled since it read the receipt`() = runTest {
+        val playerId = UUID.randomUUID()
+        val snapshot = PrizeSnapshot(commands = listOf("say won"))
+        val planned = listOf(
+            DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.PENDING, "say won"),
+            DeliveryStep(DeliveryStep.CURRENCY_GRANT, DeliveryStepStatus.ATTEMPTED, "7"),
+        )
+        withStorage { storage ->
+            storage.recordOpenOperation(receiptCreate("op-1", "req-1", playerId, "rare"), debitVirtualKeys = false)
+            storage.advanceOpenOperation(
+                "op-1",
+                setOf(OpenOperationState.KEY_CONSUMED),
+                OpenTransition(
+                    OpenOperationState.RECOVERABLE,
+                    "kept pending",
+                    prizeId = "won",
+                    update = OpenReceiptUpdate(deliverySteps = planned),
+                    pending = snapshot,
+                ),
+            )
+            val row = storage.getPendingPrizes(playerId).single()
+            storage.takePendingPrizes(playerId, listOf(row.id), "claim-1", TEST_SERVER_ID)
+            storage.settleClaim(playerId, "claim-1", listOf(row.id), emptyList(), listOf(ClosedOperation("op-1")))
+
+            val paid = storage.advanceOpenOperation(
+                "op-1",
+                setOf(OpenOperationState.RECOVERABLE),
+                OpenTransition(OpenOperationState.RECOVERABLE, "grants settled", stepStatuses = mapOf(1 to DeliveryStepStatus.CONFIRMED)),
+            )
+
+            assertEquals(OpenOperationState.DELIVERED, paid.state)
+            assertEquals(planned.map { it.copy(status = DeliveryStepStatus.CONFIRMED) }, paid.deliverySteps)
+            assertEquals("DELIVERED grants settled", steps("op-1").last())
+        }
+    }
+
+    @Test
+    fun `concurrent refunds of one receipt credit its keys once`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.recordOpenOperation(receiptCreate("op-race", "req-race", playerId, "rare", keysDebited = 3), debitVirtualKeys = false)
+
+            val refunds = RaceRunner.race(RACE_CONTENDERS) {
+                runBlocking {
+                    runCatching {
+                        storage.advanceOpenOperation(
+                            "op-race",
+                            setOf(OpenOperationState.KEY_CONSUMED),
+                            OpenTransition(OpenOperationState.FAILED, "key refunded", creditVirtualKeys = 3),
+                        )
+                    }
+                }
+            }
+
+            assertEquals(1, refunds.count { it.isSuccess })
+            assertTrue(refunds.filter { it.isFailure }.all { it.exceptionOrNull() is OpenOperationMovedException })
+            assertEquals(3, storage.getVirtualKeys(playerId, "rare"))
+            assertEquals(OpenOperationState.FAILED, storage.findOpenOperationByRequest("req-race", playerId, "rare")!!.state)
+        }
+    }
+
+    @Test
+    fun `unfinished receipts are listed by server, state and age, and receipts of unknown outcome or no server for staff`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.recordOpenOperation(receiptCreate("op-consumed", "req-1", playerId, "rare"), debitVirtualKeys = false)
+            storage.recordOpenOperation(
+                receiptCreate("op-created", "req-2", playerId, "rare", keyType = KeyType.Physical, state = OpenOperationState.CREATED),
+                debitVirtualKeys = false,
+            )
+            storage.recordOpenOperation(receiptCreate("op-unknown", "req-3", playerId, "rare"), debitVirtualKeys = false)
+            storage.advanceOpenOperation("op-unknown", setOf(OpenOperationState.KEY_CONSUMED), OpenTransition(OpenOperationState.UNKNOWN, "unknown"))
+            storage.recordOpenOperation(receiptCreate("op-attempted", "req-4", playerId, "rare"), debitVirtualKeys = false)
+            storage.advanceOpenOperation(
+                "op-attempted",
+                setOf(OpenOperationState.KEY_CONSUMED),
+                OpenTransition(
+                    OpenOperationState.RECOVERABLE,
+                    "command threw",
+                    update = OpenReceiptUpdate(
+                        deliverySteps = listOf(DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.ATTEMPTED, "say won")),
+                    ),
+                ),
+            )
+            storage.recordOpenOperation(receiptCreate("op-delivering", "req-5", playerId, "rare"), debitVirtualKeys = false)
+            storage.advanceOpenOperation(
+                "op-delivering",
+                setOf(OpenOperationState.KEY_CONSUMED),
+                OpenTransition(
+                    OpenOperationState.PRIZE_SELECTED,
+                    "command started",
+                    update = OpenReceiptUpdate(
+                        deliverySteps = listOf(DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.ATTEMPTED, "say won")),
+                    ),
+                ),
+            )
+            storage.recordOpenOperation(receiptCreate("op-no-server", "req-6", playerId, "rare", serverId = null), debitVirtualKeys = false)
+            storage.recordOpenOperation(receiptCreate("op-no-server-done", "req-7", playerId, "rare", serverId = null), debitVirtualKeys = false)
+            storage.advanceOpenOperation(
+                "op-no-server-done",
+                setOf(OpenOperationState.KEY_CONSUMED),
+                OpenTransition(OpenOperationState.FAILED, "refunded"),
+            )
+            storage.recordOpenOperation(receiptCreate("op-other-server", "req-8", playerId, "rare", serverId = "server-b"), debitVirtualKeys = false)
+            val later = Instant.now().plusSeconds(60)
+            val unfinishedStates = setOf(OpenOperationState.CREATED, OpenOperationState.KEY_CONSUMED)
+
+            val unfinished = storage.listOpenOperations(unfinishedStates, later, TEST_SERVER_ID)
+            val otherServer = storage.listOpenOperations(unfinishedStates, later, "server-b")
+            val older = storage.listOpenOperations(setOf(OpenOperationState.KEY_CONSUMED), Instant.EPOCH, TEST_SERVER_ID)
+            val unknown = storage.listUnknownOpenOperations(10)
+            val stale = storage.listUnknownOpenOperations(10, staleBefore = later)
+            val notStale = storage.listUnknownOpenOperations(10, staleBefore = Instant.EPOCH)
+
+            assertEquals(setOf("op-consumed", "op-created"), unfinished.map { it.operationId }.toSet())
+            assertEquals(TEST_SERVER_ID, unfinished.first().serverId)
+            assertEquals(listOf("op-other-server"), otherServer.map { it.operationId })
+            assertEquals(emptyList<OpenOperation>(), older)
+            assertEquals(setOf("op-unknown", "op-attempted", "op-no-server"), unknown.map { it.operationId }.toSet())
+            assertEquals(
+                setOf("op-unknown", "op-attempted", "op-no-server", "op-consumed", "op-created", "op-delivering", "op-other-server"),
+                stale.map { it.operationId }.toSet(),
+            )
+            assertEquals("server-b", stale.single { it.operationId == "op-other-server" }.serverId)
+            assertEquals(unknown.map { it.operationId }.toSet(), notStale.map { it.operationId }.toSet())
+        }
+    }
+
+    @Test
+    fun `a move decided from a receipt read earlier is refused when the receipt changed since`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            val command = DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.PLANNED, "say won")
+            storage.recordOpenOperation(receiptCreate("op-delivering", "req-1", playerId, "rare"), debitVirtualKeys = false)
+            val selected = storage.advanceOpenOperation(
+                "op-delivering",
+                setOf(OpenOperationState.KEY_CONSUMED),
+                OpenTransition(OpenOperationState.PRIZE_SELECTED, "selected", update = OpenReceiptUpdate(deliverySteps = listOf(command))),
+            )
+            storage.advanceOpenOperation(
+                "op-delivering",
+                setOf(OpenOperationState.PRIZE_SELECTED),
+                OpenTransition(
+                    OpenOperationState.PRIZE_SELECTED,
+                    update = OpenReceiptUpdate(deliverySteps = listOf(command.copy(status = DeliveryStepStatus.ATTEMPTED))),
+                ),
+            )
+            val recovered = { read: OpenOperation ->
+                OpenTransition(
+                    OpenOperationState.RECOVERABLE,
+                    "recovered",
+                    update = OpenReceiptUpdate(deliverySteps = listOf(command.copy(status = DeliveryStepStatus.PENDING))),
+                    unchangedFrom = read,
+                )
+            }
+            val staleSteps = runCatching {
+                storage.advanceOpenOperation("op-delivering", setOf(OpenOperationState.PRIZE_SELECTED), recovered(selected))
+            }.exceptionOrNull()
+
+            storage.recordOpenOperation(receiptCreate("op-charged", "req-2", playerId, "rare"), debitVirtualKeys = false)
+            val consumed = storage.listOpenOperations(setOf(OpenOperationState.KEY_CONSUMED), Instant.now().plusSeconds(60), TEST_SERVER_ID).single()
+            storage.advanceOpenOperation("op-charged", setOf(OpenOperationState.KEY_CONSUMED), OpenTransition(OpenOperationState.CHARGING))
+            storage.advanceOpenOperation(
+                "op-charged",
+                setOf(OpenOperationState.CHARGING),
+                OpenTransition(OpenOperationState.KEY_CONSUMED, update = OpenReceiptUpdate(amountCharged = BigDecimal("5"))),
+            )
+            val staleCharge = runCatching {
+                storage.advanceOpenOperation(
+                    "op-charged",
+                    setOf(OpenOperationState.KEY_CONSUMED),
+                    OpenTransition(OpenOperationState.FAILED, "refunded", creditVirtualKeys = 1, unchangedFrom = consumed),
+                )
+            }.exceptionOrNull()
+
+            assertTrue(staleSteps is OpenOperationMovedException && staleSteps.changed) { staleSteps?.stackTraceToString().orEmpty() }
+            assertTrue(staleCharge is OpenOperationMovedException && staleCharge.changed) { staleCharge?.stackTraceToString().orEmpty() }
+            assertEquals(0, storage.getVirtualKeys(playerId, "rare"))
+            val current = storage.listOpenOperations(setOf(OpenOperationState.PRIZE_SELECTED), Instant.now().plusSeconds(60), TEST_SERVER_ID).single()
+            val moved = storage.advanceOpenOperation("op-delivering", setOf(OpenOperationState.PRIZE_SELECTED), recovered(current))
+            assertEquals(OpenOperationState.RECOVERABLE, moved.state)
+        }
+    }
+
+    @Test
+    fun `startup recovery gives back what a stopped claim never started and holds only the part it started`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.addPendingSnapshot(playerId, "rare", "unstarted", PrizeSnapshot(commands = listOf("say unstarted")), "op-unstarted")
+            storage.addPendingSnapshot(
+                playerId,
+                "rare",
+                "started",
+                PrizeSnapshot(commands = listOf("say first", "say second", "say third")),
+                "op-started",
+            )
+            storage.addPendingSnapshot(playerId, "rare", "single", PrizeSnapshot(commands = listOf("say single")), "op-single")
+            storage.addPendingSnapshot(playerId, "rare", "running", PrizeSnapshot(commands = listOf("say running")), "op-running")
+            val (unstarted, started, single, running) = storage.getPendingPrizes(playerId)
+            storage.takePendingPrizes(playerId, listOf(unstarted.id, started.id, single.id), "stopped:claim-1", TEST_SERVER_ID)
+            storage.startPendingClaim(playerId, "stopped:claim-1", started, ClaimPart.COMMAND)
+            val second = started.copy(snapshot = PrizeSnapshot(commands = listOf("say second", "say third")))
+            storage.startPendingClaim(playerId, "stopped:claim-1", second, ClaimPart.COMMAND)
+            storage.startPendingClaim(playerId, "stopped:claim-1", single, ClaimPart.COMMAND)
+            storage.takePendingPrizes(playerId, listOf(running.id), "running:claim-2", TEST_SERVER_ID)
+            storage.startPendingClaim(playerId, "running:claim-2", running, ClaimPart.COMMAND)
+            val notHeld = runCatching {
+                storage.startPendingClaim(playerId, "other:claim-3", started, ClaimPart.COMMAND)
+            }.exceptionOrNull()
+
+            val recovered = storage.recoverPendingClaims(TEST_SERVER_ID, "running:")
+            val again = storage.recoverPendingClaims(TEST_SERVER_ID, "running:")
+            val lateStart = runCatching {
+                storage.startPendingClaim(playerId, "stopped:claim-1", unstarted, ClaimPart.COMMAND)
+            }.exceptionOrNull()
+
+            assertTrue(notHeld is PendingPrizeTakenException) { notHeld?.stackTraceToString().orEmpty() }
+            assertEquals(
+                setOf(
+                    Triple("unstarted", listOf("say unstarted"), false),
+                    Triple("started", listOf("say second"), true),
+                    Triple("started", listOf("say third"), false),
+                    Triple("single", listOf("say single"), true),
+                ),
+                recovered.map { Triple(it.prize.prizeId, it.prize.snapshot?.commands, it.unknown) }.toSet(),
+            )
+            assertEquals(emptyList<RecoveredClaim>(), again)
+            assertTrue(lateStart is PendingPrizeTakenException) { lateStart?.stackTraceToString().orEmpty() }
+            val pending = storage.getPendingPrizes(playerId)
+            assertEquals(
+                listOf("unstarted" to listOf("say unstarted"), "started" to listOf("say third")),
+                pending.map { it.prizeId to it.snapshot?.commands },
+            )
+            assertEquals(listOf(false, true), pending.map { it.outcomeUnknown })
+            assertEquals(listOf("op-unstarted", "op-started"), pending.map { it.operationId })
+            val released = "${OpenOperationState.RECOVERABLE} ${TaffyStorage.CLAIM_RELEASED_STEP}"
+            val unknownPart = "${OpenOperationState.RECOVERABLE} ${TaffyStorage.CLAIM_UNKNOWN_STEP}"
+            val restReleased = "${OpenOperationState.RECOVERABLE} ${TaffyStorage.CLAIM_REST_RELEASED_STEP}"
+            assertEquals(listOf(released), steps("op-unstarted"))
+            assertEquals(listOf(unknownPart, restReleased), steps("op-started"))
+            assertEquals(listOf(unknownPart), steps("op-single"))
+            assertEquals(emptyList<String>(), steps("op-running"))
+            assertTrue(
+                listOf(released, unknownPart, restReleased).all { it.substringAfter(' ').startsWith(RECOVERED_STEP_PREFIX) },
+            )
+            assertEquals(
+                setOf(Triple("started", listOf("say second"), "op-started"), Triple("single", listOf("say single"), "op-single")),
+                storage.listUnknownClaims(10).map { Triple(it.prize.prizeId, it.prize.snapshot?.commands, it.prize.operationId) }.toSet(),
+            )
+            val settledRunning = runCatching {
+                storage.settleClaim(playerId, "running:claim-2", listOf(running.id), emptyList(), emptyList())
+            }.exceptionOrNull()
+            assertNull(settledRunning)
+            val settledStopped = runCatching {
+                storage.settleClaim(playerId, "stopped:claim-1", listOf(unstarted.id), emptyList(), emptyList())
+            }.exceptionOrNull()
+            assertTrue(settledStopped is PendingPrizeTakenException) { settledStopped?.stackTraceToString().orEmpty() }
+            assertEquals(listOf("unstarted", "started"), storage.getPendingPrizes(playerId).map { it.prizeId })
+        }
+    }
+
+    @Test
+    fun `startup recovery of a claim that started the items of an older pending prize gives back its commands`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.addPendingPrize(playerId, "rare", "legacy", null)
+            val entry = storage.getPendingPrizes(playerId).single()
+            storage.takePendingPrizes(playerId, listOf(entry.id), "stopped:claim-1", TEST_SERVER_ID)
+            val owed = entry.copy(remaining = PendingParts(items = mapOf(0 to null, 1 to 3), commands = listOf(0, 2)))
+            storage.startPendingClaim(playerId, "stopped:claim-1", owed, ClaimPart.ITEMS)
+
+            storage.recoverPendingClaims(TEST_SERVER_ID, "running:")
+
+            val pending = storage.getPendingPrizes(playerId).single()
+            assertEquals(PendingParts(commands = listOf(0, 2)), pending.remaining)
+            assertTrue(pending.outcomeUnknown)
+            assertEquals(
+                PendingParts(items = mapOf(0 to null, 1 to 3)),
+                storage.listUnknownClaims(10).single().prize.remaining,
+            )
+        }
+    }
+
+    @Test
+    fun `startup recovery of one server leaves the openings and claims another server runs on the same database untouched`() = runTest {
+        val playerId = UUID.randomUUID()
+        val serverA = ServerIdentity(TEST_SERVER_ID)
+        withStorage { storage ->
+            storage.recordOpenOperation(receiptCreate("op-charging", "req-1", playerId, "rare", keysDebited = 2), debitVirtualKeys = false)
+            storage.advanceOpenOperation(
+                "op-charging",
+                setOf(OpenOperationState.KEY_CONSUMED),
+                OpenTransition(OpenOperationState.CHARGING, "withdraw started"),
+            )
+            storage.recordOpenOperation(receiptCreate("op-selected", "req-2", playerId, "rare"), debitVirtualKeys = false)
+            storage.advanceOpenOperation(
+                "op-selected",
+                setOf(OpenOperationState.KEY_CONSUMED),
+                OpenTransition(
+                    OpenOperationState.PRIZE_SELECTED,
+                    "prize selected",
+                    prizeId = "won",
+                    update = OpenReceiptUpdate(
+                        deliverySteps = listOf(DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.PLANNED, "say won")),
+                        prizeSnapshot = PrizeSnapshot(commands = listOf("say won")),
+                    ),
+                ),
+            )
+            storage.addPendingSnapshot(playerId, "rare", "claimed", PrizeSnapshot(commands = listOf("say claimed")), "op-claimed")
+            val row = storage.getPendingPrizes(playerId).single()
+            val claimId = serverA.newClaimId()
+            storage.takePendingPrizes(playerId, listOf(row.id), claimId, serverA.serverId)
+            storage.startPendingClaim(playerId, claimId, row, ClaimPart.COMMAND)
+            val receiptsBefore = storage.listRecentOpenOperations(10).sortedBy { it.operationId }
+            val stepsBefore = listOf("op-charging", "op-selected").map(::steps)
+            val later = Instant.now().plusSeconds(60)
+
+            val otherServer = OpenRecovery(storage, FakeDispatcher()).recover(later, ServerIdentity("server-b"))
+
+            assertEquals(RecoverySummary(refunded = 0, keptPending = 0, unknown = 0, claimsReleased = 0), otherServer)
+            assertEquals(receiptsBefore, storage.listRecentOpenOperations(10).sortedBy { it.operationId })
+            assertEquals(stepsBefore, listOf("op-charging", "op-selected").map(::steps))
+            assertEquals(emptyList<String>(), steps("op-claimed"))
+            assertEquals(0, storage.getVirtualKeys(playerId, "rare"))
+            assertEquals(emptyList<PendingPrize>(), storage.getPendingPrizes(playerId))
+            assertEquals(emptyList<RecoveredClaim>(), storage.listUnknownClaims(10))
+            assertEquals(emptyList<OpenOperation>(), storage.listUnknownOpenOperations(10))
+            assertEquals(emptyList<RecoveredClaim>(), storage.listUnknownClaims(10, staleBefore = Instant.EPOCH))
+            val held = storage.listUnknownClaims(10, staleBefore = later).single()
+            assertEquals(Triple("claimed", false, serverA.serverId), Triple(held.prize.prizeId, held.unknown, held.heldBy))
+            assertEquals(
+                setOf("op-charging", "op-selected"),
+                storage.listUnknownOpenOperations(10, staleBefore = later).map { it.operationId }.toSet(),
+            )
+
+            val sameServer = OpenRecovery(storage, FakeDispatcher()).recover(later, ServerIdentity(TEST_SERVER_ID))
+
+            assertEquals(RecoverySummary(refunded = 0, keptPending = 1, unknown = 2, claimsReleased = 0), sameServer)
+            val receipts = storage.listRecentOpenOperations(10).associateBy { it.operationId }
+            assertEquals(OpenOperationState.UNKNOWN, receipts.getValue("op-charging").state)
+            assertEquals(OpenOperationState.RECOVERABLE, receipts.getValue("op-selected").state)
+            assertEquals(2, storage.getVirtualKeys(playerId, "rare"))
+            assertEquals(listOf("say won"), storage.getPendingPrizes(playerId).map { it.snapshot?.commands.orEmpty().single() })
+            assertEquals(listOf("claimed"), storage.listUnknownClaims(10).map { it.prize.prizeId })
+        }
+    }
+
+    @Test
+    fun `startup recovery leaves an opening whose recovery moves money unfinished while no economy is registered`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.recordOpenOperation(receiptCreate("op-charged", "req-1", playerId, "rare"), debitVirtualKeys = false)
+            storage.updateOpenReceipt("op-charged", OpenReceiptUpdate(amountCharged = BigDecimal("10")))
+            storage.recordOpenOperation(receiptCreate("op-grant", "req-2", playerId, "rare"), debitVirtualKeys = false)
+            storage.advanceOpenOperation(
+                "op-grant",
+                setOf(OpenOperationState.KEY_CONSUMED),
+                OpenTransition(
+                    OpenOperationState.PRIZE_SELECTED,
+                    "prize selected",
+                    prizeId = "won",
+                    update = OpenReceiptUpdate(
+                        deliverySteps = listOf(DeliveryStep(DeliveryStep.CURRENCY_GRANT, DeliveryStepStatus.PLANNED, "7")),
+                        prizeSnapshot = PrizeSnapshot(),
+                    ),
+                ),
+            )
+            storage.recordOpenOperation(receiptCreate("op-free", "req-3", playerId, "rare"), debitVirtualKeys = false)
+
+            val summary = OpenRecovery(storage, FakeDispatcher()).recover(Instant.now().plusSeconds(60), ServerIdentity(TEST_SERVER_ID))
+
+            assertEquals(RecoverySummary(refunded = 1, keptPending = 0, unknown = 0, claimsReleased = 0), summary)
+            assertEquals(
+                mapOf(
+                    "op-charged" to OpenOperationState.KEY_CONSUMED,
+                    "op-grant" to OpenOperationState.PRIZE_SELECTED,
+                    "op-free" to OpenOperationState.FAILED,
+                ),
+                storage.listRecentOpenOperations(10).associate { it.operationId to it.state },
+            )
+            assertEquals(1, storage.getVirtualKeys(playerId, "rare"))
+        }
+    }
+
+    @Test
+    fun `the open history lists an opening once its delivery ended and max pulls count it from its selection`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.logOpen(playerId, "rare", "older", "Older", KeyType.Virtual)
+            storage.recordOpenOperation(receiptCreate("op-1", "req-1", playerId, "rare"), debitVirtualKeys = false)
+            storage.advanceOpenOperation(
+                "op-1",
+                setOf(OpenOperationState.KEY_CONSUMED),
+                OpenTransition(
+                    OpenOperationState.PRIZE_SELECTED,
+                    "prize selected",
+                    prizeId = "won",
+                    openLog = OpenLogEntry("won", "Won", KeyType.Virtual),
+                ),
+            )
+            suspend fun listed() = listOf(
+                storage.listOpenHistory(playerId, 10).map { it.prizeId },
+                listOfNotNull(storage.getLatestOpen("rare")?.prizeId),
+                listOfNotNull(storage.getLatestOpen(playerId, "rare")?.prizeId),
+                storage.listRecentWinners("rare", 10).map { it.prizeId },
+            )
+
+            val whileDelivering = listed()
+            val countedWhileDelivering = storage.countOpens(playerId, "rare")
+            storage.advanceOpenOperation(
+                "op-1",
+                setOf(OpenOperationState.PRIZE_SELECTED),
+                OpenTransition(OpenOperationState.RECOVERABLE, "kept pending"),
+            )
+            val delivered = listed()
+
+            assertEquals(List(4) { listOf("older") }, whileDelivering)
+            assertEquals(2, countedWhileDelivering)
+            assertEquals(2, storage.countTotalOpens(playerId))
+            assertEquals(2, storage.countTotalOpens("rare"))
+            assertEquals(listOf(listOf("won", "older"), listOf("won"), listOf("won"), listOf("won", "older")), delivered)
+        }
+    }
+
+    @Test
+    fun `a receipt write whose commit fails is read back on SQLite and left to startup recovery on a database server`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { }
+        val faulty = database.faultyDataSource()
+        val storage = TaffyStorage(
+            storagePlugin(dataPath),
+            ErrorReports(),
+            database.settings,
+            open = { plugin, errors, _, clock ->
+                java.util.concurrent.CompletableFuture.completedFuture(Storage.over(plugin, errors, database.dialect, faulty, "", clock))
+            },
+        )
+        try {
+            storage.initialize()
+            storage.recordOpenOperation(receiptCreate("op-1", "req-1", playerId, "rare", keysDebited = 2), debitVirtualKeys = false)
+            val refund = OpenTransition(OpenOperationState.FAILED, "key refunded", creditVirtualKeys = 2)
+
+            faulty.faults().failCommit(1, false, false)
+            val notWritten = runCatching { storage.advanceOpenOperation("op-1", setOf(OpenOperationState.KEY_CONSUMED), refund) }
+                .exceptionOrNull()
+            faulty.faults().failCommit(1, true, false)
+            val written = runCatching { storage.advanceOpenOperation("op-1", setOf(OpenOperationState.KEY_CONSUMED), refund) }
+
+            if (database.dialect == Dialect.SQLITE) {
+                assertTrue(notWritten is IllegalStateException && notWritten !is OpenOperationMovedException) {
+                    notWritten?.stackTraceToString().orEmpty()
+                }
+                assertEquals(OpenOperationState.FAILED, written.getOrThrow().state)
+            } else {
+                assertTrue(notWritten is OpenOperationUnknownException) { notWritten?.stackTraceToString().orEmpty() }
+                assertTrue(written.exceptionOrNull() is OpenOperationUnknownException) { written.toString() }
+            }
+            assertEquals(OpenOperationState.FAILED, storage.findOpenOperationByRequest("req-1", playerId, "rare")!!.state)
+            assertEquals(2, storage.getVirtualKeys(playerId, "rare"))
+        } finally {
+            storage.shutdown()
+        }
+    }
+
+    @Test
+    fun `a read back that fails leaves the receipt write unknown`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { }
+        val faulty = database.faultyDataSource()
+        val storage = TaffyStorage(
+            storagePlugin(dataPath),
+            ErrorReports(),
+            database.settings,
+            readsBackUnknownCommits = true,
+            open = { plugin, errors, _, clock ->
+                java.util.concurrent.CompletableFuture.completedFuture(Storage.over(plugin, errors, database.dialect, faulty, "", clock))
+            },
+        )
+        try {
+            storage.initialize()
+            storage.recordOpenOperation(receiptCreate("op-1", "req-1", playerId, "rare"), debitVirtualKeys = false)
+
+            faulty.faults().failCommit(1, true, true)
+            val failure = runCatching {
+                storage.advanceOpenOperation(
+                    "op-1",
+                    setOf(OpenOperationState.KEY_CONSUMED),
+                    OpenTransition(OpenOperationState.FAILED, "key refunded", creditVirtualKeys = 1),
+                )
+            }.exceptionOrNull()
+
+            assertTrue(failure is OpenOperationUnknownException) { failure?.stackTraceToString().orEmpty() }
+            assertEquals(1, storage.getVirtualKeys(playerId, "rare"))
+        } finally {
+            storage.shutdown()
+        }
     }
 
     @Test

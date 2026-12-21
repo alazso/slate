@@ -106,6 +106,11 @@ object MessageKeys {
     const val AUDIT_EMPTY = "messages.chat.audit.empty"
     const val AUDIT_HEADER = "messages.chat.audit.header"
     const val AUDIT_ROW = "messages.chat.audit.row"
+    const val AUDIT_UNKNOWN_EMPTY = "messages.chat.audit.unknown_empty"
+    const val AUDIT_UNKNOWN_HEADER = "messages.chat.audit.unknown_header"
+    const val AUDIT_UNKNOWN_ROW = "messages.chat.audit.unknown_row"
+    const val AUDIT_UNKNOWN_CLAIM_ROW = "messages.chat.audit.unknown_claim_row"
+    const val AUDIT_HELD_CLAIM_ROW = "messages.chat.audit.held_claim_row"
 
     const val HEALTH_SUMMARY = "messages.chat.health.summary"
     const val VERSION = "messages.chat.version.value"

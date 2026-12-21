@@ -108,8 +108,12 @@ abstract class TakeoverSuite {
         withStorage { }
 
         val after = database.rows()
-        assertEquals(before - VERSION_TABLE - OPERATIONS - PENDING, after - versionTable - BASELINE_TABLE - OPERATIONS - PENDING)
-        assertEquals(before.getValue(PENDING).map { it + "NULL" + "NULL" + "NULL" + "NULL" }, after.getValue(PENDING))
+        assertEquals(
+            before - VERSION_TABLE - OPERATIONS - PENDING - OPEN_LOG,
+            after - versionTable - BASELINE_TABLE - OPERATIONS - PENDING - OPEN_LOG,
+        )
+        assertEquals(before.getValue(PENDING).map { it + List(PENDING_COLUMNS) { "NULL" } }, after.getValue(PENDING))
+        assertEquals(before.getValue(OPEN_LOG).map { it + "NULL" }.sortedBy { it.toString() }, after.getValue(OPEN_LOG))
         val receipts = before.getValue(OPERATIONS).map { row ->
             val requestId = row[REQUEST_ID].takeUnless { it == "NULL" } ?: "legacy:${row[0]}"
             row.take(REQUEST_ID) + requestId + row.drop(REQUEST_ID + 1) + List(RECEIPT_COLUMNS) { "NULL" }
@@ -245,8 +249,14 @@ abstract class TakeoverSuite {
         /** The column of the request id in the rows of [OPERATIONS]. */
         const val REQUEST_ID = 1
 
-        /** The number of columns migration 8 adds to [OPERATIONS]. */
-        const val RECEIPT_COLUMNS = 12
+        /** The number of columns migrations 8 and 12 add to [OPERATIONS]. */
+        const val RECEIPT_COLUMNS = 14
+
+        /** The columns migrations 9 to 12 add to `pending_prizes`, NULL on a row of Slate 0.6.0. */
+        const val PENDING_COLUMNS = 8
+
+        /** The open history, to which migration 12 adds the column `operation_id`, NULL on every row it finds. */
+        const val OPEN_LOG = "open_log"
 
         /**
          * The pending prizes, to which migration 9 adds the column `remaining` and migration 10 the column `snapshot`,

@@ -17,6 +17,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -31,6 +32,7 @@ import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Redaction
 import so.alaz.taffy.storage.Baseline
+import so.alaz.taffy.storage.CommitUnknownException
 import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.Migration
 import so.alaz.taffy.storage.MoneyColumn
@@ -67,6 +69,11 @@ import so.alaz.taffy.storage.TxWork
  * with one conditional or relative statement or an upsert, and no row count is read where MySQL and MariaDB count 0
  * for a row written with the values it already has.
  *
+ * [open] starts the storage of [initialize] and of a [restore]; it is [Storage.start] with [MIGRATIONS] and [BASELINE]
+ * unless a test passes another. When [readsBackUnknownCommits] is true, a receipt write whose commit fails with
+ * [CommitUnknownException] is read back through [Storage.async], as [advanceOpenOperation] describes; it is true on
+ * SQLite, where that read runs behind the write on the one writer connection, unless a test passes another value.
+ *
  * Thread-safe. [shutdown] must not be called on a database thread of [Storage].
  */
 class TaffyStorage(
@@ -74,6 +81,10 @@ class TaffyStorage(
     private val errors: ErrorReports,
     private val settings: StorageSettings,
     private val clock: Clock = Clock.systemUTC(),
+    private val readsBackUnknownCommits: Boolean = settings.dialect() == Dialect.SQLITE,
+    private val open: (Plugin, ErrorReports, StorageSettings, Clock) -> CompletableFuture<Storage> = { owner, reports, start, time ->
+        Storage.start(owner, reports, start, MIGRATIONS, BASELINE, time)
+    },
 ) : StorageService {
     @Volatile
     private var starting: CompletableFuture<Storage>? = null
@@ -123,7 +134,7 @@ class TaffyStorage(
         get() = writesHeld != null
 
     override suspend fun initialize() {
-        val start = Storage.start(plugin, errors, settings, MIGRATIONS, BASELINE, clock)
+        val start = open(plugin, errors, settings, clock)
         starting = start
         opened(start.await())
     }
@@ -293,11 +304,8 @@ class TaffyStorage(
 
     override suspend fun logOpen(uuid: UUID, crateId: String, prizeId: String, prizeName: String, keyType: KeyType) {
         write { tx ->
-            tx.update(
-                "INSERT INTO open_log (uuid, crate_id, prize_id, prize_name, key_type, opened_at) " +
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-            ) {
-                it.uuid(uuid).text(crateId).text(prizeId).text(prizeName).text(keyType.serialized).time(tx.now())
+            tx.update(INSERT_OPEN_LOG) {
+                it.uuid(uuid).text(crateId).text(prizeId).text(prizeName).text(keyType.serialized).time(tx.now()).text(null)
             }
         }
     }
@@ -327,38 +335,58 @@ class TaffyStorage(
 
     override suspend fun getPendingPrizes(uuid: UUID): List<PendingPrize> = read { tx ->
         tx.query(
-            "SELECT id, crate_id, prize_id, created_at, remaining, snapshot, operation_id, outcome_unknown " +
-                "FROM pending_prizes WHERE uuid = ? ORDER BY created_at, id",
+            "SELECT $PENDING_COLUMNS FROM pending_prizes WHERE uuid = ? AND claim_id IS NULL ORDER BY created_at, id",
             { it.uuid(uuid) },
-            {
-                PendingPrize(
-                    crateId = it.string("crate_id"),
-                    prizeId = it.string("prize_id"),
-                    createdAt = it.instant("created_at"),
-                    remaining = PendingJson.read(it.text("remaining")),
-                    snapshot = SnapshotJson.read(it.text("snapshot")),
-                    operationId = it.text("operation_id"),
-                    outcomeUnknown = it.bool("outcome_unknown") ?: false,
-                    id = it.long("id"),
-                )
-            },
+            { it.toPendingPrize() },
         )
     }
 
-    override suspend fun takePendingPrizes(uuid: UUID, ids: Collection<Long>) {
+    override suspend fun takePendingPrizes(uuid: UUID, ids: Collection<Long>, claimId: String, serverId: String) {
         if (ids.isEmpty()) return
         write { tx ->
-            // Rows are deleted in ascending id order, so two takes that share rows lock them in the same order.
+            // Rows are taken in ascending id order, so two takes that share rows lock them in the same order.
             for (id in ids.toSortedSet()) {
-                val removed = tx.update("DELETE FROM pending_prizes WHERE id = ? AND uuid = ?") { it.integer(id).uuid(uuid) }
-                if (removed != 1) throw PendingPrizeTakenException(id)
+                val taken = tx.update(
+                    "UPDATE pending_prizes SET claim_id = ?, claim_server = ?, claimed_at = ? " +
+                        "WHERE id = ? AND uuid = ? AND claim_id IS NULL",
+                ) { it.text(claimId).text(serverId).time(tx.now()).integer(id).uuid(uuid) }
+                if (taken != 1) throw PendingPrizeTakenException(id)
             }
         }
     }
 
-    override suspend fun settleClaim(uuid: UUID, kept: List<PendingPrize>, closed: List<ClosedOperation>) {
-        if (kept.isEmpty() && closed.isEmpty()) return
+    override suspend fun startPendingClaim(uuid: UUID, claimId: String, owed: PendingPrize, part: ClaimPart) {
         write { tx ->
+            val holder = tx.queryOne(
+                "SELECT claim_id FROM pending_prizes WHERE id = ? AND uuid = ?" + tx.dialect().forUpdate(),
+                { it.integer(owed.id).uuid(uuid) },
+                { it.text("claim_id").orEmpty() },
+            ).orElse(null)
+            if (holder != claimId) throw PendingPrizeTakenException(owed.id)
+            tx.update(
+                "UPDATE pending_prizes SET claim_part = ?, remaining = ?, snapshot = ?, outcome_unknown = ? WHERE id = ?",
+            ) {
+                it.text(part.name).text(PendingJson.write(owed.remaining)).text(SnapshotJson.write(owed.snapshot))
+                    .bool(owed.outcomeUnknown).integer(owed.id)
+            }
+        }
+    }
+
+    override suspend fun settleClaim(
+        uuid: UUID,
+        claimId: String,
+        taken: Collection<Long>,
+        kept: List<PendingPrize>,
+        closed: List<ClosedOperation>,
+    ) {
+        if (taken.isEmpty() && kept.isEmpty() && closed.isEmpty()) return
+        write { tx ->
+            for (id in taken.toSortedSet()) {
+                val removed = tx.update("DELETE FROM pending_prizes WHERE id = ? AND uuid = ? AND claim_id = ?") {
+                    it.integer(id).uuid(uuid).text(claimId)
+                }
+                if (removed != 1) throw PendingPrizeTakenException(id)
+            }
             for (entry in kept) {
                 tx.update(INSERT_PENDING) {
                     it.uuid(uuid).text(entry.crateId).text(entry.prizeId).time(entry.createdAt)
@@ -368,7 +396,7 @@ class TaffyStorage(
             }
             for (operation in closed) {
                 val steps = tx.queryOne(
-                    "SELECT delivery_steps FROM open_operations WHERE operation_id = ?",
+                    "SELECT delivery_steps FROM open_operations WHERE operation_id = ?" + tx.dialect().forUpdate(),
                     { it.text(operation.operationId) },
                     { ReceiptJson.steps(it.text("delivery_steps")) },
                 ).orElse(null) ?: continue
@@ -393,6 +421,85 @@ class TaffyStorage(
                 }
             }
         }
+    }
+
+    override suspend fun recoverPendingClaims(serverId: String, runningPrefix: String): List<RecoveredClaim> = write { tx ->
+        val held = tx.query(
+            "SELECT uuid, claim_id, claim_part, $PENDING_COLUMNS FROM pending_prizes " +
+                "WHERE claim_server = ? AND claim_id IS NOT NULL AND claim_id <> ? ORDER BY id" + tx.dialect().forUpdate(),
+            { it.text(serverId).text(UNKNOWN_CLAIM) },
+            { row ->
+                HeldClaim(
+                    row.playerId("uuid"),
+                    row.text("claim_id").orEmpty(),
+                    row.text("claim_part"),
+                    row.toPendingPrize(),
+                )
+            },
+        ).filterNot { it.claimId.startsWith(runningPrefix) }
+        held.flatMap { claim ->
+            val prize = claim.prize
+            if (claim.part == null) {
+                tx.update("UPDATE pending_prizes SET claim_id = NULL, claim_server = NULL, claimed_at = NULL WHERE id = ?") {
+                    it.integer(prize.id)
+                }
+                prize.operationId?.let { recoveryStep(tx, it, CLAIM_RELEASED_STEP) }
+                return@flatMap listOf(RecoveredClaim(claim.uuid, prize, unknown = false))
+            }
+            val split = ClaimPart.entries.firstOrNull { it.name == claim.part }?.let { prize.splitAt(it) }
+            val started = split?.first ?: prize
+            val rest = split?.second?.takeUnless { it.owesNothing() }
+            tx.update("UPDATE pending_prizes SET claim_id = ?, claim_part = NULL, remaining = ?, snapshot = ? WHERE id = ?") {
+                it.text(UNKNOWN_CLAIM).text(PendingJson.write(started.remaining)).text(SnapshotJson.write(started.snapshot))
+                    .integer(prize.id)
+            }
+            rest?.let { owed ->
+                tx.update(INSERT_PENDING) {
+                    it.uuid(claim.uuid).text(owed.crateId).text(owed.prizeId).time(owed.createdAt)
+                        .text(PendingJson.write(owed.remaining)).text(SnapshotJson.write(owed.snapshot))
+                        .text(owed.operationId).bool(owed.outcomeUnknown)
+                }
+            }
+            prize.operationId?.let { operationId ->
+                recoveryStep(tx, operationId, CLAIM_UNKNOWN_STEP)
+                if (rest != null) recoveryStep(tx, operationId, CLAIM_REST_RELEASED_STEP)
+            }
+            listOfNotNull(
+                RecoveredClaim(claim.uuid, started, unknown = true),
+                rest?.let { RecoveredClaim(claim.uuid, it.copy(id = 0), unknown = false) },
+            )
+        }
+    }
+
+    /** Adds the step [message] of startup recovery to the receipt [operationId] of a pending prize. */
+    private fun recoveryStep(tx: Tx, operationId: String, message: String) {
+        tx.update(INSERT_STEP) {
+            it.text(operationId).text(OpenOperationState.RECOVERABLE.name).text(message).time(tx.now())
+        }
+    }
+
+    /** A pending prize row the claim [claimId] of [uuid] holds, with the part [part] it started last, if any. */
+    private data class HeldClaim(val uuid: UUID, val claimId: String, val part: String?, val prize: PendingPrize)
+
+    override suspend fun listUnknownClaims(limit: Int, staleBefore: Instant?): List<RecoveredClaim> = read { tx ->
+        val stale = if (staleBefore == null) "" else " OR (claim_id IS NOT NULL AND claimed_at < ?)"
+        tx.query(
+            "SELECT uuid, claim_id, claim_server, $PENDING_COLUMNS FROM pending_prizes WHERE claim_id = ?$stale " +
+                "ORDER BY created_at DESC, id DESC LIMIT ?",
+            { params ->
+                val bound = params.text(UNKNOWN_CLAIM)
+                (staleBefore?.let { bound.time(it) } ?: bound).intValue(limit.coerceIn(1, 500))
+            },
+            { row ->
+                val unknown = row.text("claim_id") == UNKNOWN_CLAIM
+                RecoveredClaim(
+                    row.playerId("uuid"),
+                    row.toPendingPrize(),
+                    unknown = unknown,
+                    heldBy = if (unknown) null else row.text("claim_server"),
+                )
+            },
+        )
     }
 
     override suspend fun getCooldown(uuid: UUID, crateId: String): Instant? = read { tx ->
@@ -422,13 +529,20 @@ class TaffyStorage(
         }
     }
 
+    /**
+     * When the commit fails and whether it was written is not known, SQLite reads the receipt back behind it on the
+     * writer connection and returns it when it is stored; otherwise the write failed and its failure is thrown.
+     *
+     * @throws OpenOperationUnknownException on MySQL, MariaDB and PostgreSQL when whether the commit was written is not
+     *     known
+     */
     override suspend fun recordOpenOperation(create: OpenOperationCreate, debitVirtualKeys: Boolean): OpenOperation? =
-        write { tx ->
+        writeReceipt(create.operationId, { it }) { tx ->
             if (debitVirtualKeys && create.keysDebited > 0) {
                 val debited = tx.update(CONSUME_VIRTUAL_KEYS) {
                     it.intValue(create.keysDebited).uuid(create.uuid).text(create.crateId).intValue(create.keysDebited)
                 }
-                if (debited == 0) return@write null
+                if (debited == 0) return@writeReceipt null
             }
             val now = Instant.ofEpochMilli(tx.now().toEpochMilli())
             val reservations = ReceiptJson.reservations(create.limitReservations)
@@ -437,7 +551,7 @@ class TaffyStorage(
                     .text(create.keyType.serialized).text(create.state.name).text(null).text(create.errorMessage)
                     .time(now).time(now)
                     .text(create.playerName).text(create.contentHash).intValue(create.selectorVersion)
-                    .intValue(create.keysDebited).money(BigDecimal.ZERO).text(reservations)
+                    .intValue(create.keysDebited).money(BigDecimal.ZERO).text(reservations).text(create.serverId)
             }
             tx.update(INSERT_STEP) { it.text(create.operationId).text(create.state.name).text(create.step).time(now) }
             OpenOperation(
@@ -457,6 +571,7 @@ class TaffyStorage(
                 keysDebited = create.keysDebited,
                 amountCharged = BigDecimal.ZERO.setScale(MoneyColumn.SCALE),
                 limitReservations = create.limitReservations,
+                serverId = create.serverId,
             )
         }
 
@@ -491,13 +606,124 @@ class TaffyStorage(
         tx.update(UPDATE_RECEIPT) {
             it.money(update.amountCharged).intValue(update.pityBefore).intValue(update.pityAfter)
                 .text(update.rollValue?.toString()).integer(update.rollSeed).text(update.effectiveChance?.toString())
-                .text(update.deliverySteps?.let(ReceiptJson::steps)).time(tx.now()).text(operationId)
+                .text(update.deliverySteps?.let(ReceiptJson::steps)).text(SnapshotJson.write(update.prizeSnapshot))
+                .time(tx.now()).text(operationId)
         }
         tx.queryOne(
             "SELECT $OPERATION_COLUMNS FROM open_operations WHERE operation_id = ?",
             { it.text(operationId) },
             { it.toOpenOperation() },
         ).orElseThrow { NoSuchElementException("no open operation $operationId") }
+    }
+
+    override suspend fun advanceOpenOperation(
+        operationId: String,
+        from: Set<OpenOperationState>,
+        transition: OpenTransition,
+    ): OpenOperation {
+        val statuses = transition.stepStatuses
+        val written = { stored: OpenOperation ->
+            if (statuses.isEmpty()) {
+                stored.state == transition.to &&
+                    (transition.update.deliverySteps == null || stored.deliverySteps == transition.update.deliverySteps)
+            } else {
+                stored.state in setOf(transition.to, OpenOperationState.DELIVERED) &&
+                    statuses.all { (position, status) -> stored.deliverySteps.getOrNull(position)?.status == status }
+            }
+        }
+        return writeReceipt(operationId, { stored -> stored.takeIf(written) }) { tx ->
+            val current = selectOperation(tx, operationId, lock = true)
+            if (current == null || current.state !in from) {
+                throw OpenOperationMovedException(operationId, from, current?.state)
+            }
+            transition.unchangedFrom?.let { read ->
+                val sameCharge = when {
+                    read.amountCharged == null || current.amountCharged == null -> read.amountCharged == current.amountCharged
+                    else -> read.amountCharged.compareTo(current.amountCharged) == 0
+                }
+                if (read.deliverySteps != current.deliverySteps || !sameCharge) {
+                    throw OpenOperationMovedException(operationId, from, current.state, changed = true)
+                }
+            }
+            val update = transition.update
+            val steps = if (statuses.isEmpty()) {
+                update.deliverySteps
+            } else {
+                current.deliverySteps.mapIndexed { position, step -> statuses[position]?.let { step.copy(status = it) } ?: step }
+            }
+            val state = if (statuses.isNotEmpty() && steps.orEmpty().all { it.status == DeliveryStepStatus.CONFIRMED }) {
+                OpenOperationState.DELIVERED
+            } else {
+                transition.to
+            }
+            tx.update(ADVANCE_OPERATION) {
+                it.text(state.name).text(transition.prizeId).text(transition.errorMessage)
+                    .money(update.amountCharged).intValue(update.pityBefore).intValue(update.pityAfter)
+                    .text(update.rollValue?.toString()).integer(update.rollSeed).text(update.effectiveChance?.toString())
+                    .text(steps?.let(ReceiptJson::steps)).text(SnapshotJson.write(update.prizeSnapshot))
+                    .time(tx.now()).text(operationId)
+            }
+            if (transition.creditVirtualKeys > 0) {
+                tx.update(tx.dialect().insertOrIgnore("virtual_keys", VIRTUAL_KEY_COLUMNS, PLAYER_CRATE)) {
+                    it.uuid(current.uuid).text(current.crateId).intValue(0)
+                }
+                tx.update(ADD_VIRTUAL_KEYS) {
+                    val delta = transition.creditVirtualKeys.toLong()
+                    it.integer(delta).integer(delta).integer(delta).uuid(current.uuid).text(current.crateId)
+                }
+            }
+            transition.openLog?.let { entry ->
+                tx.update(INSERT_OPEN_LOG) {
+                    it.uuid(current.uuid).text(current.crateId).text(entry.prizeId).text(entry.prizeName)
+                        .text(entry.keyType.serialized).time(tx.now()).text(operationId)
+                }
+            }
+            transition.pending?.let { snapshot ->
+                tx.update(INSERT_PENDING) {
+                    it.uuid(current.uuid).text(current.crateId).text(transition.prizeId ?: current.prizeId.orEmpty())
+                        .time(tx.now()).text(null).text(SnapshotJson.write(snapshot)).text(operationId).bool(false)
+                }
+            }
+            transition.step?.let { step ->
+                tx.update(INSERT_STEP) { it.text(operationId).text(state.name).text(step).time(tx.now()) }
+            }
+            checkNotNull(selectOperation(tx, operationId, lock = false))
+        }
+    }
+
+    override suspend fun listOpenOperations(
+        states: Set<OpenOperationState>,
+        before: Instant,
+        serverId: String,
+    ): List<OpenOperation> {
+        if (states.isEmpty()) return emptyList()
+        val marks = states.joinToString(", ") { "?" }
+        return read { tx ->
+            tx.query(
+                "SELECT $OPERATION_COLUMNS FROM open_operations WHERE state IN ($marks) AND updated_at < ? " +
+                    "AND server_id = ? ORDER BY updated_at, operation_id",
+                { params ->
+                    states.fold(params) { bound, state -> bound.text(state.name) }.time(before).text(serverId)
+                },
+                { it.toOpenOperation() },
+            )
+        }
+    }
+
+    override suspend fun listUnknownOpenOperations(limit: Int, staleBefore: Instant?): List<OpenOperation> = read { tx ->
+        val unfinished = OpenOperationState.UNFINISHED.joinToString(", ") { "?" }
+        val stale = if (staleBefore == null) "" else " OR updated_at < ?"
+        tx.query(
+            "SELECT $OPERATION_COLUMNS FROM open_operations WHERE state = ? OR (state <> ? AND delivery_steps LIKE ?) " +
+                "OR (state IN ($unfinished) AND (server_id IS NULL$stale)) ORDER BY updated_at DESC LIMIT ?",
+            { params ->
+                val bound = params.text(OpenOperationState.UNKNOWN.name).text(OpenOperationState.PRIZE_SELECTED.name)
+                    .text(ATTEMPTED_STEP_PATTERN)
+                val states = OpenOperationState.UNFINISHED.fold(bound) { next, state -> next.text(state.name) }
+                (staleBefore?.let { states.time(it) } ?: states).intValue(limit.coerceIn(1, 500))
+            },
+            { it.toOpenOperation() },
+        )
     }
 
     override suspend fun appendOpenOperationStep(operationId: String, state: OpenOperationState, message: String?) {
@@ -516,25 +742,26 @@ class TaffyStorage(
 
     override suspend fun listOpenHistory(uuid: UUID, limit: Int): List<OpenHistoryEntry> = read { tx ->
         tx.query(
-            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE uuid = ? ORDER BY opened_at DESC, id DESC LIMIT ?",
-            { it.uuid(uuid).intValue(limit.coerceIn(1, 200)) },
+            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE uuid = ? AND $DELIVERY_ENDED ORDER BY opened_at DESC, id DESC LIMIT ?",
+            { it.uuid(uuid).text(SELECTED).intValue(limit.coerceIn(1, 200)) },
             { it.toOpenHistoryEntry() },
         )
     }
 
     override suspend fun getLatestOpen(crateId: String): GlobalOpenHistoryEntry? = read { tx ->
         tx.queryOne(
-            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE crate_id = ? ORDER BY opened_at DESC, id DESC LIMIT 1",
-            { it.text(crateId) },
+            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE crate_id = ? AND $DELIVERY_ENDED " +
+                "ORDER BY opened_at DESC, id DESC LIMIT 1",
+            { it.text(crateId).text(SELECTED) },
             { it.toGlobalOpenHistoryEntry() },
         ).orElse(null)
     }
 
     override suspend fun getLatestOpen(uuid: UUID, crateId: String): OpenHistoryEntry? = read { tx ->
         tx.queryOne(
-            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE uuid = ? AND crate_id = ? " +
+            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE uuid = ? AND crate_id = ? AND $DELIVERY_ENDED " +
                 "ORDER BY opened_at DESC, id DESC LIMIT 1",
-            { it.uuid(uuid).text(crateId) },
+            { it.uuid(uuid).text(crateId).text(SELECTED) },
             { it.toOpenHistoryEntry() },
         ).orElse(null)
     }
@@ -549,8 +776,9 @@ class TaffyStorage(
 
     override suspend fun listRecentWinners(crateId: String, limit: Int): List<GlobalOpenHistoryEntry> = read { tx ->
         tx.query(
-            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE crate_id = ? ORDER BY opened_at DESC, id DESC LIMIT ?",
-            { it.text(crateId).intValue(limit.coerceIn(1, 100)) },
+            "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE crate_id = ? AND $DELIVERY_ENDED " +
+                "ORDER BY opened_at DESC, id DESC LIMIT ?",
+            { it.text(crateId).text(SELECTED).intValue(limit.coerceIn(1, 100)) },
             { it.toGlobalOpenHistoryEntry() },
         )
     }
@@ -589,6 +817,39 @@ class TaffyStorage(
     }
 
     private suspend fun <T> read(work: (Tx) -> T): T = onStorage({ readsHeld }) { it.read(TxWork { work(it) }) }
+
+    /**
+     * Runs [work], a write of the receipt [operationId], through [write]. When its commit fails with
+     * [CommitUnknownException] and [readsBackUnknownCommits] is true, the receipt is read back through [Storage.async],
+     * which on SQLite runs behind the write on the one writer connection: [applied] gives the result of a write that
+     * was stored from the receipt read, or null when it was not, and the write then fails with the commit failure as
+     * its cause. When [readsBackUnknownCommits] is false, or the read back fails, it fails with
+     * [OpenOperationUnknownException].
+     */
+    private suspend fun <T : Any?> writeReceipt(
+        operationId: String,
+        applied: (OpenOperation) -> T?,
+        work: (Tx) -> T,
+    ): T = try {
+        write(work)
+    } catch (unknown: CommitUnknownException) {
+        if (!readsBackUnknownCommits) throw OpenOperationUnknownException(operationId, unknown)
+        val stored = try {
+            write { tx -> selectOperation(tx, operationId, lock = false) }
+        } catch (unread: Exception) {
+            if (unread is CancellationException) throw unread
+            unknown.addSuppressed(unread)
+            throw OpenOperationUnknownException(operationId, unknown)
+        }
+        stored?.let(applied)
+            ?: throw IllegalStateException("The write of open operation $operationId was read back and not stored", unknown)
+    }
+
+    private fun selectOperation(tx: Tx, operationId: String, lock: Boolean): OpenOperation? = tx.queryOne(
+        "SELECT $OPERATION_COLUMNS FROM open_operations WHERE operation_id = ?" + if (lock) tx.dialect().forUpdate() else "",
+        { it.text(operationId) },
+        { it.toOpenOperation() },
+    ).orElse(null)
 
     private suspend fun <T> write(work: (Tx) -> T): T =
         withContext(NonCancellable) { onStorage({ writesHeld }) { it.async(TxWork { work(it) }) } }
@@ -686,7 +947,7 @@ class TaffyStorage(
     /** Starts storage after a restore closed it. Returns what the start failed with, or null once storage runs. */
     private suspend fun startAgain(): Throwable? {
         if (closed) return IllegalStateException("Slate disabled during the restore, before storage started again")
-        val start = Storage.start(plugin, errors, settings, MIGRATIONS, BASELINE, clock)
+        val start = open(plugin, errors, settings, clock)
         driverRead = null
         starting = start
         return try {
@@ -799,6 +1060,19 @@ class TaffyStorage(
         rollSeed = integer("roll_seed"),
         effectiveChance = text("effective_chance")?.toDouble(),
         deliverySteps = ReceiptJson.steps(text("delivery_steps")),
+        prizeSnapshot = SnapshotJson.read(text("prize_snapshot")),
+        serverId = text("server_id"),
+    )
+
+    private fun Row.toPendingPrize() = PendingPrize(
+        crateId = string("crate_id"),
+        prizeId = string("prize_id"),
+        createdAt = instant("created_at"),
+        remaining = PendingJson.read(text("remaining")),
+        snapshot = SnapshotJson.read(text("snapshot")),
+        operationId = text("operation_id"),
+        outcomeUnknown = bool("outcome_unknown") ?: false,
+        id = long("id"),
     )
 
     private fun Row.toOpenHistoryEntry() = OpenHistoryEntry(
@@ -851,6 +1125,7 @@ class TaffyStorage(
             Migration(9, "pending_parts"),
             Migration(10, "pending_snapshots"),
             Migration(11, "pending_operations"),
+            Migration(12, "open_recovery"),
         )
 
         /**
@@ -954,19 +1229,71 @@ class TaffyStorage(
         private const val OPERATION_COLUMNS =
             "operation_id, request_id, uuid, crate_id, key_type, state, prize_id, error_message, created_at, updated_at, " +
                 "player_name, content_hash, selector_version, keys_debited, amount_charged, pity_before, pity_after, " +
-                "limit_reservations, roll_value, roll_seed, effective_chance, delivery_steps"
+                "limit_reservations, roll_value, roll_seed, effective_chance, delivery_steps, prize_snapshot, server_id"
 
         private const val INSERT_OPERATION =
             "INSERT INTO open_operations (operation_id, request_id, uuid, crate_id, key_type, state, prize_id, " +
                 "error_message, created_at, updated_at, player_name, content_hash, selector_version, keys_debited, " +
-                "amount_charged, limit_reservations) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "amount_charged, limit_reservations, server_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
         private const val UPDATE_RECEIPT =
             "UPDATE open_operations SET amount_charged = COALESCE(?, amount_charged), " +
                 "pity_before = COALESCE(?, pity_before), pity_after = COALESCE(?, pity_after), " +
                 "roll_value = COALESCE(?, roll_value), roll_seed = COALESCE(?, roll_seed), " +
                 "effective_chance = COALESCE(?, effective_chance), delivery_steps = COALESCE(?, delivery_steps), " +
-                "updated_at = ? WHERE operation_id = ?"
+                "prize_snapshot = COALESCE(?, prize_snapshot), updated_at = ? WHERE operation_id = ?"
+
+        /** Sets the state of a receipt and each field of a transition that is not null. */
+        private const val ADVANCE_OPERATION =
+            "UPDATE open_operations SET state = ?, prize_id = COALESCE(?, prize_id), " +
+                "error_message = COALESCE(?, error_message), amount_charged = COALESCE(?, amount_charged), " +
+                "pity_before = COALESCE(?, pity_before), pity_after = COALESCE(?, pity_after), " +
+                "roll_value = COALESCE(?, roll_value), roll_seed = COALESCE(?, roll_seed), " +
+                "effective_chance = COALESCE(?, effective_chance), delivery_steps = COALESCE(?, delivery_steps), " +
+                "prize_snapshot = COALESCE(?, prize_snapshot), updated_at = ? WHERE operation_id = ?"
+
+        private const val INSERT_OPEN_LOG =
+            "INSERT INTO open_log (uuid, crate_id, prize_id, prize_name, key_type, opened_at, operation_id) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?)"
+
+        /**
+         * True on a row of `open_log` whose receipt is not in the state bound to its parameter, [SELECTED]: a row that
+         * names no receipt, or whose receipt is no longer stored, counts as ended.
+         */
+        private const val DELIVERY_ENDED =
+            "NOT EXISTS (SELECT 1 FROM open_operations WHERE open_operations.operation_id = open_log.operation_id " +
+                "AND open_operations.state = ?)"
+
+        /** The state of a receipt whose opening has not ended its delivery. */
+        private val SELECTED = OpenOperationState.PRIZE_SELECTED.name
+
+        /** What `delivery_steps` holds when a step of the receipt is [DeliveryStepStatus.ATTEMPTED]. */
+        private const val ATTEMPTED_STEP_PATTERN = "%\"status\":\"ATTEMPTED\"%"
+
+        private const val PENDING_COLUMNS =
+            "id, crate_id, prize_id, created_at, remaining, snapshot, operation_id, outcome_unknown"
+
+        /** The claim id of the part of a pending prize whose claim stopped while giving that part. */
+        const val UNKNOWN_CLAIM = "unknown"
+
+        /**
+         * The step startup recovery adds to the receipt of a pending prize whose claim stopped while giving a part of it.
+         */
+        const val CLAIM_UNKNOWN_STEP =
+            "$RECOVERED_STEP_PREFIX claim stopped while giving part of the pending prize, outcome of that part unknown"
+
+        /**
+         * The step startup recovery adds to the receipt of a pending prize whose claim stopped before it started giving
+         * the pending prize, which can be claimed again.
+         */
+        const val CLAIM_RELEASED_STEP = "$RECOVERED_STEP_PREFIX claim stopped before giving the pending prize, given back to claim"
+
+        /**
+         * The step startup recovery adds to the receipt of a pending prize whose claim stopped while giving a part of
+         * it, when the rest of it is stored again as a pending prize that can be claimed.
+         */
+        const val CLAIM_REST_RELEASED_STEP =
+            "$RECOVERED_STEP_PREFIX rest of the pending prize after the part of unknown outcome given back to claim"
 
         private const val OPEN_LOG_COLUMNS = "uuid, crate_id, prize_id, prize_name, key_type, opened_at"
 
