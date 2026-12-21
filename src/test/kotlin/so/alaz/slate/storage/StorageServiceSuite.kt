@@ -1206,6 +1206,118 @@ abstract class StorageServiceSuite {
     }
 
     @Test
+    fun `a batch of key deliveries records each once in one transaction and credits only those it recorded`() = runTest {
+        val players = List(GIVE_ALL_PLAYERS) { UUID.randomUUID() }
+        val deliveries = players.map { KeyDelivery("tbx-all", it, "alpha", 2, KeyType.Virtual) }
+        withStorage { storage ->
+            storage.setVirtualKeys(players[0], "alpha", 5)
+            assertTrue(storage.recordKeyDelivery(deliveries[1], creditVirtualKeys = true))
+
+            val recorded = storage.recordKeyDeliveries(deliveries, creditVirtualKeys = true)
+
+            assertEquals(deliveries.toSet() - deliveries[1], recorded.toSet())
+            assertEquals(5 + 2, storage.getVirtualKeys(players[0], "alpha"))
+            players.drop(1).forEach { assertEquals(2, storage.getVirtualKeys(it, "alpha")) }
+
+            assertEquals(emptyList<KeyDelivery>(), storage.recordKeyDeliveries(deliveries, creditVirtualKeys = true))
+            assertEquals(5 + 2, storage.getVirtualKeys(players[0], "alpha"))
+            players.drop(1).forEach { assertEquals(2, storage.getVirtualKeys(it, "alpha")) }
+
+            val physical = players.map { KeyDelivery("tbx-physical", it, "alpha", 4, KeyType.Physical) }
+            assertEquals(physical.toSet(), storage.recordKeyDeliveries(physical, creditVirtualKeys = false).toSet())
+            assertEquals(2, storage.getVirtualKeys(players[1], "alpha"))
+            assertFalse(storage.recordKeyDelivery(physical[3], creditVirtualKeys = false))
+        }
+    }
+
+    @Test
+    fun `a batched virtual key give adds to every balance and keeps each at most the largest int`() = runTest {
+        val players = List(GIVE_ALL_PLAYERS) { UUID.randomUUID() }
+        withStorage { storage ->
+            storage.setVirtualKeys(players[0], "alpha", Int.MAX_VALUE - 1)
+            storage.setVirtualKeys(players[1], "alpha", 7)
+
+            storage.addVirtualKeysToEach(players, "alpha", 3)
+            storage.addVirtualKeysToEach(emptyList(), "alpha", 3)
+            storage.addVirtualKeysToEach(players, "alpha", 0)
+
+            assertEquals(Int.MAX_VALUE, storage.getVirtualKeys(players[0], "alpha"))
+            assertEquals(10, storage.getVirtualKeys(players[1], "alpha"))
+            players.drop(2).forEach { assertEquals(3, storage.getVirtualKeys(it, "alpha")) }
+        }
+    }
+
+    @Test
+    fun `concurrent give-alls of one transaction from several servers credit each player once`() = runTest {
+        val players = List(GIVE_ALL_PLAYERS) { UUID.randomUUID() }
+        val deliveries = players.map { KeyDelivery("tbx-race", it, "alpha", 1, KeyType.Virtual) }
+        withStorage { storage ->
+            val recorded = RaceRunner.race(GIVE_ALL_SERVERS) { index ->
+                runBlocking { storage.recordKeyDeliveries(deliveries.shuffled(kotlin.random.Random(index)), creditVirtualKeys = true) }
+            }
+
+            assertEquals(deliveries.sortedBy { it.uuid.toString() }, recorded.flatten().sortedBy { it.uuid.toString() })
+            players.forEach { assertEquals(1, storage.getVirtualKeys(it, "alpha")) }
+        }
+    }
+
+    @Test
+    fun `give-all credits every online player, and a repeat with the same transaction id credits nobody twice`() = runTest {
+        val players = List(GIVE_ALL_PLAYERS) { index ->
+            val id = UUID.randomUUID()
+            mockk<Player> {
+                every { uniqueId } returns id
+                every { name } returns "Player$index"
+            }
+        }
+        withStorage { storage ->
+            val command = "slate key give-all alpha 2 --transaction tbx-all --reason event"
+            val replies = (1..2).map {
+                runSlateCommand(command, storage) {
+                    withKeyCommandServices(storage)
+                    every { Bukkit.getOnlinePlayers() } returns players.toMutableList()
+                }
+            }
+            val untracked = runSlateCommand("slate key give-all alpha 1", storage) {
+                withKeyCommandServices(storage)
+                every { Bukkit.getOnlinePlayers() } returns players.take(3).toMutableList()
+            }
+
+            players.take(3).forEach { assertEquals(2 + 1, storage.getVirtualKeys(it.uniqueId, "alpha")) }
+            players.drop(3).forEach { assertEquals(2, storage.getVirtualKeys(it.uniqueId, "alpha")) }
+            verify(exactly = 1) {
+                replies[0].second.send(
+                    replies[0].first,
+                    MessageKeys.KEYS_GIVE_ALL_RESULT,
+                    match { it["players"] == GIVE_ALL_PLAYERS && it["given"] == GIVE_ALL_PLAYERS && it["repeated"] == 0 },
+                )
+            }
+            verify(exactly = 1) {
+                replies[1].second.send(
+                    replies[1].first,
+                    MessageKeys.KEYS_GIVE_ALL_RESULT,
+                    match { it["given"] == 0 && it["repeated"] == GIVE_ALL_PLAYERS && it["failed"] == 0 },
+                )
+            }
+            verify(exactly = 1) {
+                untracked.second.send(untracked.first, MessageKeys.KEYS_GIVE_ALL_RESULT, match { it["given"] == 3 })
+            }
+        }
+    }
+
+    @Test
+    fun `give-all with nobody online gives nothing and says so`() = runTest {
+        withStorage { storage ->
+            val (sender, messages) = runSlateCommand("slate key give-all alpha 2", storage) {
+                withKeyCommandServices(storage)
+                every { Bukkit.getOnlinePlayers() } returns mutableListOf()
+            }
+
+            verify(exactly = 1) { messages.send(sender, MessageKeys.KEYS_GIVE_ALL_NOBODY, any()) }
+        }
+    }
+
+    @Test
     fun `a queued key give is taken by one delivery, given back, and removed with its overflow credited in one step`() = runTest {
         val playerId = UUID.randomUUID()
         val other = UUID.randomUUID()
@@ -1943,6 +2055,12 @@ abstract class StorageServiceSuite {
         const val RACE_START = 1_000
         const val RACE_GIVE = 5
         const val RACE_TAKE = 2
+
+        /** The online players of a give-all test. */
+        const val GIVE_ALL_PLAYERS = 50
+
+        /** The servers that run one give-all at the same time. */
+        const val GIVE_ALL_SERVERS = 8
 
         val DATABASE_NAMES = mapOf(
             Dialect.SQLITE to "SQLite",

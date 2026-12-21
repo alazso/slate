@@ -295,6 +295,53 @@ class TaffyStorage(
         recorded
     }
 
+    /**
+     * The records are inserted in the order of their transaction id, player and crate, so concurrent calls over the
+     * same deliveries take the row locks in one order.
+     */
+    override suspend fun recordKeyDeliveries(deliveries: List<KeyDelivery>, creditVirtualKeys: Boolean): List<KeyDelivery> {
+        if (deliveries.isEmpty()) return emptyList()
+        val ordered = deliveries.sortedWith(KEY_DELIVERY_ORDER)
+        return write { tx ->
+            val recorded = ordered.filter { delivery ->
+                tx.update(tx.dialect().insertOrIgnore("key_deliveries", KEY_DELIVERY_COLUMNS, KEY_DELIVERY_KEY)) {
+                    it.text(delivery.transactionId).uuid(delivery.uuid).text(delivery.crateId).intValue(delivery.amount)
+                        .text(delivery.keyType.serialized).time(tx.now())
+                } > 0
+            }
+            if (creditVirtualKeys) {
+                creditVirtualKeys(tx, recorded.filter { it.amount > 0 }.map { VirtualCredit(it.uuid, it.crateId, it.amount) })
+            }
+            recorded
+        }
+    }
+
+    override suspend fun addVirtualKeysToEach(uuids: Collection<UUID>, crateId: String, amount: Int) {
+        if (uuids.isEmpty() || amount <= 0) return
+        val credits = uuids.distinct().sortedBy(UUID::toString).map { VirtualCredit(it, crateId, amount) }
+        write { tx -> creditVirtualKeys(tx, credits) }
+    }
+
+    /** Adds the amount of each of [credits] to its player's virtual keys of its crate, through two batched statements. */
+    private fun creditVirtualKeys(tx: Tx, credits: List<VirtualCredit>) {
+        if (credits.isEmpty()) return
+        tx.batch(
+            tx.dialect().insertOrIgnore("virtual_keys", VIRTUAL_KEY_COLUMNS, PLAYER_CRATE),
+            credits.map { credit -> Tx.Binder { it.uuid(credit.uuid).text(credit.crateId).intValue(0) } },
+        )
+        tx.batch(
+            ADD_VIRTUAL_KEYS,
+            credits.map { credit ->
+                Tx.Binder {
+                    val delta = credit.amount.toLong()
+                    it.integer(delta).integer(delta).integer(delta).uuid(credit.uuid).text(credit.crateId)
+                }
+            },
+        )
+    }
+
+    private data class VirtualCredit(val uuid: UUID, val crateId: String, val amount: Int)
+
     override suspend fun removeKeyDelivery(transactionId: String, uuid: UUID, crateId: String): Boolean = write { tx ->
         tx.update("DELETE FROM key_deliveries WHERE transaction_id = ? AND uuid = ? AND crate_id = ?") {
             it.text(transactionId).uuid(uuid).text(crateId)
@@ -1302,6 +1349,8 @@ class TaffyStorage(
         private val PITY_COLUMNS = listOf("uuid", "crate_id", "count")
         private val KEY_DELIVERY_COLUMNS = listOf("transaction_id", "uuid", "crate_id", "amount", "key_type", "delivered_at")
         private val KEY_DELIVERY_KEY = listOf("transaction_id", "uuid", "crate_id")
+        private val KEY_DELIVERY_ORDER: Comparator<KeyDelivery> =
+            compareBy<KeyDelivery>({ it.transactionId }, { it.uuid.toString() }, { it.crateId })
 
         private const val QUEUED_KEY_GIVE_COLUMNS =
             "id, uuid, player_name, crate_id, amount, silent, transaction_id, created_at, claim_server, claimed_at"

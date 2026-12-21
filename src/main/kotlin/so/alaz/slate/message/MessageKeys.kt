@@ -67,6 +67,9 @@ object MessageKeys {
     const val KEYS_GIVE_REPEATED = "messages.chat.keys.give_repeated"
     const val KEYS_TRANSACTION_INVALID = "messages.chat.keys.transaction_invalid"
     const val KEYS_TRANSACTION_GIVE_ONLY = "messages.chat.keys.transaction_give_only"
+    const val KEYS_GIVE_ALL_RESULT = "messages.chat.keys.give_all_result"
+    const val KEYS_GIVE_ALL_NOBODY = "messages.chat.keys.give_all_nobody"
+    const val KEYS_GIVE_ALL_FAILURES = "messages.chat.keys.give_all_failures"
 
     const val PLAYER_KEYS_TOTAL = "messages.chat.player_keys.total"
     const val PLAYER_KEYS_SINGLE = "messages.chat.player_keys.single"

@@ -78,7 +78,10 @@ internal fun shutDownSlate(
         step("wait for the running key deliveries") {
             val running = gives.close(timeLeft(settleDeadline))
             if (running > 0) {
-                LogUtil.warn("$running queued key delivery(ies) still running as storage closes; /slate audit lists their keys")
+                LogUtil.warn(
+                    "$running queued key delivery(ies) or give-all batch(es) still running as storage closes; " +
+                        "/slate audit lists the keys of the deliveries",
+                )
             }
         }
     }

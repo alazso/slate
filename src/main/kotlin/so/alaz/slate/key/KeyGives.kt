@@ -98,6 +98,24 @@ internal class KeyGives(
     }
 
     /**
+     * Gives as [givePhysical] does, for a [delivery] the caller has already recorded, such as through
+     * [StorageService.recordKeyDeliveries], or without a store transaction when [delivery] is null. Never returns
+     * [PhysicalGive.Repeated]. A give that gave nothing removes the record, as [KeyDeliveries.giveRecorded] says.
+     *
+     * @throws CrateConfigException having given nothing, when the key cannot be built for another reason
+     */
+    suspend fun giveRecordedPhysical(
+        player: Player,
+        crate: CrateDefinition,
+        amount: Int,
+        silent: Boolean,
+        delivery: KeyDelivery?,
+    ): PhysicalGive {
+        if (delivery == null) return giveOrQueue(player, crate, amount, silent, null)
+        return keyDeliveries.giveRecorded(delivery) { giveOrQueue(player, crate, amount, silent, delivery.transactionId) }
+    }
+
+    /**
      * Queues a give of [amount] physical keys of [crate] to the player [playerId], named [playerName], delivered when
      * the player is online. With [delivery], the give is recorded in the same transaction and queued only when the
      * delivery is not recorded yet. Returns whether the give was queued. When the player is online, the queued gives
@@ -151,9 +169,24 @@ internal class KeyGives(
     }
 
     /**
-     * Refuses every later delivery, then waits up to [wait] for the running ones to end. Returns how many are still
-     * running: 0 once all have ended. Slate calls this while it disables, after the scheduler has closed and before
-     * storage closes, so a running delivery gives its rows back or removes them.
+     * Runs [give], a batch of a [KeyGiveAll], so that [close] waits for it, and returns true. Returns false without
+     * running it once [close] has begun.
+     */
+    suspend fun whileOpen(give: suspend () -> Unit): Boolean {
+        if (!deliveries.enter()) return false
+        try {
+            give()
+        } finally {
+            deliveries.exit()
+        }
+        return true
+    }
+
+    /**
+     * Refuses every later delivery and give-all batch, then waits up to [wait] for the running ones to end. Returns
+     * how many are still running: 0 once all have ended. Slate calls this while it disables, after the scheduler has
+     * closed and before storage closes, so a running delivery gives its rows back or removes them, and a running
+     * give-all batch records its keys.
      */
     fun close(wait: Duration): Int = deliveries.close(wait)
 

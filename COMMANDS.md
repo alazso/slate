@@ -28,6 +28,7 @@ This document describes all currently registered command paths, flags, and permi
 | Command | Permission | Flags | Notes |
 |---|---|---|---|
 | `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--transaction <id>`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. `<player>` is an online player, a cached name or a UUID; a give also looks up a name the server has not cached. The player is told what arrived unless `--silent` is present. Physical keys that do not fit in the inventory are dropped at the player's feet, or credited as virtual keys when `keys.inventory-full` in `config.yml` is `virtual`. A physical give to an offline player, or whose key item plugin is still loading its items, is queued and given when the player is online and that plugin has loaded them. With `--transaction`, a repeat of the same transaction id, player and crate gives nothing. |
+| `/sla key give-all <crate> <amount> [flags]` | `slate.admin.key.give-all` | `--virtual`, `--physical`, `--silent`, `--transaction <id>`, `--reason "<text>"` | Gives the keys to every player online when the command runs, as `key give` gives them to one player, in batches of 100 players. Each batch is one database transaction, run off the server threads, and the physical keys of each player are put in the inventory on that player's own thread. With `--transaction`, each player is credited at most once for that transaction id and crate, so running the command again credits only the players who got none, also on another server sharing the database. The sender gets one summary: players given, queued, already given by the transaction, and failed. The console names the players who got no key, who can be given theirs with `key give`, and those whose give may have given some. |
 | `/sla key take <player> <crate> <amount> [flags]` | `slate.admin.key.take` | `--virtual`, `--physical`, `--reason "<text>"` | Physical take requires target online. |
 | `/sla key set <player> <crate> <amount> [flags]` | `slate.admin.key.set` | `--virtual`, `--reason "<text>"` | Physical `set` is explicitly unsupported. |
 | `/sla key clear <player> [crate] [flags]` | `slate.admin.key.clear` | `--confirm`, `--reason "<text>"` | `--confirm` is required. Clears virtual keys. |
@@ -212,6 +213,7 @@ This is the current permission key set defined in `SlatePermissions`.
 | `slate.admin.reload` |
 | `slate.admin.audit` |
 | `slate.admin.key.give` |
+| `slate.admin.key.give-all` |
 | `slate.admin.key.take` |
 | `slate.admin.key.set` |
 | `slate.admin.key.clear` |

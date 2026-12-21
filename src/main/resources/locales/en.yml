@@ -21,6 +21,7 @@ messages:
         health: "Show how many crates are loaded and whether debug mode is on."
         key:
           give: "Give a player virtual keys, or physical keys with --physical."
+          give-all: "Give every online player virtual keys, or physical keys with --physical."
           take: "Take virtual keys from a player, or physical keys with --physical."
           set: "Set a player's virtual key balance."
           clear: "Clear a player's virtual keys for one crate or every crate. Needs --confirm."
@@ -178,7 +179,10 @@ messages:
       overflow_virtual: "<yellow>{amount} key(s) for {crate} did not fit in your inventory and arrived as virtual keys.</yellow>"
       give_repeated: "<yellow>Transaction {transaction} already gave keys for '{crate}' to {player}, so nothing was given.</yellow>{suffix}"
       transaction_invalid: "<red>--transaction needs an id of 1 to {max} characters with no spaces.</red>"
-      transaction_give_only: "<red>--transaction applies only to /slate key give.</red>"
+      transaction_give_only: "<red>--transaction applies only to /slate key give and /slate key give-all.</red>"
+      give_all_result: "<green>Gave {amount} {type} key(s) for '{crate}' to {given} of {players} online player(s).</green> <gray>Queued: {queued} | Already given by this transaction: {repeated} | Failed: {failed}</gray>{suffix}"
+      give_all_nobody: "<yellow>No player is online, so no key was given.</yellow>"
+      give_all_failures: "<red>The give failed for {failed} player(s), first because: {error}. The console names them.</red>"
 
     player_keys:
       total: "<green>Your virtual keys: {total}</green> <dark_gray>|</dark_gray> <gray>{body}</gray>"

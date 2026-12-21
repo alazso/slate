@@ -27,6 +27,21 @@ interface StorageService {
     suspend fun recordKeyDelivery(delivery: KeyDelivery, creditVirtualKeys: Boolean): Boolean
 
     /**
+     * Records each of [deliveries] as [recordKeyDelivery] does, all in one transaction, and returns those this call
+     * recorded. Each record is inserted with its own statement, since its count tells whether this call recorded it.
+     * When [creditVirtualKeys] is true, the same transaction adds the [KeyDelivery.amount] of each recorded delivery to
+     * its player's virtual keys of its crate, held at most [Int.MAX_VALUE], through batched statements. Of concurrent
+     * calls, also from other servers sharing the database, each delivery is recorded by at most one.
+     */
+    suspend fun recordKeyDeliveries(deliveries: List<KeyDelivery>, creditVirtualKeys: Boolean): List<KeyDelivery>
+
+    /**
+     * Adds [amount] virtual keys of [crateId] to each player of [uuids], held at most [Int.MAX_VALUE], in one
+     * transaction through batched statements. An empty [uuids] or an [amount] of 0 or less changes nothing.
+     */
+    suspend fun addVirtualKeysToEach(uuids: Collection<UUID>, crateId: String, amount: Int)
+
+    /**
      * Removes the record of the delivery with [transactionId] to [uuid] of [crateId] that [recordKeyDelivery] wrote,
      * so the delivery can run again, and credits or takes no key. Returns whether a record was removed.
      */

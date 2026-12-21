@@ -22,6 +22,7 @@ import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.crate.CrateConfigException
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.key.KeyDeliveries
+import so.alaz.slate.key.KeyGiveAll
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.key.KeyGives
@@ -38,6 +39,7 @@ object KeyCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("key")
             .then(giveNode())
+            .then(giveAllNode())
             .then(takeNode())
             .then(setNode())
             .then(clearNode())
@@ -61,6 +63,24 @@ object KeyCommand {
                                             .suggests { _, builder -> CommandCandidates.suggestFlags(builder, CommandCandidates.KEY_GIVE_FLAGS) }
                                             .executes { context -> mutate(context, MutationType.GIVE, StringArgumentType.getString(context, "flags")) },
                                     ),
+                            ),
+                    ),
+            )
+            .build()
+
+    private fun giveAllNode(): LiteralCommandNode<CommandSourceStack> =
+        Commands.literal("give-all")
+            .requires(CommandHelpers.permission(SlatePermissions.ADMIN_KEY_GIVE_ALL))
+            .then(
+                Commands.argument("crate", StringArgumentType.word())
+                    .suggests { _, builder -> CommandHelpers.suggest(builder, CommandCandidates.crateIds()) }
+                    .then(
+                        Commands.argument("amount", IntegerArgumentType.integer(1))
+                            .executes { context -> giveAll(context, null) }
+                            .then(
+                                Commands.argument("flags", StringArgumentType.greedyString())
+                                    .suggests { _, builder -> CommandCandidates.suggestFlags(builder, CommandCandidates.KEY_GIVE_FLAGS) }
+                                    .executes { context -> giveAll(context, StringArgumentType.getString(context, "flags")) },
                             ),
                     ),
             )
@@ -336,6 +356,101 @@ object KeyCommand {
 
         private fun queuedMessage(playerName: String): String =
             "Queued $amount physical key(s) for '${crate.id}' for $playerName; they are given when $playerName is online."
+    }
+
+    /**
+     * Gives keys to the players online when the command runs, in batches through [KeyGiveAll] in a coroutine of the
+     * plugin scope, and tells the sender what it did once every batch has ended.
+     */
+    private fun giveAll(context: CommandContext<CommandSourceStack>, rawFlags: String?): Int {
+        val sender = context.source.sender
+        val crateId = StringArgumentType.getString(context, "crate")
+        val amount = IntegerArgumentType.getInteger(context, "amount")
+        val flags = CommandFlagUtil.tokenize(rawFlags)
+        val reason = CommandFlagUtil.extractReason(rawFlags)
+        val silent = CommandFlagUtil.hasFlag(flags, "--silent")
+        val usePhysical = CommandFlagUtil.hasFlag(flags, "--physical")
+        if (usePhysical && CommandFlagUtil.hasFlag(flags, "--virtual")) {
+            CommandMessages.chat(sender, MessageKeys.KEYS_BAD_MODE)
+            return 0
+        }
+        val transactionId = CommandFlagUtil.extractValue(rawFlags, TRANSACTION_FLAG)
+        if (transactionId != null && !KeyDelivery.isValidTransactionId(transactionId)) {
+            CommandMessages.chat(sender, MessageKeys.KEYS_TRANSACTION_INVALID, mapOf("max" to KeyDelivery.MAX_TRANSACTION_ID_LENGTH))
+            return 0
+        }
+        val crate = SlateAPI.crateManager()?.byId(crateId)
+        if (crate == null) {
+            CommandMessages.chat(sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to crateId))
+            return 0
+        }
+        val scope = SlateAPI.pluginScope()
+        val storage = SlateAPI.storageService()
+        val keyGives = SlateAPI.plugin()?.keyGives
+        if (scope == null || storage == null || keyGives == null) {
+            CommandMessages.notInitialized(sender)
+            return 0
+        }
+        val players = Bukkit.getOnlinePlayers().toList()
+        if (players.isEmpty()) {
+            CommandMessages.chat(sender, MessageKeys.KEYS_GIVE_ALL_NOBODY)
+            return 0
+        }
+        val giveAll = KeyGiveAll(storage, keyGives)
+        val type = if (usePhysical) "physical" else "virtual"
+        scope.launch {
+            val result = runCatching {
+                if (usePhysical) {
+                    giveAll.givePhysical(players, crate, amount, silent, transactionId)
+                } else {
+                    giveAll.giveVirtual(players, crate, amount, silent, transactionId)
+                }
+            }
+            result.onSuccess { done ->
+                LogUtil.info(
+                    "give-all of $amount $type key(s) of crate '${crate.id}'" +
+                        (transactionId?.let { " with transaction $it" } ?: "") +
+                        ": ${done.given} of ${done.players} player(s) given, ${done.queued} queued, " +
+                        "${done.repeated} already given, ${done.failed} failed",
+                )
+            }
+            result.exceptionOrNull()?.let { failure ->
+                if (failure !is CancellationException) LogUtil.error("keys", "give-all of keys of crate '${crate.id}' failed", failure)
+            }
+            CommandMessages.dispatchForSender(sender) {
+                result.onSuccess { done ->
+                    CommandMessages.chat(
+                        sender,
+                        MessageKeys.KEYS_GIVE_ALL_RESULT,
+                        mapOf(
+                            "amount" to amount,
+                            "type" to type,
+                            "crate" to crate.id,
+                            "players" to done.players,
+                            "given" to done.given,
+                            "queued" to done.queued,
+                            "repeated" to done.repeated,
+                            "failed" to done.failed,
+                            "suffix" to reasonSuffix(reason),
+                        ),
+                    )
+                    done.failure?.let { failure ->
+                        CommandMessages.chat(
+                            sender,
+                            MessageKeys.KEYS_GIVE_ALL_FAILURES,
+                            mapOf("failed" to done.failed, "error" to failure),
+                        )
+                    }
+                }.onFailure { error ->
+                    CommandMessages.chat(
+                        sender,
+                        MessageKeys.KEYS_OPERATION_FAILED,
+                        mapOf("operation" to "give-all", "error" to (error.message ?: "unknown error")),
+                    )
+                }
+            }
+        }
+        return Command.SINGLE_SUCCESS
     }
 
     /** The UUID [playerLookup] finds for [name] on a thread of [Dispatchers.IO], or null when none is found or it fails. */

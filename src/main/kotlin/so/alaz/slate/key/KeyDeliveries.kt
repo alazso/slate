@@ -30,6 +30,14 @@ class KeyDeliveries(private val storage: StorageService) {
      */
     suspend fun <T : Any> givePhysical(delivery: KeyDelivery, give: suspend () -> T): T? {
         if (!storage.recordKeyDelivery(delivery, creditVirtualKeys = false)) return null
+        return giveRecorded(delivery, give)
+    }
+
+    /**
+     * Runs [give], which gives the physical keys of [delivery], a delivery the caller has recorded, and returns what
+     * [give] returns. A failure of [give] removes the record or keeps it as [givePhysical] says.
+     */
+    suspend fun <T : Any> giveRecorded(delivery: KeyDelivery, give: suspend () -> T): T {
         return try {
             give()
         } catch (notGiven: Exception) {
