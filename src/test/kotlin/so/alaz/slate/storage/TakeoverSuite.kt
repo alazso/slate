@@ -110,8 +110,9 @@ abstract class TakeoverSuite {
         val after = database.rows()
         assertEquals(
             before - VERSION_TABLE - OPERATIONS - PENDING - OPEN_LOG,
-            after - versionTable - BASELINE_TABLE - OPERATIONS - PENDING - OPEN_LOG,
+            after - versionTable - BASELINE_TABLE - OPERATIONS - PENDING - OPEN_LOG - KEY_DELIVERIES,
         )
+        assertEquals(emptyList<List<String>>(), after.getValue(KEY_DELIVERIES))
         assertEquals(before.getValue(PENDING).map { it + List(PENDING_COLUMNS) { "NULL" } }, after.getValue(PENDING))
         assertEquals(before.getValue(OPEN_LOG).map { it + "NULL" }.sortedBy { it.toString() }, after.getValue(OPEN_LOG))
         val receipts = before.getValue(OPERATIONS).map { row ->
@@ -257,6 +258,9 @@ abstract class TakeoverSuite {
 
         /** The open history, to which migration 12 adds the column `operation_id`, NULL on every row it finds. */
         const val OPEN_LOG = "open_log"
+
+        /** The table of store key deliveries, which migration 13 creates empty. */
+        const val KEY_DELIVERIES = "key_deliveries"
 
         /**
          * The pending prizes, to which migration 9 adds the column `remaining` and migration 10 the column `snapshot`,

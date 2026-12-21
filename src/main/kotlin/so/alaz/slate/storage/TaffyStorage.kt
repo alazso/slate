@@ -274,6 +274,33 @@ class TaffyStorage(
         write { tx -> tx.update(TAKE_VIRTUAL_KEYS) { it.intValue(amount).intValue(amount).uuid(uuid).text(crateId) } }
     }
 
+    /**
+     * The insert of the record counts 1 when it wrote the row and 0 when the row exists, on every database: MySQL and
+     * MariaDB connections count affected rows, and the conflict changes no value.
+     */
+    override suspend fun recordKeyDelivery(delivery: KeyDelivery, creditVirtualKeys: Boolean): Boolean = write { tx ->
+        val recorded = tx.update(tx.dialect().insertOrIgnore("key_deliveries", KEY_DELIVERY_COLUMNS, KEY_DELIVERY_KEY)) {
+            it.text(delivery.transactionId).uuid(delivery.uuid).text(delivery.crateId).intValue(delivery.amount)
+                .text(delivery.keyType.serialized).time(tx.now())
+        } > 0
+        if (recorded && creditVirtualKeys && delivery.amount > 0) {
+            tx.update(tx.dialect().insertOrIgnore("virtual_keys", VIRTUAL_KEY_COLUMNS, PLAYER_CRATE)) {
+                it.uuid(delivery.uuid).text(delivery.crateId).intValue(0)
+            }
+            tx.update(ADD_VIRTUAL_KEYS) {
+                val delta = delivery.amount.toLong()
+                it.integer(delta).integer(delta).integer(delta).uuid(delivery.uuid).text(delivery.crateId)
+            }
+        }
+        recorded
+    }
+
+    override suspend fun removeKeyDelivery(transactionId: String, uuid: UUID, crateId: String): Boolean = write { tx ->
+        tx.update("DELETE FROM key_deliveries WHERE transaction_id = ? AND uuid = ? AND crate_id = ?") {
+            it.text(transactionId).uuid(uuid).text(crateId)
+        } > 0
+    }
+
     override suspend fun getPityCount(uuid: UUID, crateId: String): Int = read { tx ->
         tx.queryOne(
             "SELECT count FROM pity WHERE uuid = ? AND crate_id = ?",
@@ -1126,6 +1153,7 @@ class TaffyStorage(
             Migration(10, "pending_snapshots"),
             Migration(11, "pending_operations"),
             Migration(12, "open_recovery"),
+            Migration(13, "key_deliveries"),
         )
 
         /**
@@ -1187,6 +1215,8 @@ class TaffyStorage(
         private val PLAYER_CRATE = listOf("uuid", "crate_id")
         private val VIRTUAL_KEY_COLUMNS = listOf("uuid", "crate_id", "amount")
         private val PITY_COLUMNS = listOf("uuid", "crate_id", "count")
+        private val KEY_DELIVERY_COLUMNS = listOf("transaction_id", "uuid", "crate_id", "amount", "key_type", "delivered_at")
+        private val KEY_DELIVERY_KEY = listOf("transaction_id", "uuid", "crate_id")
 
         /** Adds a whole number to a stored key balance, held between 0 and [Int.MAX_VALUE]. */
         private const val ADD_VIRTUAL_KEYS =

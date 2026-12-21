@@ -27,11 +27,21 @@ This document describes all currently registered command paths, flags, and permi
 
 | Command | Permission | Flags | Notes |
 |---|---|---|---|
-| `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. A physical give whose key item plugin is still loading its items is held, also for an offline target, and given once that plugin has loaded them and the target is online. |
+| `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--transaction <id>`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. `<player>` is an online player, a cached name or a UUID; a virtual give also looks up a name the server has not cached. A physical give whose key item plugin is still loading its items is held, also for an offline target, and given once that plugin has loaded them and the target is online. With `--transaction`, a repeat of the same transaction id, player and crate gives nothing. |
 | `/sla key take <player> <crate> <amount> [flags]` | `slate.admin.key.take` | `--virtual`, `--physical`, `--reason "<text>"` | Physical take requires target online. |
 | `/sla key set <player> <crate> <amount> [flags]` | `slate.admin.key.set` | `--virtual`, `--reason "<text>"` | Physical `set` is explicitly unsupported. |
 | `/sla key clear <player> [crate] [flags]` | `slate.admin.key.clear` | `--confirm`, `--reason "<text>"` | `--confirm` is required. Clears virtual keys. |
 | `/sla key balance <player> [crate]` | `slate.admin.key.balance` | _(none)_ | Shows virtual key balances. |
+
+### Store Deliveries
+
+Run key gives from a store (Tebex, CraftingStore and others) by the buyer's UUID with the store's transaction id, so a give the store runs again, or runs while the buyer is offline or has never joined, credits exactly once:
+
+```
+slate key give <uuid> <crate> <amount> --transaction <transaction id>
+```
+
+Use the store's placeholders for the buyer's UUID and the transaction id. One purchase may give keys of several crates under one transaction id, and each crate is credited. When one purchase holds two packages that give keys of the same crate, give each its own id, such as the transaction id followed by the package, or the second is taken for a repeat.
 
 ### Anchor Administration
 
@@ -163,6 +173,7 @@ Flags are currently parsed only for `/sla key ...` commands.
 | `--physical` | `key give/take` | Forces physical mode (target must be online, except for a give held while the key item plugin is loading its items). |
 | `--silent` | `key give` (virtual path) | Passes silent mode to virtual key grant. |
 | `--confirm` | `key clear` | Required safety flag; command fails without it. |
+| `--transaction <id>` | `key give` | The store's transaction id, 1 to 128 characters with no spaces. The give credits once per transaction id, player and crate, also when the store runs the command again or another server sharing the database runs it. |
 | `--reason "<text>"` | `key give/take/set/clear` | Optional reason text appended to response output. |
 
 ### Flag Parsing Notes
@@ -171,6 +182,7 @@ Flags are currently parsed only for `/sla key ...` commands.
 |---|---|
 | Token parsing | Flags are split on whitespace. |
 | Reason parsing | `--reason` captures remaining substring after marker and trims quotes. |
+| Transaction parsing | `--transaction` takes the next word. Put it before `--reason`, which captures the rest of the command. |
 | Mode conflict | Passing both `--physical` and explicit `--virtual` is rejected. |
 | Default mode | `key give/take/set` defaults to virtual when `--physical` is absent. |
 

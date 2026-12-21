@@ -7,15 +7,24 @@ import com.mojang.brigadier.context.CommandContext
 import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
-import org.bukkit.entity.Player
+import org.bukkit.command.CommandSender
+import org.jetbrains.annotations.VisibleForTesting
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.crate.CrateConfigException
+import so.alaz.slate.key.KeyDeliveries
+import so.alaz.slate.key.KeyService
+import so.alaz.slate.key.KeyType
+import so.alaz.slate.key.KeysNotGivenException
 import so.alaz.slate.key.PhysicalKeyGive
+import so.alaz.slate.storage.KeyDelivery
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateText
 import so.alaz.slate.util.LogUtil
@@ -46,7 +55,7 @@ object KeyCommand {
                                     .executes { context -> mutate(context, MutationType.GIVE, null) }
                                     .then(
                                         Commands.argument("flags", StringArgumentType.greedyString())
-                                            .suggests { _, builder -> CommandCandidates.suggestFlags(builder, CommandCandidates.KEY_MUTATION_FLAGS) }
+                                            .suggests { _, builder -> CommandCandidates.suggestFlags(builder, CommandCandidates.KEY_GIVE_FLAGS) }
                                             .executes { context -> mutate(context, MutationType.GIVE, StringArgumentType.getString(context, "flags")) },
                                     ),
                             ),
@@ -140,6 +149,11 @@ object KeyCommand {
             )
             .build()
 
+    /** Finds the UUID of a player name the server has not cached, for a virtual give. */
+    @VisibleForTesting
+    @Volatile
+    internal var playerLookup: PlayerLookup = PlayerLookup.PAPER
+
     private fun mutate(context: CommandContext<CommandSourceStack>, type: MutationType, rawFlags: String?): Int {
         val sender = context.source.sender
         val playerArg = StringArgumentType.getString(context, "player")
@@ -154,13 +168,22 @@ object KeyCommand {
             CommandMessages.chat(sender, MessageKeys.KEYS_BAD_MODE)
             return 0
         }
+        val transactionId = CommandFlagUtil.extractValue(rawFlags, TRANSACTION_FLAG)
+        if (transactionId != null && type != MutationType.GIVE) {
+            CommandMessages.chat(sender, MessageKeys.KEYS_TRANSACTION_GIVE_ONLY)
+            return 0
+        }
+        if (transactionId != null && !KeyDelivery.isValidTransactionId(transactionId)) {
+            CommandMessages.chat(sender, MessageKeys.KEYS_TRANSACTION_INVALID, mapOf("max" to KeyDelivery.MAX_TRANSACTION_ID_LENGTH))
+            return 0
+        }
 
         val target = CommandHelpers.target(Bukkit.getServer(), playerArg)
-        if (target == null) {
+        val lookUp = target == null && type == MutationType.GIVE && !usePhysical && PlayerLookup.isPlayerName(playerArg)
+        if (target == null && !lookUp) {
             CommandMessages.chat(sender, MessageKeys.KEYS_PLAYER_NOT_FOUND)
             return 0
         }
-        val targetUuid = target.uniqueId
 
         val crateManager = SlateAPI.crateManager()
         val crate = crateManager?.byId(crateId)
@@ -172,30 +195,58 @@ object KeyCommand {
         val scope = SlateAPI.pluginScope()
         val keyService = SlateAPI.keyService()
         val heldKeyGives = SlateAPI.plugin()?.heldKeyGives
-        if (scope == null || keyService == null || heldKeyGives == null) {
+        val deliveries = SlateAPI.storageService()?.let(::KeyDeliveries)
+        if (scope == null || keyService == null || heldKeyGives == null || (transactionId != null && deliveries == null)) {
             CommandMessages.notInitialized(sender)
             return 0
         }
+        val report = Report(sender, type, crateId, transactionId, reason)
+
+        if (target == null) {
+            scope.launch {
+                val uuid = lookUpPlayer(playerArg)
+                if (uuid == null) {
+                    CommandMessages.dispatchForSender(sender) { CommandMessages.chat(sender, MessageKeys.KEYS_PLAYER_NOT_FOUND) }
+                    return@launch
+                }
+                val result = runCatching {
+                    giveVirtual(keyService, deliveries, transactionId, uuid, crateId, amount, playerArg, silent)
+                }
+                report.send(playerArg, physical = false, result)
+            }
+            return Command.SINGLE_SUCCESS
+        }
+        val targetUuid = target.uniqueId
+        val physicalDelivery = transactionId?.let { KeyDelivery(it, targetUuid, crateId, amount, KeyType.Physical) }
 
         val physicalTarget = if (usePhysical) Bukkit.getPlayer(targetUuid) else null
         if (usePhysical && physicalTarget == null && type == MutationType.GIVE) {
             val targetName = target.name ?: playerArg
+            if (physicalDelivery != null && deliveries != null) {
+                scope.launch {
+                    val result = runCatching {
+                        deliveries.givePhysical(physicalDelivery) {
+                            val held = heldKeyGives.holdForOffline(targetUuid, targetName, crate, amount)
+                                ?: throw KeysNotGivenException(PHYSICAL_TARGET_OFFLINE)
+                            GiveOutcome.Done(heldOfflineMessage(amount, crateId, targetName, held))
+                        } ?: GiveOutcome.Repeated
+                    }
+                    report.send(targetName, physical = true, result)
+                }
+                return Command.SINGLE_SUCCESS
+            }
             val held = heldKeyGives.holdForOffline(targetUuid, targetName, crate, amount)
             if (held != null) {
                 CommandMessages.chat(
                     sender,
                     MessageKeys.KEYS_GIVE_SUCCESS,
-                    mapOf(
-                        "message" to "Holding $amount physical key(s) for '$crateId' for $targetName until " +
-                            "${held.plugin.plugin()} has loaded its items and $targetName is online; they are given then.",
-                        "suffix" to reasonSuffix(reason),
-                    ),
+                    mapOf("message" to heldOfflineMessage(amount, crateId, targetName, held), "suffix" to reasonSuffix(reason)),
                 )
                 return Command.SINGLE_SUCCESS
             }
         }
         val inputError = when {
-            usePhysical && physicalTarget == null -> "Target must be online for physical key operations."
+            usePhysical && physicalTarget == null -> PHYSICAL_TARGET_OFFLINE
             usePhysical && type == MutationType.SET -> "Physical set mode is not supported. Use take/give."
             else -> null
         }
@@ -212,63 +263,133 @@ object KeyCommand {
             val result = runCatching {
                 if (physicalTarget != null) {
                     if (type == MutationType.GIVE) {
-                        when (val give = heldKeyGives.give(physicalTarget, crate, amount)) {
-                            is PhysicalKeyGive.Given ->
-                                "Granted ${give.given}/$amount physical key(s) for '$crateId' to ${physicalTarget.name}."
-                            is PhysicalKeyGive.Held ->
-                                "Holding $amount physical key(s) for '$crateId' for ${physicalTarget.name} until " +
-                                    "${give.plugin.plugin()} has loaded its items; they are given then."
+                        val give: suspend () -> GiveOutcome = {
+                            GiveOutcome.Done(
+                                when (val given = heldKeyGives.give(physicalTarget, crate, amount)) {
+                                    is PhysicalKeyGive.Given ->
+                                        "Granted ${given.given}/$amount physical key(s) for '$crateId' to ${physicalTarget.name}."
+                                    is PhysicalKeyGive.Held ->
+                                        "Holding $amount physical key(s) for '$crateId' for ${physicalTarget.name} until " +
+                                            "${given.plugin.plugin()} has loaded its items; they are given then."
+                                },
+                            )
+                        }
+                        if (physicalDelivery == null || deliveries == null) {
+                            give()
+                        } else {
+                            deliveries.givePhysical(physicalDelivery, give) ?: GiveOutcome.Repeated
                         }
                     } else {
                         val removed = keyService.takePhysicalKeys(physicalTarget, crate, amount)
-                        "Removed $removed/$amount physical key(s) for '$crateId' from ${physicalTarget.name}."
+                        GiveOutcome.Done("Removed $removed/$amount physical key(s) for '$crateId' from ${physicalTarget.name}.")
                     }
                 } else {
                     when (type) {
-                        MutationType.GIVE -> {
-                            keyService.giveVirtualKeys(targetUuid, crateId, amount, silent = silent)
-                            "Granted $amount virtual key(s) for '$crateId' to $playerArg."
-                        }
+                        MutationType.GIVE ->
+                            giveVirtual(keyService, deliveries, transactionId, targetUuid, crateId, amount, playerArg, silent)
 
                         MutationType.TAKE -> {
                             keyService.takeVirtualKeys(targetUuid, crateId, amount)
-                            "Removed up to $amount virtual key(s) for '$crateId' from $playerArg."
+                            GiveOutcome.Done("Removed up to $amount virtual key(s) for '$crateId' from $playerArg.")
                         }
 
                         MutationType.SET -> {
                             keyService.setVirtualKeys(targetUuid, crateId, amount)
-                            "Set virtual key(s) for '$crateId' on $playerArg to $amount."
+                            GiveOutcome.Done("Set virtual key(s) for '$crateId' on $playerArg to $amount.")
                         }
                     }
                 }
             }
+            report.send(physicalTarget?.name ?: playerArg, physical = physicalTarget != null, result)
+        }
+        return Command.SINGLE_SUCCESS
+    }
+
+    /**
+     * Gives [amount] virtual keys of [crateId] to [uuid], named [playerName]. With [transactionId], the give is recorded
+     * through [deliveries] and gives nothing when that transaction already gave keys of the crate to the player.
+     */
+    private suspend fun giveVirtual(
+        keyService: KeyService,
+        deliveries: KeyDeliveries?,
+        transactionId: String?,
+        uuid: UUID,
+        crateId: String,
+        amount: Int,
+        playerName: String,
+        silent: Boolean,
+    ): GiveOutcome {
+        if (transactionId == null || deliveries == null) {
+            keyService.giveVirtualKeys(uuid, crateId, amount, silent = silent)
+        } else if (!deliveries.giveVirtual(KeyDelivery(transactionId, uuid, crateId, amount, KeyType.Virtual))) {
+            return GiveOutcome.Repeated
+        }
+        return GiveOutcome.Done("Granted $amount virtual key(s) for '$crateId' to $playerName.")
+    }
+
+    /** The UUID [playerLookup] finds for [name] on a thread of [Dispatchers.IO], or null when none is found or it fails. */
+    private suspend fun lookUpPlayer(name: String): UUID? = try {
+        withContext(Dispatchers.IO) { playerLookup.uuidOf(name) }
+    } catch (failure: Exception) {
+        if (failure is CancellationException) throw failure
+        LogUtil.warn("Could not look up the UUID of player $name: ${failure.message}")
+        null
+    }
+
+    private fun heldOfflineMessage(amount: Int, crateId: String, targetName: String, held: PhysicalKeyGive.Held): String =
+        "Holding $amount physical key(s) for '$crateId' for $targetName until " +
+            "${held.plugin.plugin()} has loaded its items and $targetName is online; they are given then."
+
+    /** What a key give, take or set did: [Done] with the message for the sender, or [Repeated] for a repeated transaction. */
+    private sealed interface GiveOutcome {
+        data class Done(val message: String) : GiveOutcome
+
+        data object Repeated : GiveOutcome
+    }
+
+    /** Logs a failed key operation and tells the sender how it ended, on the sender's thread. */
+    private class Report(
+        private val sender: CommandSender,
+        private val type: MutationType,
+        private val crateId: String,
+        private val transactionId: String?,
+        private val reason: String?,
+    ) {
+        fun send(playerName: String, physical: Boolean, result: Result<GiveOutcome>) {
             val failure = result.exceptionOrNull()
             if (
                 failure != null &&
                 failure !is CancellationException &&
                 failure !is CrateConfigException &&
-                failure !is EntityUnavailableException
+                failure !is EntityUnavailableException &&
+                failure !is KeysNotGivenException
             ) {
                 val operation = type.name.lowercase()
-                if (physicalTarget != null) {
+                if (physical) {
                     LogUtil.error("keys", "Failed to $operation physical keys of crate $crateId", failure)
                 } else {
                     LogUtil.error("storage", "Failed to $operation virtual keys of crate $crateId", failure)
                 }
             }
             CommandMessages.dispatchForSender(sender) {
-                result.onSuccess { message ->
+                result.onSuccess { outcome ->
                     val suffix = reasonSuffix(reason)
-                    val key = when (type) {
-                        MutationType.GIVE -> MessageKeys.KEYS_GIVE_SUCCESS
-                        MutationType.TAKE -> MessageKeys.KEYS_TAKE_SUCCESS
-                        MutationType.SET -> MessageKeys.KEYS_SET_SUCCESS
+                    when (outcome) {
+                        is GiveOutcome.Done -> {
+                            val key = when (type) {
+                                MutationType.GIVE -> MessageKeys.KEYS_GIVE_SUCCESS
+                                MutationType.TAKE -> MessageKeys.KEYS_TAKE_SUCCESS
+                                MutationType.SET -> MessageKeys.KEYS_SET_SUCCESS
+                            }
+                            CommandMessages.chat(sender, key, mapOf("message" to outcome.message, "suffix" to suffix))
+                        }
+
+                        GiveOutcome.Repeated -> CommandMessages.chat(
+                            sender,
+                            MessageKeys.KEYS_GIVE_REPEATED,
+                            mapOf("transaction" to transactionId, "player" to playerName, "crate" to crateId, "suffix" to suffix),
+                        )
                     }
-                    CommandMessages.chat(
-                        sender,
-                        key,
-                        mapOf("message" to message, "suffix" to suffix),
-                    )
                 }.onFailure { error ->
                     CommandMessages.chat(
                         sender,
@@ -278,7 +399,6 @@ object KeyCommand {
                 }
             }
         }
-        return Command.SINGLE_SUCCESS
     }
 
     private fun clear(context: CommandContext<CommandSourceStack>, crateId: String?, rawFlags: String?): Int {
@@ -376,6 +496,10 @@ object KeyCommand {
         TAKE,
         SET,
     }
+
+    private const val TRANSACTION_FLAG = "--transaction"
+
+    private const val PHYSICAL_TARGET_OFFLINE = "Target must be online for physical key operations."
 
     private fun reasonSuffix(reason: String?): Component =
         reason?.let { SlateText.code(" <gray>reason=<reason></gray>", mapOf("reason" to it)) } ?: Component.empty()

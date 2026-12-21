@@ -17,6 +17,21 @@ interface StorageService {
      */
     suspend fun takeVirtualKeys(uuid: UUID, crateId: String, amount: Int)
 
+    /**
+     * Records [delivery] under its transaction id, player and crate in one transaction that, when [creditVirtualKeys]
+     * is true, also adds [KeyDelivery.amount] virtual keys of the crate to the player's balance, held at most
+     * [Int.MAX_VALUE]. Returns true when this call recorded the delivery, and false, having changed nothing, when a
+     * delivery with the same transaction id, player and crate is recorded, also by another server sharing the database.
+     * Of concurrent calls for one delivery, at most one returns true.
+     */
+    suspend fun recordKeyDelivery(delivery: KeyDelivery, creditVirtualKeys: Boolean): Boolean
+
+    /**
+     * Removes the record of the delivery with [transactionId] to [uuid] of [crateId] that [recordKeyDelivery] wrote,
+     * so the delivery can run again, and credits or takes no key. Returns whether a record was removed.
+     */
+    suspend fun removeKeyDelivery(transactionId: String, uuid: UUID, crateId: String): Boolean
+
     suspend fun getPityCount(uuid: UUID, crateId: String): Int
 
     /**

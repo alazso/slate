@@ -26,6 +26,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.bukkit.Bukkit
+import org.bukkit.OfflinePlayer
+import org.bukkit.Server
 import org.bukkit.command.CommandSender
 import org.bukkit.command.ConsoleCommandSender
 import org.bukkit.entity.Player
@@ -43,10 +45,15 @@ import so.alaz.slate.SlatePlugin
 import so.alaz.slate.admin.AdminActions
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlateCommands
+import so.alaz.slate.command.sub.KeyCommand
+import so.alaz.slate.command.sub.PlayerLookup
+import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.PrizeItem
 import so.alaz.slate.item.CustomItemReference
+import so.alaz.slate.key.KeyDeliveries
 import so.alaz.slate.key.KeyServiceImpl
+import so.alaz.slate.key.KeysNotGivenException
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
@@ -1104,6 +1111,159 @@ abstract class StorageServiceSuite {
     }
 
     @Test
+    fun `a key delivery is recorded once per transaction id, player and crate and credits its virtual keys with it`() = runTest {
+        val buyer = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        withStorage { storage ->
+            storage.setVirtualKeys(buyer, "alpha", 2)
+
+            assertTrue(storage.recordKeyDelivery(KeyDelivery("tbx-1", buyer, "alpha", 3, KeyType.Virtual), creditVirtualKeys = true))
+            assertFalse(storage.recordKeyDelivery(KeyDelivery("tbx-1", buyer, "alpha", 3, KeyType.Virtual), creditVirtualKeys = true))
+            assertFalse(storage.recordKeyDelivery(KeyDelivery("tbx-1", buyer, "alpha", 9, KeyType.Physical), creditVirtualKeys = false))
+            assertTrue(storage.recordKeyDelivery(KeyDelivery("tbx-1", buyer, "beta", 5, KeyType.Virtual), creditVirtualKeys = true))
+            assertTrue(storage.recordKeyDelivery(KeyDelivery("tbx-1", other, "alpha", 1, KeyType.Virtual), creditVirtualKeys = true))
+            assertTrue(storage.recordKeyDelivery(KeyDelivery("tbx-2", buyer, "alpha", 4, KeyType.Virtual), creditVirtualKeys = true))
+            assertTrue(storage.recordKeyDelivery(KeyDelivery("tbx-3", buyer, "alpha", 6, KeyType.Physical), creditVirtualKeys = false))
+
+            assertEquals(2 + 3 + 4, storage.getVirtualKeys(buyer, "alpha"))
+            assertEquals(5, storage.getVirtualKeys(buyer, "beta"))
+            assertEquals(1, storage.getVirtualKeys(other, "alpha"))
+
+            assertTrue(storage.removeKeyDelivery("tbx-3", buyer, "alpha"))
+            assertFalse(storage.removeKeyDelivery("tbx-3", buyer, "alpha"))
+            assertTrue(storage.recordKeyDelivery(KeyDelivery("tbx-3", buyer, "alpha", 6, KeyType.Physical), creditVirtualKeys = false))
+            assertEquals(9, storage.getVirtualKeys(buyer, "alpha"))
+        }
+    }
+
+    @Test
+    fun `the gives of a store cart run in one tick and run again each credit once`() = runTest {
+        val buyer = UUID.randomUUID()
+        val cart = listOf(
+            KeyDelivery("cart-1", buyer, "cosmetic", 1, KeyType.Virtual),
+            KeyDelivery("cart-1", buyer, "pet", 5, KeyType.Virtual),
+            KeyDelivery("cart-2", buyer, "pet", 2, KeyType.Virtual),
+            KeyDelivery("cart-2", buyer, "rare", 3, KeyType.Virtual),
+        )
+        withStorage { storage ->
+            val keys = KeyDeliveries(storage)
+
+            val recorded = RaceRunner.race(RACE_CONTENDERS) { index ->
+                val delivery = cart[index % cart.size]
+                delivery to runBlocking { keys.giveVirtual(delivery) }
+            }
+
+            cart.forEach { delivery ->
+                assertEquals(1, recorded.count { (given, credited) -> given == delivery && credited }) { delivery.toString() }
+            }
+            assertEquals(1, storage.getVirtualKeys(buyer, "cosmetic"))
+            assertEquals(5 + 2, storage.getVirtualKeys(buyer, "pet"))
+            assertEquals(3, storage.getVirtualKeys(buyer, "rare"))
+        }
+    }
+
+    @Test
+    fun `a physical delivery whose give gave nothing can run again and one whose give may have given cannot`() = runTest {
+        val buyer = UUID.randomUUID()
+        withStorage { storage ->
+            val keys = KeyDeliveries(storage)
+            val offline = KeyDelivery("tbx-offline", buyer, "alpha", 2, KeyType.Physical)
+            val broken = KeyDelivery("tbx-broken", buyer, "alpha", 2, KeyType.Physical)
+
+            assertThrows<KeysNotGivenException> { keys.givePhysical(offline) { throw KeysNotGivenException("offline") } }
+            assertEquals("given", keys.givePhysical(offline) { "given" })
+            assertNull(keys.givePhysical(offline) { "given twice" })
+
+            assertThrows<IllegalStateException> { keys.givePhysical(broken) { error("failed after the inventory changed") } }
+            assertNull(keys.givePhysical(broken) { "given twice" })
+            assertEquals(0, storage.getVirtualKeys(buyer, "alpha"))
+        }
+    }
+
+    @Test
+    fun `a store give run twice with one transaction id credits once, also to a player who never joined`() = runTest {
+        val neverJoined = UUID.randomUUID()
+        withStorage { storage ->
+            val command = "slate key give $neverJoined alpha 3 --virtual --transaction tbx-77 --reason store"
+            val replies = (1..2).map { runSlateCommand(command, storage) { withKeyCommandServices(storage) } }
+
+            assertEquals(3, storage.getVirtualKeys(neverJoined, "alpha"))
+            verify(exactly = 1) {
+                replies[0].second.send(replies[0].first, MessageKeys.KEYS_GIVE_SUCCESS, match { it["message"].toString().contains("3 virtual") })
+            }
+            verify(exactly = 1) {
+                replies[1].second.send(replies[1].first, MessageKeys.KEYS_GIVE_REPEATED, match { it["transaction"] == "tbx-77" })
+            }
+            assertTrue(storage.recordKeyDelivery(KeyDelivery("tbx-77", neverJoined, "beta", 1, KeyType.Virtual), true))
+        }
+    }
+
+    @Test
+    fun `a transaction id is refused on a take and when it is missing or too long, and nothing changes`() = runTest {
+        val playerId = UUID.randomUUID()
+        val tooLong = "t".repeat(KeyDelivery.MAX_TRANSACTION_ID_LENGTH + 1)
+        withStorage { storage ->
+            storage.setVirtualKeys(playerId, "alpha", 4)
+
+            val take = runSlateCommand("slate key take $playerId alpha 1 --transaction tbx-1", storage) { withKeyCommandServices(storage) }
+            val missing = runSlateCommand("slate key give $playerId alpha 1 --transaction", storage) { withKeyCommandServices(storage) }
+            val long = runSlateCommand("slate key give $playerId alpha 1 --transaction $tooLong", storage) { withKeyCommandServices(storage) }
+
+            verify { take.second.send(take.first, MessageKeys.KEYS_TRANSACTION_GIVE_ONLY, any()) }
+            verify { missing.second.send(missing.first, MessageKeys.KEYS_TRANSACTION_INVALID, any()) }
+            verify { long.second.send(long.first, MessageKeys.KEYS_TRANSACTION_INVALID, any()) }
+            assertEquals(4, storage.getVirtualKeys(playerId, "alpha"))
+        }
+    }
+
+    @Test
+    fun `a virtual give names a player the server never cached through a profile lookup`() = runTest {
+        val looked = UUID.randomUUID()
+        val previous = KeyCommand.playerLookup
+        KeyCommand.playerLookup = PlayerLookup { name -> looked.takeIf { name == "NewBuyer" } }
+        try {
+            withStorage { storage ->
+                runSlateCommand("slate key give NewBuyer alpha 2 --transaction tbx-9", storage) { withKeyCommandServices(storage) }
+                runSlateCommand("slate key give NewBuyer alpha 2 --transaction tbx-9", storage) { withKeyCommandServices(storage) }
+                val (sender, messages) =
+                    runSlateCommand("slate key give Nobody alpha 2", storage) { withKeyCommandServices(storage) }
+
+                assertEquals(2, storage.getVirtualKeys(looked, "alpha"))
+                verify { messages.send(sender, MessageKeys.KEYS_PLAYER_NOT_FOUND, any()) }
+            }
+        } finally {
+            KeyCommand.playerLookup = previous
+        }
+    }
+
+    /**
+     * Gives the commands of [runSlateCommand] a server that knows no player by name and an offline player for every
+     * UUID, a crate `alpha`, the key service over [storage] and no held physical key give.
+     */
+    private fun withKeyCommandServices(storage: TaffyStorage) {
+        val server = mockk<Server>()
+        every { server.getPlayerExact(any()) } returns null
+        every { server.getOfflinePlayerIfCached(any()) } returns null
+        every { server.getOfflinePlayer(any<UUID>()) } answers {
+            val id = firstArg<UUID>()
+            mockk<OfflinePlayer> {
+                every { uniqueId } returns id
+                every { name } returns null
+                every { hasPlayedBefore() } returns false
+            }
+        }
+        every { Bukkit.getServer() } returns server
+        val crateManager = mockk<CrateManager>()
+        every { crateManager.byId(any()) } returns null
+        every { crateManager.byId("alpha") } returns mockk<CrateDefinition>()
+        every { SlateAPI.crateManager() } returns crateManager
+        every { SlateAPI.keyService() } returns KeyServiceImpl(crateManager, storage, mockk<Dispatcher>())
+        every { SlateAPI.storageService() } returns storage
+        every { SlateAPI.scheduler() } returns null
+        every { SlateAPI.plugin()!!.heldKeyGives } returns mockk()
+    }
+
+    @Test
     fun `writing the value a row already holds keeps it`() = runTest {
         val playerId = UUID.randomUUID()
         val crateId = "legendary"
@@ -1540,7 +1700,11 @@ abstract class StorageServiceSuite {
      * the enabled Slate, and waits for the coroutines the command launched. Returns the sender and the messages Slate
      * sent through.
      */
-    private suspend fun runSlateCommand(command: String, storage: TaffyStorage): Pair<CommandSender, SlateMessages> {
+    private suspend fun runSlateCommand(
+        command: String,
+        storage: TaffyStorage,
+        configure: () -> Unit = {},
+    ): Pair<CommandSender, SlateMessages> {
         val messages = mockk<SlateMessages>(relaxed = true)
         val plugin = mockk<SlatePlugin>()
         every { plugin.storageService } returns storage
@@ -1556,11 +1720,14 @@ abstract class StorageServiceSuite {
             every { SlateAPI.pluginScope() } returns CoroutineScope(launched + Dispatchers.IO)
             every { SlateAPI.anchorService() } returns null
             every { SlateAPI.displayService() } returns null
+            mockkStatic(Bukkit::class)
+            configure()
             val dispatcher = CommandDispatcher<CommandSourceStack>()
             dispatcher.root.addChild(SlateCommands.adminRoot())
             dispatcher.execute(command, source)
             launched.children.toList().forEach { it.join() }
         } finally {
+            unmockkStatic(Bukkit::class)
             unmockkObject(SlateAPI)
         }
         return sender to messages
@@ -1635,6 +1802,7 @@ abstract class StorageServiceSuite {
             "slate_currencies",
             "slate_currency_balances",
             "slate_currency_transactions",
+            "key_deliveries",
         )
     }
 }

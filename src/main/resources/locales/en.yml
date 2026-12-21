@@ -173,6 +173,9 @@ messages:
       operation_failed: "<red>Key {operation} failed.</red> <gray>{error}</gray>"
       clear_confirm_required: "<red>Safety check: add --confirm to run this command.</red>"
       virtual_received: "<green>Received {amount} virtual key(s) for {crate}.</green>"
+      give_repeated: "<yellow>Transaction {transaction} already gave keys for '{crate}' to {player}, so nothing was given.</yellow>{suffix}"
+      transaction_invalid: "<red>--transaction needs an id of 1 to {max} characters with no spaces.</red>"
+      transaction_give_only: "<red>--transaction applies only to /slate key give.</red>"
 
     player_keys:
       total: "<green>Your virtual keys: {total}</green> <dark_gray>|</dark_gray> <gray>{body}</gray>"
