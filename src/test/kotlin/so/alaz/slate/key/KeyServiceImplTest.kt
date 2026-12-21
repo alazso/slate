@@ -17,6 +17,7 @@ import java.util.UUID
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.bukkit.Bukkit
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -309,13 +310,20 @@ class KeyServiceImplTest {
         every { Material.TRIPWIRE_HOOK.maxStackSize } returns 64
         every { KeyItems.mint(crate, any()) } returns key
         every { PhysicalKeyUtil.markAsKey(key, crate) } returns key
+        val feet = mockk<Location> {
+            every { blockX } returns 10
+            every { blockY } returns 64
+            every { blockZ } returns -3
+        }
+        every { player.location } returns feet
+        every { player.world.name } returns "world"
 
         try {
             assertEquals(
-                PhysicalKeyDelivery(given = 3, dropped = 2, virtual = 0),
+                PhysicalKeyDelivery(given = 3, dropped = 2, virtual = 0, droppedAt = KeyDropLocation("world", 10, 64, -3)),
                 service.deliverPhysicalKeys(player, crate, 5, InventoryFull.DROP),
             )
-            verify(exactly = 1) { player.world.dropItem(player.location, left) }
+            verify(exactly = 1) { player.world.dropItem(feet, left) }
             verify(exactly = 1) { player.saveData() }
 
             assertEquals(

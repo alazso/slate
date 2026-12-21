@@ -184,4 +184,8 @@ internal data class AuditFilter(
      */
     val listsEveryReceipt: Boolean
         get() = player == null && crateId == null && states.isEmpty() && since == null
+
+    /** Whether the listing also lists key gives: the filter names a player and no state, which a key give does not have. */
+    val listsKeyGives: Boolean
+        get() = player != null && states.isEmpty()
 }

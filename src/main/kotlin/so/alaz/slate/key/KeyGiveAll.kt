@@ -8,6 +8,8 @@ import org.bukkit.entity.Player
 import so.alaz.slate.crate.CrateConfigException
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.storage.KeyDelivery
+import so.alaz.slate.storage.KeyGiveRecord
+import so.alaz.slate.storage.KeyGiveSource
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.EntityUnavailableException
@@ -36,6 +38,9 @@ data class GiveAllResult(
  * server sharing the database, gets nothing. The physical keys of a batch are given through
  * [KeyGives.giveRecordedPhysical], which puts them in each player's inventory in a task on that player's own thread,
  * the players of the batch at the same time.
+ *
+ * Each player given keys gets a [KeyGiveRecord] with the source [KeyGiveSource.GIVE_ALL], written with the virtual keys
+ * of a batch in its transaction, and with the physical keys of a player as [KeyGives] writes them.
  *
  * Each batch runs through [KeyGives.whileOpen], so Slate waits for a running batch while it disables, and the batches
  * not started by then are not run. Once every batch has ended, the console names the players who got no key, so they
@@ -68,13 +73,26 @@ internal class KeyGiveAll(
         val tally = Tally(crate, amount, "virtual")
         eachBatch(targets, tally) { batch ->
             val ids = batch.map(Player::getUniqueId)
+            val records = batch.map { player ->
+                KeyGiveRecord(
+                    player.uniqueId,
+                    player.name,
+                    crate.id,
+                    KeyType.Virtual,
+                    amount,
+                    KeyGiveSource.GIVE_ALL,
+                    transactionId,
+                    virtual = amount,
+                    serverId = keyGives.serverId,
+                )
+            }
             val credited = try {
                 if (transactionId == null) {
-                    storage.addVirtualKeysToEach(ids, crate.id, amount)
+                    storage.addVirtualKeysToEach(ids, crate.id, amount, records)
                     ids
                 } else {
                     val deliveries = ids.map { KeyDelivery(transactionId, it, crate.id, amount, KeyType.Virtual) }
-                    storage.recordKeyDeliveries(deliveries, creditVirtualKeys = true).map(KeyDelivery::uuid)
+                    storage.recordKeyDeliveries(deliveries, creditVirtualKeys = true, gives = records).map(KeyDelivery::uuid)
                 }
             } catch (batchFailure: Exception) {
                 if (batchFailure is CancellationException) throw batchFailure
@@ -180,7 +198,7 @@ internal class KeyGiveAll(
         silent: Boolean,
         delivery: KeyDelivery?,
     ): PhysicalOutcome = try {
-        PhysicalOutcome.Given(keyGives.giveRecordedPhysical(player, crate, amount, silent, delivery))
+        PhysicalOutcome.Given(keyGives.giveRecordedPhysical(player, crate, amount, silent, KeyGiveSource.GIVE_ALL, delivery))
     } catch (failure: Exception) {
         if (failure is CancellationException) throw failure
         val nothingGiven = failure is CrateConfigException || failure is KeysNotGivenException || failure is EntityUnavailableException

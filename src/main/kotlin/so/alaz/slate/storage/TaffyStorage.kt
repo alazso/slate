@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.bukkit.plugin.Plugin
 import so.alaz.slate.crate.anchor.CrateAnchor
+import so.alaz.slate.key.KeyDropLocation
 import so.alaz.slate.key.KeyType
 import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.platform.ErrorReports
@@ -280,11 +281,16 @@ class TaffyStorage(
      * The insert of the record counts 1 when it wrote the row and 0 when the row exists, on every database: MySQL and
      * MariaDB connections count affected rows, and the conflict changes no value.
      */
-    override suspend fun recordKeyDelivery(delivery: KeyDelivery, creditVirtualKeys: Boolean): Boolean = write { tx ->
+    override suspend fun recordKeyDelivery(
+        delivery: KeyDelivery,
+        creditVirtualKeys: Boolean,
+        give: KeyGiveRecord?,
+    ): Boolean = write { tx ->
         val recorded = tx.update(tx.dialect().insertOrIgnore("key_deliveries", KEY_DELIVERY_COLUMNS, KEY_DELIVERY_KEY)) {
             it.text(delivery.transactionId).uuid(delivery.uuid).text(delivery.crateId).intValue(delivery.amount)
                 .text(delivery.keyType.serialized).time(tx.now())
         } > 0
+        if (recorded && give != null) insertKeyGives(tx, listOf(give))
         if (recorded && creditVirtualKeys && delivery.amount > 0) {
             tx.update(tx.dialect().insertOrIgnore("virtual_keys", VIRTUAL_KEY_COLUMNS, PLAYER_CRATE)) {
                 it.uuid(delivery.uuid).text(delivery.crateId).intValue(0)
@@ -301,7 +307,11 @@ class TaffyStorage(
      * The records are inserted in the order of their transaction id, player and crate, so concurrent calls over the
      * same deliveries take the row locks in one order.
      */
-    override suspend fun recordKeyDeliveries(deliveries: List<KeyDelivery>, creditVirtualKeys: Boolean): List<KeyDelivery> {
+    override suspend fun recordKeyDeliveries(
+        deliveries: List<KeyDelivery>,
+        creditVirtualKeys: Boolean,
+        gives: List<KeyGiveRecord>,
+    ): List<KeyDelivery> {
         if (deliveries.isEmpty()) return emptyList()
         val ordered = deliveries.sortedWith(KEY_DELIVERY_ORDER)
         return write { tx ->
@@ -311,6 +321,8 @@ class TaffyStorage(
                         .text(delivery.keyType.serialized).time(tx.now())
                 } > 0
             }
+            val recordedKeys = recorded.mapTo(HashSet()) { Triple(it.transactionId, it.uuid, it.crateId) }
+            insertKeyGives(tx, gives.filter { Triple(it.transactionId, it.uuid, it.crateId) in recordedKeys })
             if (creditVirtualKeys) {
                 creditVirtualKeys(tx, recorded.filter { it.amount > 0 }.map { VirtualCredit(it.uuid, it.crateId, it.amount) })
             }
@@ -318,10 +330,79 @@ class TaffyStorage(
         }
     }
 
-    override suspend fun addVirtualKeysToEach(uuids: Collection<UUID>, crateId: String, amount: Int) {
+    override suspend fun addVirtualKeysToEach(uuids: Collection<UUID>, crateId: String, amount: Int, gives: List<KeyGiveRecord>) {
         if (uuids.isEmpty() || amount <= 0) return
         val credits = uuids.distinct().sortedBy(UUID::toString).map { VirtualCredit(it, crateId, amount) }
-        write { tx -> creditVirtualKeys(tx, credits) }
+        write { tx ->
+            creditVirtualKeys(tx, credits)
+            insertKeyGives(tx, gives)
+        }
+    }
+
+    override suspend fun recordKeyGive(give: KeyGiveRecord) {
+        write { tx ->
+            insertKeyGives(tx, listOf(give))
+            if (give.virtual > 0) creditVirtualKeys(tx, listOf(VirtualCredit(give.uuid, give.crateId, give.virtual)))
+        }
+    }
+
+    override suspend fun listKeyGives(filter: ReceiptFilter, offset: Int, limit: Int): KeyGivePage = read { tx ->
+        val conditions = mutableListOf<String>()
+        val binders = mutableListOf<(Params) -> Unit>()
+        when {
+            filter.uuid != null -> {
+                conditions += "uuid = ?"
+                binders += { it.uuid(filter.uuid) }
+            }
+            filter.playerName != null -> {
+                conditions += "LOWER(player_name) = ?"
+                binders += { it.text(filter.playerName.lowercase(Locale.ROOT)) }
+            }
+        }
+        filter.crateId?.let { crateId ->
+            conditions += "crate_id = ?"
+            binders += { it.text(crateId) }
+        }
+        filter.createdFrom?.let { from ->
+            conditions += "created_at >= ?"
+            binders += { it.time(from) }
+        }
+        filter.createdBefore?.let { before ->
+            conditions += "created_at < ?"
+            binders += { it.time(before) }
+        }
+        val where = if (conditions.isEmpty()) "" else " WHERE " + conditions.joinToString(" AND ")
+        val filtered = Tx.Binder { params -> binders.forEach { it(params) } }
+        val total = tx.queryOne("SELECT COUNT(*) AS gives FROM key_gives$where", filtered) { it.integer("gives") ?: 0L }
+            .orElse(0L)
+        val gives = tx.query(
+            "SELECT $KEY_GIVE_COLUMNS FROM key_gives$where ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            { params ->
+                filtered.bind(params)
+                params.intValue(limit.coerceIn(1, 500)).intValue(offset.coerceAtLeast(0))
+            },
+            { it.toKeyGiveRecord() },
+        )
+        KeyGivePage(gives, total.toInt())
+    }
+
+    /** Inserts each of [gives] into `key_gives`, with the time of [tx] as its creation time, through one batch. */
+    private fun insertKeyGives(tx: Tx, gives: List<KeyGiveRecord>) {
+        if (gives.isEmpty()) return
+        val now = tx.now()
+        tx.batch(
+            INSERT_KEY_GIVE,
+            gives.map { give ->
+                Tx.Binder {
+                    val drop = give.droppedAt
+                    it.uuid(give.uuid).text(give.playerName?.take(KeyGiveRecord.MAX_PLAYER_NAME_LENGTH)).text(give.crateId)
+                        .text(give.keyType.serialized).intValue(give.amount).text(give.source.serialized)
+                        .text(give.transactionId).intValue(give.placed).intValue(give.dropped)
+                        .text(drop?.world?.take(KeyGiveRecord.MAX_WORLD_LENGTH)).intValue(drop?.x).intValue(drop?.y)
+                        .intValue(drop?.z).intValue(give.virtual).intValue(give.queued).text(give.serverId).time(now)
+                }
+            },
+        )
     }
 
     /** Adds the amount of each of [credits] to its player's virtual keys of its crate, through two batched statements. */
@@ -350,7 +431,7 @@ class TaffyStorage(
         } > 0
     }
 
-    override suspend fun queueKeyGive(give: QueuedKeyGive, delivery: KeyDelivery?): Boolean = write { tx ->
+    override suspend fun queueKeyGive(give: QueuedKeyGive, delivery: KeyDelivery?, record: KeyGiveRecord?): Boolean = write { tx ->
         if (delivery != null) {
             val recorded = tx.update(tx.dialect().insertOrIgnore("key_deliveries", KEY_DELIVERY_COLUMNS, KEY_DELIVERY_KEY)) {
                 it.text(delivery.transactionId).uuid(delivery.uuid).text(delivery.crateId).intValue(delivery.amount)
@@ -362,6 +443,7 @@ class TaffyStorage(
             it.uuid(give.uuid).text(give.playerName.take(QueuedKeyGive.MAX_PLAYER_NAME_LENGTH)).text(give.crateId)
                 .intValue(give.amount).bool(give.silent).text(give.transactionId).time(tx.now())
         }
+        if (record != null) insertKeyGives(tx, listOf(record))
         true
     }
 
@@ -385,7 +467,7 @@ class TaffyStorage(
         )
     }
 
-    override suspend fun settleQueuedKeyGive(id: Long, claimId: String, virtualKeys: Int): Boolean = write { tx ->
+    override suspend fun settleQueuedKeyGive(id: Long, claimId: String, virtualKeys: Int, record: KeyGiveRecord?): Boolean = write { tx ->
         val give = tx.queryOne(
             "SELECT $QUEUED_KEY_GIVE_COLUMNS FROM queued_key_gives WHERE id = ? AND claim_id = ?" + tx.dialect().forUpdate(),
             { it.integer(id).text(claimId) },
@@ -403,6 +485,7 @@ class TaffyStorage(
                 it.integer(delta).integer(delta).integer(delta).uuid(give.uuid).text(give.crateId)
             }
         }
+        if (record != null) insertKeyGives(tx, listOf(record))
         true
     }
 
@@ -1310,6 +1393,27 @@ class TaffyStorage(
         heldSince = time("claimed_at"),
     )
 
+    private fun Row.toKeyGiveRecord(): KeyGiveRecord {
+        val world = text("drop_world")
+        return KeyGiveRecord(
+            uuid = playerId("uuid"),
+            playerName = text("player_name"),
+            crateId = string("crate_id"),
+            keyType = string("key_type").toKeyType(),
+            amount = int("amount"),
+            source = KeyGiveSource.of(string("give_source")),
+            transactionId = text("transaction_id"),
+            placed = int("placed"),
+            dropped = int("dropped"),
+            droppedAt = world?.let { KeyDropLocation(it, intValue("drop_x") ?: 0, intValue("drop_y") ?: 0, intValue("drop_z") ?: 0) },
+            virtual = int("credited"),
+            queued = int("queued"),
+            serverId = text("server_id"),
+            createdAt = instant("created_at"),
+            id = long("id"),
+        )
+    }
+
     private fun Row.toOpenHistoryEntry() = OpenHistoryEntry(
         crateId = string("crate_id"),
         prizeId = string("prize_id"),
@@ -1364,6 +1468,7 @@ class TaffyStorage(
             Migration(13, "key_deliveries"),
             Migration(14, "queued_key_gives"),
             Migration(15, "receipt_audit_indexes"),
+            Migration(16, "key_gives"),
         )
 
         /**
@@ -1436,6 +1541,15 @@ class TaffyStorage(
         private const val INSERT_QUEUED_KEY_GIVE =
             "INSERT INTO queued_key_gives (uuid, player_name, crate_id, amount, silent, transaction_id, created_at) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?)"
+
+        private const val KEY_GIVE_COLUMNS =
+            "id, uuid, player_name, crate_id, key_type, amount, give_source, transaction_id, placed, dropped, drop_world, " +
+                "drop_x, drop_y, drop_z, credited, queued, server_id, created_at"
+
+        private const val INSERT_KEY_GIVE =
+            "INSERT INTO key_gives (uuid, player_name, crate_id, key_type, amount, give_source, transaction_id, placed, " +
+                "dropped, drop_world, drop_x, drop_y, drop_z, credited, queued, server_id, created_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
         /** Adds a whole number to a stored key balance, held between 0 and [Int.MAX_VALUE]. */
         private const val ADD_VIRTUAL_KEYS =

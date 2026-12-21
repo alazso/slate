@@ -19,6 +19,8 @@ import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
 import so.alaz.slate.storage.KeyDelivery
+import so.alaz.slate.storage.KeyGiveRecord
+import so.alaz.slate.storage.KeyGiveSource
 import so.alaz.slate.storage.QueuedKeyGive
 import so.alaz.slate.storage.ServerIdentity
 import so.alaz.slate.storage.StorageService
@@ -60,6 +62,11 @@ sealed interface PhysicalGive {
  * whose give failed in another way, or whose removal failed, stays held, is never given again on its own, and is
  * listed by `/slate audit` once it has been held for long, since its keys may have arrived.
  *
+ * Each give that gives or queues keys writes a [KeyGiveRecord] of what ran it and where the keys went, which
+ * `/slate audit` lists: a virtual give and a queued give in the transaction that credits or queues the keys, a
+ * delivered queued give in the transaction that removes its row, and a physical give to an online player in the
+ * transaction that credits the keys that did not fit as virtual keys, after the keys are given.
+ *
  * Thread-safe.
  */
 internal class KeyGives(
@@ -77,11 +84,42 @@ internal class KeyGives(
     private val deliveries = TaskGate()
     private val keyDeliveries = KeyDeliveries(storage)
 
+    /** The server id each [KeyGiveRecord] of this server records. */
+    val serverId: String
+        get() = identity.serverId
+
     /**
-     * Gives [amount] physical keys of [crate] to the online [player] and tells the player what arrived unless [silent].
-     * With [delivery], the give is first recorded through [KeyDeliveries.givePhysical] and gives nothing when the
-     * delivery is already recorded. When the player's thread takes no task or the key item plugin is still loading its
-     * items, the give is queued instead, under the same record.
+     * Gives [amount] virtual keys of [crate] to the player [playerId], named [playerName], recorded as a give by
+     * [source], and tells the player unless [silent]. With [delivery], the give is recorded through
+     * [StorageService.recordKeyDelivery] in the transaction that credits the keys, and gives nothing when the delivery
+     * is already recorded. Returns whether the keys were given.
+     */
+    suspend fun giveVirtual(
+        playerId: UUID,
+        playerName: String?,
+        crate: CrateDefinition,
+        amount: Int,
+        silent: Boolean,
+        source: KeyGiveSource,
+        delivery: KeyDelivery? = null,
+    ): Boolean {
+        val record = record(playerId, playerName, crate.id, KeyType.Virtual, amount, source, delivery?.transactionId)
+            .copy(virtual = amount)
+        if (delivery == null) {
+            storage.recordKeyGive(record)
+        } else if (!storage.recordKeyDelivery(delivery, creditVirtualKeys = true, give = record)) {
+            return false
+        }
+        notifyVirtual(playerId, crate, amount, silent)
+        return true
+    }
+
+    /**
+     * Gives [amount] physical keys of [crate] to the online [player], recorded as a give by [source], and tells the
+     * player what arrived unless [silent]. With [delivery], the give is first recorded through
+     * [KeyDeliveries.givePhysical] and gives nothing when the delivery is already recorded. When the player's thread
+     * takes no task or the key item plugin is still loading its items, the give is queued instead, under the same
+     * record.
      *
      * @throws CrateConfigException having given nothing, when the key cannot be built for another reason
      */
@@ -90,11 +128,13 @@ internal class KeyGives(
         crate: CrateDefinition,
         amount: Int,
         silent: Boolean,
+        source: KeyGiveSource,
         delivery: KeyDelivery? = null,
     ): PhysicalGive {
-        if (delivery == null) return giveOrQueue(player, crate, amount, silent, null)
-        return keyDeliveries.givePhysical(delivery) { giveOrQueue(player, crate, amount, silent, delivery.transactionId) }
-            ?: PhysicalGive.Repeated
+        if (delivery == null) return giveOrQueue(player, crate, amount, silent, source, null)
+        return keyDeliveries.givePhysical(delivery) {
+            giveOrQueue(player, crate, amount, silent, source, delivery.transactionId)
+        } ?: PhysicalGive.Repeated
     }
 
     /**
@@ -109,17 +149,20 @@ internal class KeyGives(
         crate: CrateDefinition,
         amount: Int,
         silent: Boolean,
+        source: KeyGiveSource,
         delivery: KeyDelivery?,
     ): PhysicalGive {
-        if (delivery == null) return giveOrQueue(player, crate, amount, silent, null)
-        return keyDeliveries.giveRecorded(delivery) { giveOrQueue(player, crate, amount, silent, delivery.transactionId) }
+        if (delivery == null) return giveOrQueue(player, crate, amount, silent, source, null)
+        return keyDeliveries.giveRecorded(delivery) {
+            giveOrQueue(player, crate, amount, silent, source, delivery.transactionId)
+        }
     }
 
     /**
      * Queues a give of [amount] physical keys of [crate] to the player [playerId], named [playerName], delivered when
-     * the player is online. With [delivery], the give is recorded in the same transaction and queued only when the
-     * delivery is not recorded yet. Returns whether the give was queued. When the player is online, the queued gives
-     * are delivered at once.
+     * the player is online, and recorded as a give by [source]. With [delivery], the give is recorded in the same
+     * transaction and queued only when the delivery is not recorded yet. Returns whether the give was queued. When the
+     * player is online, the queued gives are delivered at once.
      */
     suspend fun queue(
         playerId: UUID,
@@ -127,10 +170,13 @@ internal class KeyGives(
         crate: CrateDefinition,
         amount: Int,
         silent: Boolean,
+        source: KeyGiveSource,
         delivery: KeyDelivery? = null,
     ): Boolean {
         val give = QueuedKeyGive(playerId, playerName, crate.id, amount, silent, delivery?.transactionId)
-        if (!storage.queueKeyGive(give, delivery)) return false
+        val record = record(playerId, playerName, crate.id, KeyType.Physical, amount, source, delivery?.transactionId)
+            .copy(queued = amount)
+        if (!storage.queueKeyGive(give, delivery, record)) return false
         LogUtil.info("Queued $amount physical key(s) of crate '${crate.id}' for $playerName ($playerId)")
         onlinePlayer(playerId)?.let(::deliverQueued)
         return true
@@ -195,16 +241,19 @@ internal class KeyGives(
         crate: CrateDefinition,
         amount: Int,
         silent: Boolean,
+        source: KeyGiveSource,
         transactionId: String?,
     ): PhysicalGive {
+        val record = record(player.uniqueId, player.name, crate.id, KeyType.Physical, amount, source, transactionId)
+        val queued = QueuedKeyGive(player.uniqueId, player.name, crate.id, amount, silent, transactionId)
         val delivered = try {
             keyService.deliverPhysicalKeys(player, crate, amount, inventoryFull())
         } catch (_: EntityUnavailableException) {
-            return queueRecorded(QueuedKeyGive(player.uniqueId, player.name, crate.id, amount, silent, transactionId), null)
+            return queueRecorded(queued, record.copy(queued = amount), null)
         } catch (loading: ItemPluginLoadingException) {
-            return queueRecorded(QueuedKeyGive(player.uniqueId, player.name, crate.id, amount, silent, transactionId), loading.plugin)
+            return queueRecorded(queued, record.copy(queued = amount), loading.plugin)
         }
-        val credited = creditOverflow(player.uniqueId, player.name, crate, delivered)
+        val credited = recordDelivered(record.landed(delivered), player.name, crate)
         if (!silent) tell(player, crate, delivered, credited)
         if (!credited) {
             throw IllegalStateException(
@@ -215,12 +264,12 @@ internal class KeyGives(
     }
 
     /**
-     * Queues [give], whose store transaction, if any, [KeyDeliveries.givePhysical] has already recorded. A failure to
-     * queue is thrown as [KeysNotGivenException], so that record is removed.
+     * Queues [give] with its [record], whose store transaction, if any, [KeyDeliveries.givePhysical] has already
+     * recorded. A failure to queue is thrown as [KeysNotGivenException], so that record is removed.
      */
-    private suspend fun queueRecorded(give: QueuedKeyGive, waitingFor: CustomItemPlugin?): PhysicalGive {
+    private suspend fun queueRecorded(give: QueuedKeyGive, record: KeyGiveRecord, waitingFor: CustomItemPlugin?): PhysicalGive {
         try {
-            storage.queueKeyGive(give)
+            storage.queueKeyGive(give, record = record)
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             throw KeysNotGivenException("the give could not be queued: ${failure.message}").apply { initCause(failure) }
@@ -232,20 +281,52 @@ internal class KeyGives(
     }
 
     /**
-     * Credits [PhysicalKeyDelivery.virtual] virtual keys of [crate] to [playerId]. Returns false, having logged the
-     * command that gives them again, when that fails.
+     * Writes [record] of a give that gave its keys and credits its [KeyGiveRecord.virtual] virtual keys of [crate] in
+     * one transaction. Returns false, having logged the command that gives them again, when that fails with virtual
+     * keys to credit, and true, having logged the failure, when it fails with none.
      */
-    private suspend fun creditOverflow(playerId: UUID, playerName: String, crate: CrateDefinition, delivered: PhysicalKeyDelivery): Boolean {
-        if (delivered.virtual <= 0) return true
+    private suspend fun recordDelivered(record: KeyGiveRecord, playerName: String, crate: CrateDefinition): Boolean {
         return try {
-            keyService.giveVirtualKeys(playerId, crate.id, delivered.virtual, silent = true)
+            storage.recordKeyGive(record)
             true
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
-            LogUtil.error("keys", notCreditedMessage(playerName, playerId, crate.id, delivered.virtual), failure)
-            false
+            if (record.virtual > 0) {
+                LogUtil.error("keys", notCreditedMessage(playerName, record.uuid, crate.id, record.virtual), failure)
+                false
+            } else {
+                LogUtil.error(
+                    "storage",
+                    "Could not write the give of ${record.amount} physical key(s) of crate '${crate.id}' to $playerName " +
+                        "(${record.uuid}) for /slate audit; the keys were given",
+                    failure,
+                )
+                true
+            }
         }
     }
+
+    /**
+     * A record of a give by [source] on this server of [amount] keys of [keyType] of [crateId] to [playerId], named
+     * [playerName], with the store transaction [transactionId], that has not given any key yet.
+     */
+    private fun record(
+        playerId: UUID,
+        playerName: String?,
+        crateId: String,
+        keyType: KeyType,
+        amount: Int,
+        source: KeyGiveSource,
+        transactionId: String?,
+    ) = KeyGiveRecord(playerId, playerName, crateId, keyType, amount, source, transactionId, serverId = identity.serverId)
+
+    /** This record with the keys of [delivered] placed, dropped and credited as virtual keys. */
+    private fun KeyGiveRecord.landed(delivered: PhysicalKeyDelivery) = copy(
+        placed = delivered.given,
+        dropped = delivered.dropped,
+        droppedAt = delivered.droppedAt,
+        virtual = delivered.virtual,
+    )
 
     private suspend fun deliver(player: Player) {
         val playerId = player.uniqueId
@@ -317,8 +398,17 @@ internal class KeyGives(
             )
             return true
         }
+        val record = record(
+            give.uuid,
+            give.playerName,
+            give.crateId,
+            KeyType.Physical,
+            give.amount,
+            KeyGiveSource.OFFLINE_DELIVERY,
+            give.transactionId,
+        ).landed(delivered)
         val settled = try {
-            storage.settleQueuedKeyGive(give.id, claimId, delivered.virtual)
+            storage.settleQueuedKeyGive(give.id, claimId, delivered.virtual, record)
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             LogUtil.error("keys", settleFailedMessage(give, delivered), failure)

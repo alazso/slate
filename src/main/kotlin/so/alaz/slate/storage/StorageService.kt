@@ -18,28 +18,51 @@ interface StorageService {
     suspend fun takeVirtualKeys(uuid: UUID, crateId: String, amount: Int)
 
     /**
+     * Writes [give] as a key give `/slate audit` lists, with the time of the call as [KeyGiveRecord.createdAt], in one
+     * transaction that also adds its [KeyGiveRecord.virtual] virtual keys to the player's balance of its crate, held at
+     * most [Int.MAX_VALUE]. Its player name is cut to [KeyGiveRecord.MAX_PLAYER_NAME_LENGTH] characters, its world
+     * name to [KeyGiveRecord.MAX_WORLD_LENGTH], and its [KeyGiveRecord.id] is ignored.
+     */
+    suspend fun recordKeyGive(give: KeyGiveRecord)
+
+    /**
+     * The key gives [filter] matches, all but its [ReceiptFilter.states], which a key give does not have, newest first
+     * by [KeyGiveRecord.createdAt], skipping the first [offset] and up to [limit] of them, with how many it matches,
+     * read in one transaction.
+     */
+    suspend fun listKeyGives(filter: ReceiptFilter, offset: Int, limit: Int): KeyGivePage
+
+    /**
      * Records [delivery] under its transaction id, player and crate in one transaction that, when [creditVirtualKeys]
      * is true, also adds [KeyDelivery.amount] virtual keys of the crate to the player's balance, held at most
-     * [Int.MAX_VALUE]. Returns true when this call recorded the delivery, and false, having changed nothing, when a
-     * delivery with the same transaction id, player and crate is recorded, also by another server sharing the database.
-     * Of concurrent calls for one delivery, at most one returns true.
+     * [Int.MAX_VALUE], and writes [give], when not null, as [recordKeyGive] does without crediting its virtual keys.
+     * Returns true when this call recorded the delivery, and false, having changed nothing, when a delivery with the
+     * same transaction id, player and crate is recorded, also by another server sharing the database. Of concurrent
+     * calls for one delivery, at most one returns true.
      */
-    suspend fun recordKeyDelivery(delivery: KeyDelivery, creditVirtualKeys: Boolean): Boolean
+    suspend fun recordKeyDelivery(delivery: KeyDelivery, creditVirtualKeys: Boolean, give: KeyGiveRecord? = null): Boolean
 
     /**
      * Records each of [deliveries] as [recordKeyDelivery] does, all in one transaction, and returns those this call
      * recorded. Each record is inserted with its own statement, since its count tells whether this call recorded it.
      * When [creditVirtualKeys] is true, the same transaction adds the [KeyDelivery.amount] of each recorded delivery to
-     * its player's virtual keys of its crate, held at most [Int.MAX_VALUE], through batched statements. Of concurrent
-     * calls, also from other servers sharing the database, each delivery is recorded by at most one.
+     * its player's virtual keys of its crate, held at most [Int.MAX_VALUE], through batched statements. The same
+     * transaction writes each of [gives] whose transaction id, player and crate are those of a delivery this call
+     * recorded, as [recordKeyGive] does without crediting its virtual keys. Of concurrent calls, also from other servers
+     * sharing the database, each delivery is recorded by at most one.
      */
-    suspend fun recordKeyDeliveries(deliveries: List<KeyDelivery>, creditVirtualKeys: Boolean): List<KeyDelivery>
+    suspend fun recordKeyDeliveries(
+        deliveries: List<KeyDelivery>,
+        creditVirtualKeys: Boolean,
+        gives: List<KeyGiveRecord> = emptyList(),
+    ): List<KeyDelivery>
 
     /**
      * Adds [amount] virtual keys of [crateId] to each player of [uuids], held at most [Int.MAX_VALUE], in one
-     * transaction through batched statements. An empty [uuids] or an [amount] of 0 or less changes nothing.
+     * transaction through batched statements, which also writes each of [gives] as [recordKeyGive] does without
+     * crediting its virtual keys. An empty [uuids] or an [amount] of 0 or less changes nothing and writes no give.
      */
-    suspend fun addVirtualKeysToEach(uuids: Collection<UUID>, crateId: String, amount: Int)
+    suspend fun addVirtualKeysToEach(uuids: Collection<UUID>, crateId: String, amount: Int, gives: List<KeyGiveRecord> = emptyList())
 
     /**
      * Removes the record of the delivery with [transactionId] to [uuid] of [crateId] that [recordKeyDelivery] wrote,
@@ -52,9 +75,10 @@ interface StorageService {
      * player name cut to [QueuedKeyGive.MAX_PLAYER_NAME_LENGTH] characters and its [QueuedKeyGive.id],
      * [QueuedKeyGive.heldBy] and [QueuedKeyGive.heldSince] ignored. With [delivery], the same transaction first records
      * it as [recordKeyDelivery] does without crediting virtual keys, and stores nothing when it is already recorded.
-     * Returns whether [give] was stored.
+     * When [give] is stored and [record] is not null, the same transaction writes [record] as [recordKeyGive] does
+     * without crediting its virtual keys. Returns whether [give] was stored.
      */
-    suspend fun queueKeyGive(give: QueuedKeyGive, delivery: KeyDelivery? = null): Boolean
+    suspend fun queueKeyGive(give: QueuedKeyGive, delivery: KeyDelivery? = null, record: KeyGiveRecord? = null): Boolean
 
     /** Whether a queued give of [uuid] is held by no delivery. */
     suspend fun hasQueuedKeyGives(uuid: UUID): Boolean
@@ -68,10 +92,11 @@ interface StorageService {
 
     /**
      * Removes the queued give row [id] held by the delivery [claimId] and adds [virtualKeys] virtual keys of its crate
-     * to its player, held at most [Int.MAX_VALUE], in one transaction. Returns false, having changed nothing, when
-     * [claimId] does not hold the row.
+     * to its player, held at most [Int.MAX_VALUE], in one transaction, which also writes [record], when not null, as
+     * [recordKeyGive] does without crediting its virtual keys. Returns false, having changed nothing, when [claimId]
+     * does not hold the row.
      */
-    suspend fun settleQueuedKeyGive(id: Long, claimId: String, virtualKeys: Int): Boolean
+    suspend fun settleQueuedKeyGive(id: Long, claimId: String, virtualKeys: Int, record: KeyGiveRecord? = null): Boolean
 
     /**
      * Gives the queued give row [id] held by the delivery [claimId] back to no delivery, so the next delivery of its

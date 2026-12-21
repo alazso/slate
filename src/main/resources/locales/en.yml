@@ -82,7 +82,7 @@ messages:
           reset: "Reset a player's pity count for a crate."
         backup: "Back up the SQLite database."
         restore: "Restore the SQLite database from a backup."
-        audit: "List crate opening receipts by player, crate, state and time, show one receipt in full, and list the openings, claims and key gives to check by hand."
+        audit: "List crate opening receipts by player, crate, state and time, with the key gives of a player, show one receipt in full, and list the openings, claims and key gives to check by hand."
         editor: "Open the admin panel."
 
     version:
@@ -254,6 +254,14 @@ messages:
       unknown_claim_row: "<gray>claim of pending prize {prize} of crate {crate} for {player}, receipt {operationId}</gray>"
       held_claim_row: "<gray>pending prize {prize} of crate {crate} for {player}, held for over an hour by an unfinished claim of server {server}, receipt {operationId}</gray>"
       held_key_give_row: "<gray>{amount} queued physical key(s) of crate {crate} for {player} ({uuid}), transaction {transaction}, held for over an hour by an unfinished delivery of server {server}: the keys may have arrived</gray>"
+      gives_empty: "<yellow>No key give matches.</yellow>"
+      gives_header: "<green>Key gives {first} to {last} of {total}, newest first, in server time.</green>"
+      give_row: "<gray>{time}</gray> <white>{player}</white> <gray>{amount} {keyType} key(s) of {crate} by {source}, transaction {transaction}, server {server}:</gray> {outcome}"
+      give_placed: "<green>{amount} placed in the inventory</green>"
+      give_dropped: "<yellow>{amount} dropped at {location}</yellow>"
+      give_virtual: "<aqua>{amount} credited as virtual keys</aqua>"
+      give_queued: "<gold>{amount} queued until the player is online</gold>"
+      give_nothing: "<gray>no key given</gray>"
 
     crate:
       chances_header: "<green>Chance table for '{crate}'</green> <gray>| Mode: {mode} | Layout: {structure} | Total: {total}</gray>"

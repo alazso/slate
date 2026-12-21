@@ -52,7 +52,17 @@ interface KeyService {
 }
 
 /**
- * Where the keys of [KeyService.deliverPhysicalKeys] went: [given] into the inventory, [dropped] at the player's feet,
- * and [virtual] left for the caller to credit as virtual keys.
+ * Where the keys of [KeyService.deliverPhysicalKeys] went: [given] into the inventory, [dropped] at the player's feet
+ * at [droppedAt], and [virtual] left for the caller to credit as virtual keys.
  */
-data class PhysicalKeyDelivery(val given: Int, val dropped: Int, val virtual: Int)
+data class PhysicalKeyDelivery(
+    val given: Int,
+    val dropped: Int,
+    val virtual: Int,
+    val droppedAt: KeyDropLocation? = null,
+)
+
+/** The block in the world named [world] at [x], [y], [z] where keys were dropped. */
+data class KeyDropLocation(val world: String, val x: Int, val y: Int, val z: Int) {
+    override fun toString(): String = "$world $x $y $z"
+}

@@ -56,6 +56,7 @@ import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.PrizeItem
 import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.key.KeyDeliveries
+import so.alaz.slate.key.KeyDropLocation
 import so.alaz.slate.key.KeyGives
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyServiceImpl
@@ -1416,6 +1417,10 @@ abstract class StorageServiceSuite {
             verify(exactly = 1) {
                 replies[1].second.send(replies[1].first, MessageKeys.KEYS_GIVE_REPEATED, match { it["transaction"] == "tbx-77" })
             }
+            assertEquals(
+                listOf(KeyGiveRecord(neverJoined, null, "alpha", KeyType.Virtual, 3, KeyGiveSource.STORE, "tbx-77", virtual = 3, serverId = "server-a")),
+                storage.listKeyGives(ReceiptFilter(uuid = neverJoined), 0, 10).gives.map { it.copy(id = 0, createdAt = Instant.EPOCH) },
+            )
             assertTrue(storage.recordKeyDelivery(KeyDelivery("tbx-77", neverJoined, "beta", 1, KeyType.Virtual), true))
         }
     }
@@ -1592,15 +1597,149 @@ abstract class StorageServiceSuite {
     }
 
     @Test
+    fun `each key give is written in the transaction of its keys and listed by player, crate and time, newest first`() = runTest {
+        val buyer = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        val clock = SteppedClock(Instant.parse("2026-12-01T10:00:00Z"))
+        withStorage(clock) { storage ->
+            val base = KeyGiveRecord(buyer, "Buyer", "alpha", KeyType.Virtual, 3, KeyGiveSource.COMMAND, serverId = "server-a")
+
+            storage.recordKeyGive(base.copy(virtual = 3))
+            clock.now = clock.now.plusSeconds(60)
+            val store = KeyDelivery("tbx-1", buyer, "alpha", 2, KeyType.Virtual)
+            val storeGive = base.copy(amount = 2, source = KeyGiveSource.STORE, transactionId = "tbx-1", virtual = 2)
+            assertTrue(storage.recordKeyDelivery(store, creditVirtualKeys = true, give = storeGive))
+            assertFalse(storage.recordKeyDelivery(store, creditVirtualKeys = true, give = storeGive))
+            clock.now = clock.now.plusSeconds(60)
+            val dropped = base.copy(
+                crateId = "beta",
+                keyType = KeyType.Physical,
+                amount = 5,
+                placed = 1,
+                dropped = 4,
+                droppedAt = KeyDropLocation("world_nether", -12, 40, 300),
+            )
+            storage.recordKeyGive(dropped)
+            clock.now = clock.now.plusSeconds(60)
+            val queued = QueuedKeyGive(buyer, "Buyer", "alpha", 6, silent = false, transactionId = "tbx-2")
+            val queuedGive = base.copy(keyType = KeyType.Physical, amount = 6, source = KeyGiveSource.STORE, transactionId = "tbx-2", queued = 6)
+            val queuedDelivery = KeyDelivery("tbx-2", buyer, "alpha", 6, KeyType.Physical)
+            assertTrue(storage.queueKeyGive(queued, queuedDelivery, queuedGive))
+            assertFalse(storage.queueKeyGive(queued, queuedDelivery, queuedGive))
+            clock.now = clock.now.plusSeconds(60)
+            val held = storage.takeQueuedKeyGives(buyer, "server-a:run:1", "server-a").single()
+            val settledGive = queuedGive.copy(source = KeyGiveSource.OFFLINE_DELIVERY, queued = 0, placed = 4, virtual = 2)
+            assertFalse(storage.settleQueuedKeyGive(held.id, "server-b:run:1", 2, settledGive))
+            assertTrue(storage.settleQueuedKeyGive(held.id, "server-a:run:1", 2, settledGive))
+            clock.now = clock.now.plusSeconds(60)
+            val allGive = KeyGiveRecord(other, null, "alpha", KeyType.Virtual, 1, KeyGiveSource.GIVE_ALL, virtual = 1)
+            storage.addVirtualKeysToEach(listOf(other), "alpha", 1, listOf(allGive))
+            val batch = listOf(KeyDelivery("tbx-3", buyer, "alpha", 1, KeyType.Virtual), KeyDelivery("tbx-3", other, "alpha", 1, KeyType.Virtual))
+            assertTrue(storage.recordKeyDelivery(batch[0], creditVirtualKeys = true))
+            val batchGives = batch.map { allGive.copy(uuid = it.uuid, transactionId = "tbx-3") }
+            assertEquals(listOf(batch[1]), storage.recordKeyDeliveries(batch, creditVirtualKeys = true, gives = batchGives))
+
+            assertEquals(3 + 2 + 2 + 1, storage.getVirtualKeys(buyer, "alpha"))
+            assertEquals(0, storage.getVirtualKeys(buyer, "beta"))
+            assertEquals(1 + 1, storage.getVirtualKeys(other, "alpha"))
+
+            val all = storage.listKeyGives(ReceiptFilter(uuid = buyer), 0, 10)
+            assertEquals(5, all.total)
+            assertEquals(
+                listOf(settledGive, queuedGive, dropped, storeGive, base.copy(virtual = 3)),
+                all.gives.map { it.copy(id = 0, createdAt = Instant.EPOCH) },
+            )
+            assertEquals(Instant.parse("2026-12-01T10:00:00Z"), all.gives.last().createdAt)
+            assertEquals(listOf(dropped.copy(createdAt = Instant.parse("2026-12-01T10:02:00Z"))), storage.listKeyGives(ReceiptFilter(uuid = buyer, crateId = "beta"), 0, 10).gives.map { it.copy(id = 0) })
+            assertEquals(5, storage.listKeyGives(ReceiptFilter(playerName = "bUYER"), 0, 10).total)
+            val window = ReceiptFilter(uuid = buyer, createdFrom = Instant.parse("2026-12-01T10:01:00Z"), createdBefore = Instant.parse("2026-12-01T10:03:00Z"))
+            assertEquals(listOf(dropped, storeGive), storage.listKeyGives(window, 0, 10).gives.map { it.copy(id = 0, createdAt = Instant.EPOCH) })
+            val second = storage.listKeyGives(ReceiptFilter(uuid = buyer), 2, 2)
+            assertEquals(5, second.total)
+            assertEquals(listOf(dropped, storeGive), second.gives.map { it.copy(id = 0, createdAt = Instant.EPOCH) })
+            assertEquals(
+                listOf(batchGives[1], allGive),
+                storage.listKeyGives(ReceiptFilter(uuid = other), 0, 10).gives.map { it.copy(id = 0, createdAt = Instant.EPOCH) },
+            )
+        }
+    }
+
+    @Test
+    fun `slate audit answers a player who never got keys given to a full inventory from one command`() = runTest {
+        val playerId = UUID.randomUUID()
+        val player = mockk<Player> {
+            every { uniqueId } returns playerId
+            every { name } returns "Buyer"
+        }
+        val crate = mockk<CrateDefinition> {
+            every { id } returns "alpha"
+            every { name } returns "Alpha"
+        }
+        val keys = mockk<KeyService>()
+        coEvery { keys.deliverPhysicalKeys(player, match { it.id == "alpha" }, 5, InventoryFull.DROP) } returns
+            PhysicalKeyDelivery(0, 5, 0, KeyDropLocation("world", 10, 64, -3))
+        withStorage { storage ->
+            storage.recordOpenOperation(receiptCreate("op-1", "req-1", playerId, "alpha", playerName = "Buyer"), debitVirtualKeys = false)
+            val fullInventory = KeyGives(
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                keyService = keys,
+                storage = storage,
+                identity = ServerIdentity("server-a"),
+                crates = { id -> crate.takeIf { id == "alpha" } },
+                onlinePlayer = { id -> player.takeIf { id == playerId } },
+                onlinePlayers = { listOf(player) },
+                inventoryFull = { InventoryFull.DROP },
+                loading = { false },
+                notify = { _, _, _ -> },
+            )
+            runSlateCommand("slate key give $playerId alpha 5 --physical --transaction tbx-full", storage) {
+                withKeyCommandServices(storage)
+                every { Bukkit.getPlayer(playerId) } returns player
+                every { SlateAPI.plugin()!!.keyGives } returns fullInventory
+            }
+
+            val (sender, messages) = runSlateCommand("slate audit --player $playerId", storage) {
+                every { SlateAPI.storageService() } returns storage
+            }
+
+            verify { messages.send(sender, MessageKeys.AUDIT_LIST_ROW, match { it["crate"] == "alpha" }) }
+            verify { messages.send(sender, MessageKeys.AUDIT_GIVES_HEADER, mapOf<String, Any?>("first" to 1L, "last" to 1L, "total" to 1)) }
+            verify(exactly = 1) {
+                messages.send(
+                    sender,
+                    MessageKeys.AUDIT_GIVE_ROW,
+                    match {
+                        it["player"] == "Buyer" && it["amount"] == 5 && it["keyType"] == "physical" && it["crate"] == "alpha" &&
+                            it["source"] == "store" && it["server"] == "server-a"
+                    },
+                )
+            }
+            verify(exactly = 1) {
+                messages.render(MessageKeys.AUDIT_GIVE_DROPPED, mapOf<String, Any?>("amount" to 5, "location" to "world 10 64 -3"))
+            }
+            verify(exactly = 0) { messages.render(MessageKeys.AUDIT_GIVE_PLACED, any()) }
+            verify(exactly = 0) { messages.send(sender, MessageKeys.AUDIT_LIST_FOOTER, any()) }
+
+            val (stateSender, stateMessages) = runSlateCommand("slate audit --player $playerId --state key_consumed", storage) {
+                every { SlateAPI.storageService() } returns storage
+            }
+
+            verify(exactly = 0) { stateMessages.send(stateSender, MessageKeys.AUDIT_GIVES_HEADER, any()) }
+            verify(exactly = 0) { stateMessages.send(stateSender, MessageKeys.AUDIT_GIVES_EMPTY, any()) }
+        }
+    }
+
+    @Test
     fun `an offline give to a full inventory is delivered on the next join and exactly once over three rejoins`() = runTest {
         for (inventoryFull in InventoryFull.entries) {
             val playerId = UUID.randomUUID()
             withStorage { storage ->
                 val delivered = AtomicInteger()
                 val keys = mockk<KeyService>()
+                val feet = KeyDropLocation("world", 4, 70, -8)
                 coEvery { keys.deliverPhysicalKeys(any(), any(), 2, any()) } answers {
                     delivered.incrementAndGet()
-                    if (arg<InventoryFull>(3) == InventoryFull.DROP) PhysicalKeyDelivery(0, 2, 0) else PhysicalKeyDelivery(0, 0, 2)
+                    if (arg<InventoryFull>(3) == InventoryFull.DROP) PhysicalKeyDelivery(0, 2, 0, feet) else PhysicalKeyDelivery(0, 0, 2)
                 }
                 val crate = mockk<CrateDefinition> {
                     every { id } returns "alpha"
@@ -1626,7 +1765,7 @@ abstract class StorageServiceSuite {
                     notify = { _, key, _ -> told += key },
                 )
 
-                assertTrue(gives.queue(playerId, "Buyer", crate, 2, silent = false))
+                assertTrue(gives.queue(playerId, "Buyer", crate, 2, silent = false, KeyGiveSource.COMMAND))
                 job.children.toList().forEach { it.join() }
                 assertEquals(0, delivered.get())
 
@@ -1639,12 +1778,24 @@ abstract class StorageServiceSuite {
                 assertEquals(1, delivered.get(), inventoryFull.id)
                 assertFalse(storage.hasQueuedKeyGives(playerId))
                 assertEquals(emptyList<QueuedKeyGive>(), storage.listHeldKeyGives(10, Instant.now().plusSeconds(60)))
+                val queuedGive = KeyGiveRecord(playerId, "Buyer", "alpha", KeyType.Physical, 2, KeyGiveSource.COMMAND, queued = 2, serverId = "server-a")
+                val deliveredGive = queuedGive.copy(source = KeyGiveSource.OFFLINE_DELIVERY, queued = 0)
+                val recorded = storage.listKeyGives(ReceiptFilter(uuid = playerId), 0, 10)
+                assertEquals(2, recorded.total)
                 if (inventoryFull == InventoryFull.DROP) {
                     assertEquals(listOf(MessageKeys.KEYS_PHYSICAL_DROPPED), told.toList())
                     assertEquals(0, storage.getVirtualKeys(playerId, "alpha"))
+                    assertEquals(
+                        listOf(deliveredGive.copy(dropped = 2, droppedAt = feet), queuedGive),
+                        recorded.gives.map { it.copy(id = 0, createdAt = Instant.EPOCH) },
+                    )
                 } else {
                     assertEquals(listOf(MessageKeys.KEYS_OVERFLOW_VIRTUAL), told.toList())
                     assertEquals(2, storage.getVirtualKeys(playerId, "alpha"))
+                    assertEquals(
+                        listOf(deliveredGive.copy(virtual = 2), queuedGive),
+                        recorded.gives.map { it.copy(id = 0, createdAt = Instant.EPOCH) },
+                    )
                 }
             }
         }
@@ -1701,6 +1852,10 @@ abstract class StorageServiceSuite {
 
                 assertEquals(2, storage.getVirtualKeys(looked, "alpha"))
                 verify { messages.send(sender, MessageKeys.KEYS_PLAYER_NOT_FOUND, any()) }
+                assertEquals(
+                    listOf("NewBuyer" to KeyGiveSource.STORE),
+                    storage.listKeyGives(ReceiptFilter(playerName = "newbuyer"), 0, 10).gives.map { it.playerName to it.source },
+                )
             }
         } finally {
             KeyCommand.playerLookup = previous
@@ -2294,6 +2449,7 @@ abstract class StorageServiceSuite {
         )
 
         val SLATE_TABLES = setOf(
+            "key_gives",
             "virtual_keys",
             "pity",
             "cooldowns",

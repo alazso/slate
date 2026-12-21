@@ -35,6 +35,8 @@ import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.storage.KeyDelivery
+import so.alaz.slate.storage.KeyGiveRecord
+import so.alaz.slate.storage.KeyGiveSource
 import so.alaz.slate.storage.ServerIdentity
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
@@ -103,11 +105,19 @@ class KeyGiveAllTest {
         val players = List(5) { player() }
         val ids = players.map(Player::getUniqueId)
         val batches = CopyOnWriteArrayList<List<UUID>>()
-        coEvery { storage.addVirtualKeysToEach(any(), "alpha", 3) } answers { batches += firstArg<Collection<UUID>>().toList() }
+        val records = CopyOnWriteArrayList<KeyGiveRecord>()
+        coEvery { storage.addVirtualKeysToEach(any(), "alpha", 3, any()) } answers {
+            batches += firstArg<Collection<UUID>>().toList()
+            records += arg<List<KeyGiveRecord>>(3)
+        }
 
         val result = KeyGiveAll(storage, keyGives(), batchSize = 2).giveVirtual(players, crate, 3, silent = false, transactionId = null)
 
         assertEquals(listOf(ids.subList(0, 2), ids.subList(2, 4), ids.subList(4, 5)), batches.toList())
+        assertEquals(
+            ids.map { KeyGiveRecord(it, "P-$it", "alpha", KeyType.Virtual, 3, KeyGiveSource.GIVE_ALL, virtual = 3, serverId = "server-a") },
+            records.toList(),
+        )
         assertEquals(GiveAllResult(players = 5, given = 5, queued = 0, repeated = 0, failed = 0), result)
         assertEquals(ids.map { it to MessageKeys.KEYS_VIRTUAL_RECEIVED }, told.toList())
         assertEquals(emptyList<String>(), warnings())
@@ -120,7 +130,7 @@ class KeyGiveAllTest {
         val ids = players.map(Player::getUniqueId)
         val alreadyGiven = setOf(ids[1], ids[2])
         val batches = CopyOnWriteArrayList<List<KeyDelivery>>()
-        coEvery { storage.recordKeyDeliveries(any(), true) } answers {
+        coEvery { storage.recordKeyDeliveries(any(), true, any()) } answers {
             val deliveries = firstArg<List<KeyDelivery>>()
             batches += deliveries
             deliveries.filter { it.uuid !in alreadyGiven }
@@ -132,19 +142,19 @@ class KeyGiveAllTest {
         assertTrue(batches.flatten().all { it == KeyDelivery("tbx-1", it.uuid, "alpha", 2, KeyType.Virtual) })
         assertEquals(GiveAllResult(players = 4, given = 2, queued = 0, repeated = 2, failed = 0), result)
         assertEquals(listOf(ids[0], ids[3]), told.map { it.first })
-        coVerify(exactly = 0) { storage.addVirtualKeysToEach(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.addVirtualKeysToEach(any(), any(), any(), any()) }
     }
 
     @Test
     fun `a batch whose transaction fails is counted as failed, its players are named, and the next batch still runs`() = runTest {
         val players = List(4) { player() }
         val ids = players.map(Player::getUniqueId)
-        coEvery { storage.addVirtualKeysToEach(match<Collection<UUID>> { ids[0] in it }, "alpha", 1) } throws IllegalStateException("database down")
+        coEvery { storage.addVirtualKeysToEach(match<Collection<UUID>> { ids[0] in it }, "alpha", 1, any()) } throws IllegalStateException("database down")
 
         val result = KeyGiveAll(storage, keyGives(), batchSize = 2).giveVirtual(players, crate, 1, silent = true, transactionId = null)
 
         assertEquals(GiveAllResult(players = 4, given = 2, queued = 0, repeated = 0, failed = 2, failure = "database down"), result)
-        coVerify(exactly = 1) { storage.addVirtualKeysToEach(listOf(ids[2], ids[3]), "alpha", 1) }
+        coVerify(exactly = 1) { storage.addVirtualKeysToEach(listOf(ids[2], ids[3]), "alpha", 1, any()) }
         assertEquals(emptyList<Pair<UUID, String>>(), told.toList())
         val missed = warnings().single()
         assertTrue(missed.contains("gave no key to 2 of 4 player(s) (database down)")) { missed }
@@ -160,7 +170,7 @@ class KeyGiveAllTest {
         every { key.type } returns Material.TRIPWIRE_HOOK
         players.forEach { every { it.inventory.addItem(*anyVararg()) } returns hashMapOf() }
         val recorded = CopyOnWriteArrayList<List<KeyDelivery>>()
-        coEvery { storage.recordKeyDeliveries(any(), false) } answers {
+        coEvery { storage.recordKeyDeliveries(any(), false, any()) } answers {
             firstArg<List<KeyDelivery>>().also { recorded += it }
         }
         mockkStatic(Bukkit::class)
@@ -208,10 +218,10 @@ class KeyGiveAllTest {
         coEvery { keyService.deliverPhysicalKeys(stays, crate, 1, InventoryFull.DROP) } returns PhysicalKeyDelivery(1, 0, 0)
         coEvery { keyService.deliverPhysicalKeys(leaves, crate, 1, InventoryFull.DROP) } throws
             so.alaz.taffy.platform.EntityUnavailableException(leaves.uniqueId)
-        coEvery { storage.recordKeyDeliveries(any(), false) } answers {
+        coEvery { storage.recordKeyDeliveries(any(), false, any()) } answers {
             firstArg<List<KeyDelivery>>().filter { it.uuid != repeat.uniqueId }
         }
-        coEvery { storage.queueKeyGive(any(), any()) } returns true
+        coEvery { storage.queueKeyGive(any(), any(), any()) } returns true
 
         val result = KeyGiveAll(storage, keyGives(keyService)).givePhysical(
             listOf(stays, leaves, repeat),
@@ -225,7 +235,11 @@ class KeyGiveAllTest {
         coVerify(exactly = 0) { keyService.deliverPhysicalKeys(repeat, any(), any(), any()) }
         val leftId = leaves.uniqueId
         coVerify(exactly = 1) {
-            storage.queueKeyGive(match { it.uuid == leftId && it.transactionId == "tbx-2" }, null)
+            storage.queueKeyGive(
+                match { it.uuid == leftId && it.transactionId == "tbx-2" },
+                null,
+                match { it.source == KeyGiveSource.GIVE_ALL && it.queued == 1 && it.transactionId == "tbx-2" },
+            )
         }
         coVerify(exactly = 0) { storage.removeKeyDelivery(any(), any(), any()) }
     }
@@ -236,8 +250,8 @@ class KeyGiveAllTest {
         val second = player()
         val keyService = mockk<KeyService>()
         coEvery { keyService.deliverPhysicalKeys(second, crate, 1, InventoryFull.DROP) } throws KeysNotGivenException("no key item")
-        coEvery { storage.recordKeyDeliveries(match { it.single().uuid == first.uniqueId }, false) } throws IllegalStateException("database down")
-        coEvery { storage.recordKeyDeliveries(match { it.single().uuid == second.uniqueId }, false) } answers { firstArg() }
+        coEvery { storage.recordKeyDeliveries(match { it.single().uuid == first.uniqueId }, false, any()) } throws IllegalStateException("database down")
+        coEvery { storage.recordKeyDeliveries(match { it.single().uuid == second.uniqueId }, false, any()) } answers { firstArg() }
 
         val result = KeyGiveAll(storage, keyGives(keyService), batchSize = 1).givePhysical(
             listOf(first, second),
@@ -265,7 +279,7 @@ class KeyGiveAllTest {
             GiveAllResult(players = 3, given = 0, queued = 0, repeated = 0, failed = 3, failure = "Slate disabled before their batch ran"),
             result,
         )
-        coVerify(exactly = 0) { storage.addVirtualKeysToEach(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.addVirtualKeysToEach(any(), any(), any(), any()) }
         val (stopped, missed) = warnings()
         assertTrue(stopped.contains("2 of 2 batch(es)")) { stopped }
         assertTrue(missed.endsWith(": " + players.joinToString(", ") { it.name })) { missed }
@@ -277,7 +291,7 @@ class KeyGiveAllTest {
         val gives = keyGives()
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        coEvery { storage.addVirtualKeysToEach(any(), "alpha", 1) } coAnswers {
+        coEvery { storage.addVirtualKeysToEach(any(), "alpha", 1, any()) } coAnswers {
             started.complete(Unit)
             release.await()
         }
@@ -292,7 +306,7 @@ class KeyGiveAllTest {
         val result = giving.await()
 
         assertEquals(GiveAllResult(players = 3, given = 2, queued = 0, repeated = 0, failed = 1, failure = "Slate disabled before their batch ran"), result)
-        coVerify(exactly = 1) { storage.addVirtualKeysToEach(any(), any(), any()) }
+        coVerify(exactly = 1) { storage.addVirtualKeysToEach(any(), any(), any(), any()) }
         assertTrue(warnings().last().endsWith(": ${players[2].name}")) { warnings().toString() }
     }
 }

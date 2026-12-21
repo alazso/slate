@@ -110,10 +110,11 @@ abstract class TakeoverSuite {
         val after = database.rows()
         assertEquals(
             before - VERSION_TABLE - OPERATIONS - PENDING - OPEN_LOG,
-            after - versionTable - BASELINE_TABLE - OPERATIONS - PENDING - OPEN_LOG - KEY_DELIVERIES - QUEUED_KEY_GIVES,
+            after - versionTable - BASELINE_TABLE - OPERATIONS - PENDING - OPEN_LOG - KEY_DELIVERIES - QUEUED_KEY_GIVES - KEY_GIVES,
         )
         assertEquals(emptyList<List<String>>(), after.getValue(KEY_DELIVERIES))
         assertEquals(emptyList<List<String>>(), after.getValue(QUEUED_KEY_GIVES))
+        assertEquals(emptyList<List<String>>(), after.getValue(KEY_GIVES))
         assertEquals(before.getValue(PENDING).map { it + List(PENDING_COLUMNS) { "NULL" } }, after.getValue(PENDING))
         assertEquals(before.getValue(OPEN_LOG).map { it + "NULL" }.sortedBy { it.toString() }, after.getValue(OPEN_LOG))
         val receipts = before.getValue(OPERATIONS).map { row ->
@@ -265,6 +266,9 @@ abstract class TakeoverSuite {
 
         /** The table of queued physical key gives, which migration 14 creates empty. */
         const val QUEUED_KEY_GIVES = "queued_key_gives"
+
+        /** The table of key gives `/slate audit` lists, which migration 16 creates empty. */
+        const val KEY_GIVES = "key_gives"
 
         /**
          * The pending prizes, to which migration 9 adds the column `remaining` and migration 10 the column `snapshot`,

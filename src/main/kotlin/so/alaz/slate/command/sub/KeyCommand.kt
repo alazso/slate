@@ -21,14 +21,13 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.crate.CrateConfigException
 import so.alaz.slate.crate.CrateDefinition
-import so.alaz.slate.key.KeyDeliveries
 import so.alaz.slate.key.KeyGiveAll
-import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.key.KeyGives
 import so.alaz.slate.key.KeysNotGivenException
 import so.alaz.slate.key.PhysicalGive
 import so.alaz.slate.storage.KeyDelivery
+import so.alaz.slate.storage.KeyGiveSource
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateText
 import so.alaz.slate.util.LogUtil
@@ -218,13 +217,12 @@ object KeyCommand {
         val scope = SlateAPI.pluginScope()
         val keyService = SlateAPI.keyService()
         val keyGives = SlateAPI.plugin()?.keyGives
-        val deliveries = SlateAPI.storageService()?.let(::KeyDeliveries)
-        if (scope == null || keyService == null || keyGives == null || (transactionId != null && deliveries == null)) {
+        if (scope == null || keyService == null || keyGives == null) {
             CommandMessages.notInitialized(sender)
             return 0
         }
         val report = Report(sender, type, crateId, transactionId, reason)
-        val give = Give(keyService, keyGives, deliveries, transactionId, crate, amount, silent)
+        val give = Give(keyGives, transactionId, crate, amount, silent)
 
         if (target == null) {
             scope.launch {
@@ -234,13 +232,14 @@ object KeyCommand {
                     return@launch
                 }
                 val result = runCatching {
-                    if (usePhysical) give.queuePhysical(uuid, playerArg) else give.virtual(uuid, playerArg)
+                    if (usePhysical) give.queuePhysical(uuid, playerArg) else give.virtual(uuid, playerArg, playerArg)
                 }
                 report.send(playerArg, physical = usePhysical, result)
             }
             return Command.SINGLE_SUCCESS
         }
         val targetUuid = target.uniqueId
+        val knownName = target.name ?: playerArg.takeIf { PlayerLookup.isPlayerName(it) }
         val physicalTarget = if (usePhysical) Bukkit.getPlayer(targetUuid) else null
 
         if (usePhysical && type == MutationType.GIVE) {
@@ -274,7 +273,7 @@ object KeyCommand {
                     GiveOutcome.Done("Removed $removed/$amount physical key(s) for '$crateId' from ${physicalTarget.name}.")
                 } else {
                     when (type) {
-                        MutationType.GIVE -> give.virtual(targetUuid, playerArg)
+                        MutationType.GIVE -> give.virtual(targetUuid, playerArg, knownName)
 
                         MutationType.TAKE -> {
                             keyService.takeVirtualKeys(targetUuid, crateId, amount)
@@ -294,34 +293,31 @@ object KeyCommand {
     }
 
     /**
-     * A give of [amount] keys of [crate] that tells the player what arrived unless [silent]. With [transactionId], the
-     * give is recorded through [deliveries] and gives nothing when that transaction already gave keys of the crate to
-     * the player.
+     * A give of [amount] keys of [crate] that tells the player what arrived unless [silent], recorded for
+     * `/slate audit` as a give of [KeyGiveSource.STORE] with [transactionId] and of [KeyGiveSource.COMMAND] without
+     * one. With [transactionId], the give gives nothing when that transaction already gave keys of the crate to the
+     * player.
      */
     private class Give(
-        private val keyService: KeyService,
         private val keyGives: KeyGives,
-        private val deliveries: KeyDeliveries?,
         private val transactionId: String?,
         private val crate: CrateDefinition,
         private val amount: Int,
         private val silent: Boolean,
     ) {
-        /** Gives virtual keys to [uuid], named [playerName]. */
-        suspend fun virtual(uuid: UUID, playerName: String): GiveOutcome {
-            if (transactionId == null || deliveries == null) {
-                keyService.giveVirtualKeys(uuid, crate.id, amount, silent = silent)
-            } else if (!deliveries.giveVirtual(KeyDelivery(transactionId, uuid, crate.id, amount, KeyType.Virtual))) {
-                return GiveOutcome.Repeated
-            }
-            keyGives.notifyVirtual(uuid, crate, amount, silent)
+        private val source = if (transactionId == null) KeyGiveSource.COMMAND else KeyGiveSource.STORE
+
+        /** Gives virtual keys to [uuid], shown to the sender as [playerName] and recorded with the name [knownName]. */
+        suspend fun virtual(uuid: UUID, playerName: String, knownName: String?): GiveOutcome {
+            val delivery = transactionId?.let { KeyDelivery(it, uuid, crate.id, amount, KeyType.Virtual) }
+            if (!keyGives.giveVirtual(uuid, knownName, crate, amount, silent, source, delivery)) return GiveOutcome.Repeated
             return GiveOutcome.Done("Granted $amount virtual key(s) for '${crate.id}' to $playerName.")
         }
 
         /** Gives physical keys to the online [player], or queues them when the player's thread takes no task. */
         suspend fun physical(player: Player): GiveOutcome {
             val name = player.name
-            return when (val given = keyGives.givePhysical(player, crate, amount, silent, delivery(player.uniqueId))) {
+            return when (val given = keyGives.givePhysical(player, crate, amount, silent, source, delivery(player.uniqueId))) {
                 is PhysicalGive.Delivered -> {
                     val delivered = given.delivery
                     val overflow = listOfNotNull(
@@ -345,7 +341,7 @@ object KeyCommand {
 
         /** Queues physical keys for the offline player [uuid], named [playerName], given when the player is online. */
         suspend fun queuePhysical(uuid: UUID, playerName: String): GiveOutcome =
-            if (keyGives.queue(uuid, playerName, crate, amount, silent, delivery(uuid))) {
+            if (keyGives.queue(uuid, playerName, crate, amount, silent, source, delivery(uuid))) {
                 GiveOutcome.Done(queuedMessage(playerName))
             } else {
                 GiveOutcome.Repeated

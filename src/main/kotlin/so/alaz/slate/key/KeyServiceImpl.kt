@@ -80,11 +80,15 @@ class KeyServiceImpl(
         val left = player.inventory.addItem(*stacks.toTypedArray()).values
         val leftAmount = left.sumOf { it.amount }
         var dropped = 0
-        if (inventoryFull == InventoryFull.DROP) {
+        var droppedAt: KeyDropLocation? = null
+        if (inventoryFull == InventoryFull.DROP && left.isNotEmpty()) {
+            val location = player.location
+            val world = player.world
             left.forEach { stack ->
-                player.world.dropItem(player.location, stack)
+                world.dropItem(location, stack)
                 dropped += stack.amount
             }
+            droppedAt = KeyDropLocation(world.name, location.blockX, location.blockY, location.blockZ)
         }
         try {
             player.saveData()
@@ -95,6 +99,7 @@ class KeyServiceImpl(
             given = amount - leftAmount,
             dropped = dropped,
             virtual = if (inventoryFull == InventoryFull.VIRTUAL) leftAmount else 0,
+            droppedAt = droppedAt,
         )
     }
 

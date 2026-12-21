@@ -25,6 +25,8 @@ import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.probability.ChanceFormatter
 import so.alaz.slate.storage.DeliveryStepStatus
+import so.alaz.slate.storage.KeyGivePage
+import so.alaz.slate.storage.KeyGiveRecord
 import so.alaz.slate.storage.OpenOperation
 import so.alaz.slate.storage.OpenOperationState
 import so.alaz.slate.storage.QueuedKeyGive
@@ -37,8 +39,9 @@ import so.alaz.taffy.platform.CommandHelpers
 
 /**
  * `/slate audit [query]`: lists the receipts of openings a page at a time, filtered as [AuditQuery] reads the query,
- * or shows one receipt in full. Receipt ids in the output run `/slate audit <id>` when clicked, and the page links run
- * the same query for the page before or after it.
+ * or shows one receipt in full. A query that names a player and no state also lists that player's key gives, the same
+ * page of them, matching the crate and times of the query. Receipt ids in the output run `/slate audit <id>` when
+ * clicked, and the page links run the same query for the page before or after it.
  */
 object AuditCommand {
     private const val COMMAND = "/slate audit"
@@ -139,6 +142,7 @@ object AuditCommand {
     ) {
         val offset = ((query.page - 1).toLong() * query.pageSize).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val page = storage.listReceipts(filter, offset, query.pageSize)
+        val gives = if (query.filter.listsKeyGives) storage.listKeyGives(filter, offset, query.pageSize) else null
         val checks = if (query.filter.listsEveryReceipt && query.page == 1) {
             val staleBefore = now.minus(STALE_AFTER)
             Checks(
@@ -151,7 +155,7 @@ object AuditCommand {
         }
         val linked = if (query.filter.until == null) query.copy(filter = query.filter.copy(until = now)) else query
         CommandMessages.dispatchForSender(sender) {
-            sendPage(sender, messages, query, linked, page)
+            sendPage(sender, messages, query, linked, page, gives)
             checks?.let { listChecks(sender, messages, it) }
         }
     }
@@ -163,36 +167,54 @@ object AuditCommand {
         val keyGives: List<QueuedKeyGive>,
     )
 
-    /** Sends [page] of [query], with links to the pages of [linked] before and after it. Call on the sender's thread. */
+    /**
+     * Sends [page] of [query] and, when not null, the key gives [gives] of the same page, with links to the pages of
+     * [linked] before and after it. The page count is that of whichever of the two has more. Call on the sender's
+     * thread.
+     */
     private fun sendPage(
         sender: CommandSender,
         messages: SlateMessages,
         query: AuditQuery.Listing,
         linked: AuditQuery.Listing,
         page: ReceiptPage,
+        gives: KeyGivePage?,
     ) {
+        val pages = maxOf(pageCount(page.total, query.pageSize), pageCount(gives?.total ?: 0, query.pageSize))
+        val first = (query.page - 1).toLong() * query.pageSize + 1
         if (page.total == 0) {
             CommandMessages.chat(sender, MessageKeys.AUDIT_LIST_EMPTY)
-            return
+        } else if (page.receipts.isNotEmpty()) {
+            CommandMessages.chat(
+                sender,
+                MessageKeys.AUDIT_LIST_HEADER,
+                mapOf(
+                    "first" to first,
+                    "last" to first + page.receipts.size - 1,
+                    "total" to page.total,
+                    "keys" to page.keysKept,
+                    "unknown" to page.keysUnknown,
+                ),
+            )
+            page.receipts.forEach { sendRow(sender, messages, it) }
         }
-        val pages = (page.total - 1) / query.pageSize + 1
-        if (page.receipts.isEmpty()) {
+        if (gives != null) {
+            if (gives.total == 0) {
+                CommandMessages.chat(sender, MessageKeys.AUDIT_GIVES_EMPTY)
+            } else if (gives.gives.isNotEmpty()) {
+                CommandMessages.chat(
+                    sender,
+                    MessageKeys.AUDIT_GIVES_HEADER,
+                    mapOf("first" to first, "last" to first + gives.gives.size - 1, "total" to gives.total),
+                )
+                gives.gives.forEach { sendGiveRow(sender, messages, it) }
+            }
+        }
+        val shown = page.receipts.isNotEmpty() || gives?.gives?.isNotEmpty() == true
+        if (!shown && pages > 0) {
             CommandMessages.chat(sender, MessageKeys.AUDIT_PAGE_PAST_END, mapOf("page" to query.page, "pages" to pages))
             return
         }
-        val first = (query.page - 1).toLong() * query.pageSize + 1
-        CommandMessages.chat(
-            sender,
-            MessageKeys.AUDIT_LIST_HEADER,
-            mapOf(
-                "first" to first,
-                "last" to first + page.receipts.size - 1,
-                "total" to page.total,
-                "keys" to page.keysKept,
-                "unknown" to page.keysUnknown,
-            ),
-        )
-        page.receipts.forEach { sendRow(sender, messages, it) }
         if (pages > 1) {
             CommandMessages.chat(
                 sender,
@@ -206,6 +228,9 @@ object AuditCommand {
             )
         }
     }
+
+    /** How many pages of [size] rows [total] rows take. */
+    private fun pageCount(total: Int, size: Int): Int = if (total == 0) 0 else (total - 1) / size + 1
 
     /** The link under [key] that runs page [page] of [query], or nothing when [page] is not one of [pages]. */
     private fun pageLink(messages: SlateMessages, key: String, query: AuditQuery.Listing, page: Int, pages: Int): Component {
@@ -228,6 +253,46 @@ object AuditCommand {
                 "prize" to (op.prizeId ?: "-"),
             ),
         )
+    }
+
+    private fun sendGiveRow(sender: CommandSender, messages: SlateMessages, give: KeyGiveRecord) {
+        CommandMessages.chat(
+            sender,
+            MessageKeys.AUDIT_GIVE_ROW,
+            mapOf(
+                "time" to ROW_TIME.format(give.createdAt),
+                "player" to (give.playerName ?: give.uuid.toString()),
+                "amount" to give.amount,
+                "keyType" to if (give.keyType == KeyType.Physical) "physical" else "virtual",
+                "crate" to give.crateId,
+                "source" to give.source.serialized,
+                "transaction" to (give.transactionId?.let { copyable(messages, it) } ?: Component.text("-")),
+                "server" to (give.serverId ?: "-"),
+                "outcome" to outcome(messages, give),
+            ),
+        )
+    }
+
+    /** Where the keys of [give] went, each place as its message, separated by commas. */
+    private fun outcome(messages: SlateMessages, give: KeyGiveRecord): Component {
+        val parts = listOfNotNull(
+            give.placed.takeIf { it > 0 }?.let { messages.render(MessageKeys.AUDIT_GIVE_PLACED, mapOf("amount" to it)) },
+            give.dropped.takeIf { it > 0 }?.let {
+                messages.render(
+                    MessageKeys.AUDIT_GIVE_DROPPED,
+                    mapOf("amount" to it, "location" to (give.droppedAt?.toString() ?: "-")),
+                )
+            },
+            give.virtual.takeIf { it > 0 }?.let { messages.render(MessageKeys.AUDIT_GIVE_VIRTUAL, mapOf("amount" to it)) },
+            give.queued.takeIf { it > 0 }?.let { messages.render(MessageKeys.AUDIT_GIVE_QUEUED, mapOf("amount" to it)) },
+        )
+        if (parts.isEmpty()) return messages.render(MessageKeys.AUDIT_GIVE_NOTHING)
+        val outcome = Component.text()
+        parts.forEachIndexed { index, part ->
+            if (index > 0) outcome.append(Component.text(", "))
+            outcome.append(part)
+        }
+        return outcome.build()
     }
 
     /** [shown], which runs `/slate audit <operationId>` when clicked. */
