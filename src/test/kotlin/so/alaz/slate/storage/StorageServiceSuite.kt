@@ -839,6 +839,221 @@ abstract class StorageServiceSuite {
     }
 
     @Test
+    fun `receipts are listed newest first by player, crate, state and time, a page at a time, with the keys they kept`() = runTest {
+        val alex = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        val clock = SteppedClock(Instant.parse("2026-12-01T10:00:00Z"))
+        withStorage(clock) { storage ->
+            suspend fun open(id: String, uuid: UUID, crate: String, keys: Int, at: String) {
+                clock.now = Instant.parse(at)
+                val name = if (uuid == alex) "Alex" else "Sam"
+                storage.recordOpenOperation(
+                    receiptCreate(id, "req-$id", uuid, crate, keysDebited = keys, playerName = name),
+                    debitVirtualKeys = false,
+                )
+            }
+            open("op-1", alex, "rare", 1, "2026-12-01T10:00:00Z")
+            open("op-2", alex, "rare", 2, "2026-12-02T10:00:00Z")
+            open("op-3", alex, "epic", 3, "2026-12-03T10:00:00Z")
+            open("op-4", other, "rare", 4, "2026-12-04T10:00:00Z")
+            open("op-5", alex, "rare", 5, "2026-12-05T10:00:00Z")
+            storage.advanceOpenOperation("op-5", setOf(OpenOperationState.KEY_CONSUMED), OpenTransition(OpenOperationState.FAILED, "refunded"))
+            storage.advanceOpenOperation("op-2", setOf(OpenOperationState.KEY_CONSUMED), OpenTransition(OpenOperationState.DELIVERED, "delivered"))
+
+            val all = storage.listReceipts(ReceiptFilter(), 0, 10)
+            val byPlayer = storage.listReceipts(ReceiptFilter(uuid = alex), 0, 10)
+            val byName = storage.listReceipts(ReceiptFilter(playerName = "aLeX"), 0, 10)
+            val byCrate = storage.listReceipts(ReceiptFilter(uuid = alex, crateId = "rare"), 0, 10)
+            val byState = storage.listReceipts(ReceiptFilter(states = setOf(OpenOperationState.DELIVERED, OpenOperationState.FAILED)), 0, 10)
+            val byTime = storage.listReceipts(
+                ReceiptFilter(createdFrom = Instant.parse("2026-12-02T10:00:00Z"), createdBefore = Instant.parse("2026-12-04T10:00:00Z")),
+                0,
+                10,
+            )
+            val secondPage = storage.listReceipts(ReceiptFilter(), 2, 2)
+            val none = storage.listReceipts(ReceiptFilter(crateId = "missing"), 0, 10)
+
+            assertEquals(listOf("op-5", "op-4", "op-3", "op-2", "op-1"), all.receipts.map { it.operationId })
+            assertEquals(5, all.total)
+            assertEquals(10L, all.keysKept)
+            assertEquals(Instant.parse("2026-12-05T10:00:00Z"), all.receipts.first().createdAt)
+            assertEquals(listOf("op-5", "op-3", "op-2", "op-1"), byPlayer.receipts.map { it.operationId })
+            assertEquals(6L, byPlayer.keysKept)
+            assertEquals(byPlayer.receipts.map { it.operationId }, byName.receipts.map { it.operationId })
+            assertEquals(listOf("op-5", "op-2", "op-1"), byCrate.receipts.map { it.operationId })
+            assertEquals(listOf("op-5", "op-2"), byState.receipts.map { it.operationId })
+            assertEquals(2L, byState.keysKept)
+            assertEquals(listOf("op-3", "op-2"), byTime.receipts.map { it.operationId })
+            assertEquals(listOf("op-3", "op-2"), secondPage.receipts.map { it.operationId })
+            assertEquals(5, secondPage.total)
+            assertEquals(ReceiptPage(emptyList(), 0, 0L, 0L), none)
+            assertEquals(0L, all.keysUnknown)
+
+            clock.now = Instant.parse("2026-12-06T10:00:00Z")
+            storage.recordOpenOperation(
+                receiptCreate("op-6", "req-op-6", alex, "legendary", KeyType.Physical, OpenOperationState.CREATED, keysDebited = 6),
+                debitVirtualKeys = false,
+            )
+            storage.recordOpenOperation(receiptCreate("op-7", "req-op-7", alex, "legendary", keysDebited = 7), debitVirtualKeys = false)
+            storage.recordOpenOperation(receiptCreate("op-8", "req-op-8", alex, "legendary", keysDebited = 8), debitVirtualKeys = false)
+            storage.advanceOpenOperation("op-7", setOf(OpenOperationState.KEY_CONSUMED), OpenTransition(OpenOperationState.UNKNOWN, "unknown"))
+            val unsure = storage.listReceipts(ReceiptFilter(crateId = "legendary"), 0, 10)
+
+            assertEquals(3, unsure.total)
+            assertEquals(8L, unsure.keysKept)
+            assertEquals(13L, unsure.keysUnknown)
+        }
+    }
+
+    @Test
+    fun `a receipt is found by its id or the start of it, with its history oldest first`() = runTest {
+        val playerId = UUID.randomUUID()
+        val clock = SteppedClock(Instant.parse("2026-12-01T10:00:00Z"))
+        withStorage(clock) { storage ->
+            storage.recordOpenOperation(receiptCreate("abc-1", "req-1", playerId, "rare"), debitVirtualKeys = false)
+            clock.now = Instant.parse("2026-12-01T10:00:01Z")
+            storage.recordOpenOperation(receiptCreate("abc-12", "req-2", playerId, "rare"), debitVirtualKeys = false)
+            storage.recordOpenOperation(receiptCreate("a%c-3", "req-3", playerId, "rare"), debitVirtualKeys = false)
+            clock.now = Instant.parse("2026-12-01T10:00:02Z")
+            storage.advanceOpenOperation("abc-1", setOf(OpenOperationState.KEY_CONSUMED), OpenTransition(OpenOperationState.DELIVERED, "delivered"))
+
+            assertEquals(listOf("abc-1"), storage.findReceipts("abc-1", 10).map { it.operationId })
+            assertEquals(listOf("abc-12", "abc-1"), storage.findReceipts("abc", 10).map { it.operationId })
+            assertEquals(listOf("abc-12"), storage.findReceipts("abc", 1).map { it.operationId })
+            assertEquals(listOf("a%c-3"), storage.findReceipts("a%", 10).map { it.operationId })
+            assertEquals(emptyList<OpenOperation>(), storage.findReceipts("a_c", 10))
+            assertEquals(emptyList<OpenOperation>(), storage.findReceipts("", 10))
+            assertEquals(
+                listOf(
+                    ReceiptStep(OpenOperationState.KEY_CONSUMED.name, "key consumed", Instant.parse("2026-12-01T10:00:00Z")),
+                    ReceiptStep(OpenOperationState.DELIVERED.name, "delivered", Instant.parse("2026-12-01T10:00:02Z")),
+                ),
+                storage.listReceiptSteps("abc-1", 10),
+            )
+            assertEquals(1, storage.listReceiptSteps("abc-1", 1).size)
+        }
+    }
+
+    @Test
+    fun `slate audit answers a player who lost 10 keys from one command and shows each receipt in full`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            storage.setVirtualKeys(playerId, "rare", 10)
+            repeat(10) { index ->
+                val id = "receipt-$index"
+                storage.recordOpenOperation(receiptCreate(id, "req-$index", playerId, "rare"), debitVirtualKeys = true)
+                storage.advanceOpenOperation(
+                    id,
+                    setOf(OpenOperationState.KEY_CONSUMED),
+                    OpenTransition(
+                        OpenOperationState.DELIVERED,
+                        "delivered",
+                        prizeId = "diamond",
+                        update = OpenReceiptUpdate(
+                            rollValue = 0.25,
+                            rollSeed = 42L,
+                            effectiveChance = 0.5,
+                            deliverySteps = listOf(DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.CONFIRMED, "diamond x1")),
+                        ),
+                    ),
+                )
+            }
+            assertEquals(0, storage.getVirtualKeys(playerId, "rare"))
+            val noPlayerByName: () -> Unit = {
+                every { SlateAPI.storageService() } returns storage
+                every { Bukkit.getPlayerExact(any()) } returns null
+                every { Bukkit.getOfflinePlayerIfCached(any()) } returns null
+            }
+
+            val (sender, messages) = runSlateCommand("slate audit --player alex --crate rare", storage, noPlayerByName)
+
+            verify {
+                messages.send(
+                    sender,
+                    MessageKeys.AUDIT_LIST_HEADER,
+                    mapOf<String, Any?>("first" to 1L, "last" to 10L, "total" to 10, "keys" to 10L, "unknown" to 0L),
+                )
+            }
+            verify(exactly = 10) {
+                messages.send(
+                    sender,
+                    MessageKeys.AUDIT_LIST_ROW,
+                    match { it["player"] == "Alex" && it["keys"] == "1" && it["state"] == OpenOperationState.DELIVERED && it["prize"] == "diamond" },
+                )
+            }
+            verify(exactly = 0) { messages.send(sender, MessageKeys.AUDIT_LIST_FOOTER, any()) }
+            verify(exactly = 0) { messages.send(sender, MessageKeys.AUDIT_UNKNOWN_EMPTY, any()) }
+
+            val (detailSender, detail) = runSlateCommand("slate audit receipt-3", storage) {
+                every { SlateAPI.storageService() } returns storage
+            }
+
+            verify { detail.send(detailSender, MessageKeys.AUDIT_DETAIL_HEADER, match { it["state"] == OpenOperationState.DELIVERED }) }
+            verify { detail.send(detailSender, MessageKeys.AUDIT_DETAIL_COST, match { it["keys"] == "1" && it["charged"] == "0" }) }
+            verify {
+                detail.send(
+                    detailSender,
+                    MessageKeys.AUDIT_DETAIL_ROLL,
+                    mapOf<String, Any?>("prize" to "diamond", "chance" to "50%", "roll" to "0.25", "seed" to "42", "selector" to "1"),
+                )
+            }
+            verify { detail.send(detailSender, MessageKeys.AUDIT_DETAIL_HASH, any()) }
+            verify {
+                detail.send(
+                    detailSender,
+                    MessageKeys.AUDIT_DETAIL_STEP,
+                    mapOf<String, Any?>("index" to 1, "type" to DeliveryStep.ITEM, "status" to DeliveryStepStatus.CONFIRMED, "detail" to "diamond x1"),
+                )
+            }
+            verify { detail.send(detailSender, MessageKeys.AUDIT_DETAIL_HISTORY_HEADER, mapOf("count" to 2)) }
+            verify { detail.send(detailSender, MessageKeys.AUDIT_DETAIL_HISTORY_ROW, match { it["message"] == "delivered" }) }
+        }
+    }
+
+    @Test
+    fun `slate audit with no query lists the first page of receipts and then the receipts to check by hand`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            repeat(12) { index ->
+                storage.recordOpenOperation(receiptCreate("op-$index", "req-$index", playerId, "rare"), debitVirtualKeys = false)
+            }
+            storage.advanceOpenOperation("op-0", setOf(OpenOperationState.KEY_CONSUMED), OpenTransition(OpenOperationState.UNKNOWN, "unknown"))
+
+            val (sender, messages) = runSlateCommand("slate audit", storage) {
+                every { SlateAPI.storageService() } returns storage
+            }
+
+            verify { messages.send(sender, MessageKeys.AUDIT_LIST_HEADER, mapOf<String, Any?>("first" to 1L, "last" to 10L, "total" to 12, "keys" to 11L, "unknown" to 1L)) }
+            verify(exactly = 10) { messages.send(sender, MessageKeys.AUDIT_LIST_ROW, any()) }
+            verify { messages.send(sender, MessageKeys.AUDIT_LIST_FOOTER, match { it["page"] == 1 && it["pages"] == 2 }) }
+            verify { messages.send(sender, MessageKeys.AUDIT_UNKNOWN_HEADER, mapOf("count" to 1)) }
+            verify(exactly = 1) { messages.send(sender, MessageKeys.AUDIT_UNKNOWN_ROW, match { it["state"] == OpenOperationState.UNKNOWN }) }
+
+            val (pageSender, page) = runSlateCommand("slate audit --page 2", storage) {
+                every { SlateAPI.storageService() } returns storage
+            }
+
+            verify { page.send(pageSender, MessageKeys.AUDIT_LIST_HEADER, mapOf<String, Any?>("first" to 11L, "last" to 12L, "total" to 12, "keys" to 11L, "unknown" to 1L)) }
+            verify(exactly = 2) { page.send(pageSender, MessageKeys.AUDIT_LIST_ROW, any()) }
+            verify(exactly = 0) { page.send(pageSender, MessageKeys.AUDIT_UNKNOWN_HEADER, any()) }
+
+            val (pinnedSender, pinned) = runSlateCommand("slate audit --until 2999-01-01", storage) {
+                every { SlateAPI.storageService() } returns storage
+            }
+
+            verify(exactly = 10) { pinned.send(pinnedSender, MessageKeys.AUDIT_LIST_ROW, any()) }
+            verify { pinned.send(pinnedSender, MessageKeys.AUDIT_UNKNOWN_HEADER, mapOf("count" to 1)) }
+
+            val (prefixSender, prefix) = runSlateCommand("slate audit op-", storage) {
+                every { SlateAPI.storageService() } returns storage
+            }
+
+            verify { prefix.send(prefixSender, MessageKeys.AUDIT_AMBIGUOUS_MORE, mapOf<String, Any?>("id" to "op-", "count" to 10)) }
+            verify(exactly = 10) { prefix.send(prefixSender, MessageKeys.AUDIT_LIST_ROW, any()) }
+        }
+    }
+
+    @Test
     fun `the open history lists an opening once its delivery ended and max pulls count it from its selection`() = runTest {
         val playerId = UUID.randomUUID()
         withStorage { storage ->
@@ -2040,14 +2255,23 @@ abstract class StorageServiceSuite {
         assertFalse(text.contains(server.password())) { text }
     }
 
-    private suspend fun withStorage(block: suspend (TaffyStorage) -> Unit) {
-        val storage = TaffyStorage(storagePlugin(dataPath), ErrorReports(), database.settings)
+    private suspend fun withStorage(clock: Clock = Clock.systemUTC(), block: suspend (TaffyStorage) -> Unit) {
+        val storage = TaffyStorage(storagePlugin(dataPath), ErrorReports(), database.settings, clock)
         try {
             storage.initialize()
             block(storage)
         } finally {
             storage.shutdown()
         }
+    }
+
+    /** A clock that reads [now], which a test moves. */
+    private class SteppedClock(@Volatile var now: Instant) : Clock() {
+        override fun getZone(): java.time.ZoneId = java.time.ZoneOffset.UTC
+
+        override fun withZone(zone: java.time.ZoneId?): Clock = this
+
+        override fun instant(): Instant = now
     }
 
     private companion object {

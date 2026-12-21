@@ -13,6 +13,7 @@ import java.sql.SQLException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Future
@@ -36,6 +37,7 @@ import so.alaz.taffy.storage.CommitUnknownException
 import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.Migration
 import so.alaz.taffy.storage.MoneyColumn
+import so.alaz.taffy.storage.Params
 import so.alaz.taffy.storage.Row
 import so.alaz.taffy.storage.Storage
 import so.alaz.taffy.storage.StorageException
@@ -885,6 +887,81 @@ class TaffyStorage(
         )
     }
 
+    override suspend fun listReceipts(filter: ReceiptFilter, offset: Int, limit: Int): ReceiptPage = read { tx ->
+        val conditions = mutableListOf<String>()
+        val binders = mutableListOf<(Params) -> Unit>()
+        when {
+            filter.uuid != null -> {
+                conditions += "uuid = ?"
+                binders += { it.uuid(filter.uuid) }
+            }
+            filter.playerName != null -> {
+                conditions += "LOWER(player_name) = ?"
+                binders += { it.text(filter.playerName.lowercase(Locale.ROOT)) }
+            }
+        }
+        filter.crateId?.let { crateId ->
+            conditions += "crate_id = ?"
+            binders += { it.text(crateId) }
+        }
+        if (filter.states.isNotEmpty()) {
+            conditions += "state IN (${filter.states.joinToString(", ") { "?" }})"
+            filter.states.forEach { state -> binders += { it.text(state.name) } }
+        }
+        filter.createdFrom?.let { from ->
+            conditions += "created_at >= ?"
+            binders += { it.time(from) }
+        }
+        filter.createdBefore?.let { before ->
+            conditions += "created_at < ?"
+            binders += { it.time(before) }
+        }
+        val where = if (conditions.isEmpty()) "" else " WHERE " + conditions.joinToString(" AND ")
+        val filtered = Tx.Binder { params -> binders.forEach { it(params) } }
+        val totals = tx.queryOne(
+            "SELECT COUNT(*) AS receipts, SUM(CASE WHEN state IN (?, ?, ?, ?) THEN 0 ELSE keys_debited END) AS kept, " +
+                "SUM(CASE WHEN state IN (?, ?) THEN keys_debited ELSE 0 END) AS unknown_keys FROM open_operations$where",
+            { params ->
+                params.text(OpenOperationState.FAILED.name).text(OpenOperationState.REFUNDING.name)
+                    .text(OpenOperationState.CREATED.name).text(OpenOperationState.UNKNOWN.name)
+                    .text(OpenOperationState.CREATED.name).text(OpenOperationState.UNKNOWN.name)
+                filtered.bind(params)
+            },
+            { Triple(it.integer("receipts") ?: 0L, it.integer("kept") ?: 0L, it.integer("unknown_keys") ?: 0L) },
+        ).orElse(Triple(0L, 0L, 0L))
+        val receipts = tx.query(
+            "SELECT $OPERATION_COLUMNS FROM open_operations$where ORDER BY created_at DESC, operation_id DESC LIMIT ? OFFSET ?",
+            { params ->
+                filtered.bind(params)
+                params.intValue(limit.coerceIn(1, 500)).intValue(offset.coerceAtLeast(0))
+            },
+            { it.toOpenOperation() },
+        )
+        ReceiptPage(receipts, totals.first.toInt(), totals.second, totals.third)
+    }
+
+    override suspend fun findReceipts(id: String, limit: Int): List<OpenOperation> {
+        if (id.isEmpty()) return emptyList()
+        return read { tx ->
+            selectOperation(tx, id, lock = false)?.let { return@read listOf(it) }
+            val pattern = id.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+            tx.query(
+                "SELECT $OPERATION_COLUMNS FROM open_operations WHERE operation_id LIKE ? ESCAPE '!' " +
+                    "ORDER BY created_at DESC, operation_id DESC LIMIT ?",
+                { it.text(pattern).intValue(limit.coerceIn(1, 100)) },
+                { it.toOpenOperation() },
+            )
+        }
+    }
+
+    override suspend fun listReceiptSteps(operationId: String, limit: Int): List<ReceiptStep> = read { tx ->
+        tx.query(
+            "SELECT state, message, created_at FROM open_operation_steps WHERE operation_id = ? ORDER BY created_at, id LIMIT ?",
+            { it.text(operationId).intValue(limit.coerceIn(1, 500)) },
+            { ReceiptStep(it.string("state"), it.text("message"), it.instant("created_at")) },
+        )
+    }
+
     override suspend fun listOpenHistory(uuid: UUID, limit: Int): List<OpenHistoryEntry> = read { tx ->
         tx.query(
             "SELECT $OPEN_LOG_COLUMNS FROM open_log WHERE uuid = ? AND $DELIVERY_ENDED ORDER BY opened_at DESC, id DESC LIMIT ?",
@@ -1286,6 +1363,7 @@ class TaffyStorage(
             Migration(12, "open_recovery"),
             Migration(13, "key_deliveries"),
             Migration(14, "queued_key_gives"),
+            Migration(15, "receipt_audit_indexes"),
         )
 
         /**

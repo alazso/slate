@@ -6,7 +6,7 @@ import so.alaz.slate.key.KeyType
 /** The server id that [receiptCreate] writes receipts for unless a test names another. */
 const val TEST_SERVER_ID = "server-a"
 
-/** The first write of a receipt in [state] by the server [serverId], for storage tests. */
+/** The first write of a receipt in [state] by the server [serverId] for the player [playerName], for storage tests. */
 fun receiptCreate(
     operationId: String,
     requestId: String,
@@ -18,11 +18,12 @@ fun receiptCreate(
     errorMessage: String? = null,
     limitReservations: List<LimitReservation> = emptyList(),
     serverId: String? = TEST_SERVER_ID,
+    playerName: String = "Alex",
 ) = OpenOperationCreate(
     operationId = operationId,
     requestId = requestId,
     uuid = uuid,
-    playerName = "Alex",
+    playerName = playerName,
     crateId = crateId,
     keyType = keyType,
     contentHash = "a".repeat(64),

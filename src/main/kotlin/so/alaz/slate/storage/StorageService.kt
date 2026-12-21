@@ -240,6 +240,21 @@ interface StorageService {
     suspend fun listRecentOpenOperations(limit: Int): List<OpenOperation>
 
     /**
+     * The receipts [filter] matches, newest first by [OpenOperation.createdAt], skipping the first [offset] and up to
+     * [limit] of them, with how many it matches and the keys they kept, read in one transaction.
+     */
+    suspend fun listReceipts(filter: ReceiptFilter, offset: Int, limit: Int): ReceiptPage
+
+    /**
+     * The receipt whose id is [id], or, when none is, up to [limit] receipts whose id starts with [id], newest first.
+     * An empty [id] finds none.
+     */
+    suspend fun findReceipts(id: String, limit: Int): List<OpenOperation>
+
+    /** The history of the receipt [operationId], oldest first, up to [limit] rows. */
+    suspend fun listReceiptSteps(operationId: String, limit: Int): List<ReceiptStep>
+
+    /**
      * The open history of [uuid], newest first, up to [limit]. [getLatestOpen] and [listRecentWinners] read the same
      * history. Each lists an opening once its delivery ended and leaves out one whose receipt is still in
      * [OpenOperationState.PRIZE_SELECTED]; [countOpens] and [countTotalOpens] count it from its selection.
