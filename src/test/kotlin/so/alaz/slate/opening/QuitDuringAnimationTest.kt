@@ -260,7 +260,7 @@ class QuitDuringAnimationTest {
             PendingPrize(crate.id, prize.id, Instant.now(), snapshot = pending.single(), operationId = receipt.operationId, id = 7),
         )
         val sent = CopyOnWriteArrayList<String>()
-        val claims = ClaimService(storage, crateManager, dispatcher) { _, message -> sent += message }
+        val claims = ClaimService(storage, crateManager, dispatcher) { _, message, _ -> sent += message }
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), claims.claimPending(rejoined))
         assertEquals(mapOf(Material.DIAMOND to 2), slots.given)
         assertEquals(listOf("<green>win</green>"), sent.toList())

@@ -14,7 +14,11 @@ data class Prize(
     val commands: List<String>,
     val messages: List<String>,
     val grants: List<PrizeGrant> = emptyList(),
-)
+) {
+    /** What winning this prize broadcasts: [broadcastMessage] when [broadcast] is on and it is not blank, else null. */
+    val announcement: String?
+        get() = broadcastMessage.takeIf { broadcast && it.isNotBlank() }
+}
 
 /**
  * One item of a prize: [serialized] when set, otherwise the custom item [customItem] names when set, otherwise

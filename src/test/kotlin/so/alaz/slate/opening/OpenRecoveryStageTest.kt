@@ -511,7 +511,7 @@ class OpenRecoveryStageTest {
     }
 
     private fun claimService(storage: TaffyStorage, crate: CrateDefinition, server: ServerIdentity) =
-        ClaimService(storage, crateManager(crate), dispatcher, server) { _, message -> world.message(message) }
+        ClaimService(storage, crateManager(crate), dispatcher, server) { _, message, _ -> world.message(message) }
 
     /** The pending prize rows a claim holds in the database of [dir]. */
     private fun takenRows(dir: Path): Int =

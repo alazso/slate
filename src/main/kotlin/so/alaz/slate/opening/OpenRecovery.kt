@@ -52,7 +52,7 @@ class OpenRecovery(
      * - [OpenOperationState.REFUNDING], whose refund of money or physical keys started, becomes
      *   [OpenOperationState.UNKNOWN];
      * - [OpenOperationState.PRIZE_SELECTED] keeps pending, in one transaction with its new state, each item, the
-     *   messages and each reward command whose delivery is planned or pending, from what the prize gave when it was
+     *   messages, the broadcast and each reward command whose delivery is planned or pending, from what the prize gave when it was
      *   selected, and then pays each planned currency grant. A step that started without an outcome stays
      *   [DeliveryStepStatus.ATTEMPTED] and is never run again. The receipt becomes [OpenOperationState.DELIVERED] when
      *   every step is confirmed and [OpenOperationState.RECOVERABLE] otherwise; an empty roll becomes
@@ -338,10 +338,10 @@ data class RecoverySummary(
 )
 
 /**
- * The delivery steps of a receipt as startup recovery ends them: [steps] with each planned or pending item, messages
- * and command step [DeliveryStepStatus.PENDING] and each planned grant [DeliveryStepStatus.ATTEMPTED], [pending] what
- * those pending steps give, taken from the snapshot of the prize, and [grantsToPay] the positions in [steps] of the
- * grants to pay.
+ * The delivery steps of a receipt as startup recovery ends them: [steps] with each planned or pending item, messages,
+ * broadcast and command step [DeliveryStepStatus.PENDING] and each planned grant [DeliveryStepStatus.ATTEMPTED],
+ * [pending] what those pending steps give, taken from the snapshot of the prize, and [grantsToPay] the positions in
+ * [steps] of the grants to pay.
  */
 internal data class RecoveredPlan(
     val steps: List<DeliveryStep>,
@@ -362,6 +362,7 @@ internal data class RecoveredPlan(
             val items = mutableListOf<SnapshotItem>()
             val commands = mutableListOf<String>()
             var messages = false
+            var broadcast = false
             val grants = mutableListOf<Int>()
             var commandIndex = 0
             val ended = steps.mapIndexed { position, step ->
@@ -392,6 +393,12 @@ internal data class RecoveredPlan(
                         step.copy(status = DeliveryStepStatus.PENDING)
                     }
 
+                    DeliveryStep.BROADCAST -> {
+                        if (!owed || snapshot.broadcast == null) return@mapIndexed step
+                        broadcast = true
+                        step.copy(status = DeliveryStepStatus.PENDING)
+                    }
+
                     DeliveryStep.CURRENCY_GRANT -> {
                         if (step.status != DeliveryStepStatus.PLANNED) return@mapIndexed step
                         grants += position
@@ -403,7 +410,12 @@ internal data class RecoveredPlan(
             }
             return RecoveredPlan(
                 ended,
-                PrizeSnapshot(items, commands, if (messages) snapshot.messages else emptyList()),
+                PrizeSnapshot(
+                    items,
+                    commands,
+                    if (messages) snapshot.messages else emptyList(),
+                    if (broadcast) snapshot.broadcast else null,
+                ),
                 grants,
             )
         }

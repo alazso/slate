@@ -14,7 +14,8 @@ import so.alaz.slate.util.ItemUtil
 internal sealed interface ItemOutcome {
     /**
      * [given] of the item went into the inventory and [left] did not fit. [leftover] is one unit of what did not fit,
-     * encoded by [ItemStackCodec.encodeOne], or null when all of it fit or it could not be encoded.
+     * with the placeholders of its name and lore filled in, encoded by [ItemStackCodec.encodeOne], or null when all of
+     * it fit or it could not be encoded.
      */
     data class Placed(val given: Int, val left: Int, val leftover: String? = null) : ItemOutcome
 
@@ -41,13 +42,15 @@ internal sealed interface CommandOutcome {
 internal object PrizeDelivery {
     /**
      * Gives [player] the items of [prize] at the indexes of [owed], each up to the number [owed] maps it to, or all of
-     * it where that is null, as [give] gives them. An index with no item in [prize] is [ItemOutcome.Invalid].
+     * it where that is null, as [give] gives them for [winner]. An index with no item in [prize] is
+     * [ItemOutcome.Invalid].
      */
-    fun giveItems(player: Player, prize: Prize, owed: Map<Int, Int?>): Map<Int, ItemOutcome> =
+    fun giveItems(player: Player, prize: Prize, owed: Map<Int, Int?>, winner: RewardWinner): Map<Int, ItemOutcome> =
         give(
             player,
+            winner,
             owed.mapValues { (index, amount) ->
-                {
+                Owed(fill = true) {
                     val item = prize.items.getOrNull(index)
                         ?: throw IllegalStateException("Prize '${prize.id}' has no item ${index + 1}")
                     val stacks = ItemUtil.expandPrizeItem(item, prize.id)
@@ -58,11 +61,23 @@ internal object PrizeDelivery {
 
     /**
      * Gives [player] the items of a pending prize [snapshot] of the prize [prizeId], keyed by their index in
-     * [PrizeSnapshot.items], as [give] gives them. A [SnapshotItem.Stack] is decoded and split into stacks of its
-     * max stack size, and a [SnapshotItem.Unbuilt] is built as a prize item is.
+     * [PrizeSnapshot.items], as [give] gives them for [winner]. A [SnapshotItem.Stack] is decoded and split into
+     * stacks of its max stack size, and a [SnapshotItem.Unbuilt] is built as a prize item is. A stack whose
+     * [SnapshotItem.Stack.filled] is true is given as stored, without its placeholders filled in again.
      */
-    fun giveSnapshotItems(player: Player, prizeId: String, snapshot: PrizeSnapshot): Map<Int, ItemOutcome> =
-        give(player, snapshot.items.withIndex().associate { (index, item) -> index to { stacksOf(item, prizeId) } })
+    fun giveSnapshotItems(
+        player: Player,
+        prizeId: String,
+        snapshot: PrizeSnapshot,
+        winner: RewardWinner,
+    ): Map<Int, ItemOutcome> =
+        give(
+            player,
+            winner,
+            snapshot.items.withIndex().associate { (index, item) ->
+                index to Owed(fill = !(item is SnapshotItem.Stack && item.filled)) { stacksOf(item, prizeId) }
+            },
+        )
 
     /**
      * The stacks [item] of a pending prize of [prizeId] gives.
@@ -87,8 +102,9 @@ internal object PrizeDelivery {
     /**
      * What a pending prize of [prize] gives for the items at the indexes of [owed], each up to the number [owed] maps
      * it to, or all of it where that is null. Each item that builds is a [SnapshotItem.Stack] of one encoded unit and
-     * the number owed, and each that does not build or encode is a [SnapshotItem.Unbuilt] of its definition. Items
-     * are built through the custom item plugins, so call on a thread that may build them.
+     * the number owed, with its placeholders not filled in, and each that does not build or encode is a
+     * [SnapshotItem.Unbuilt] of its definition. Items are built through the custom item plugins, so call on a thread
+     * that may build them.
      */
     fun snapshotItems(prize: Prize, owed: Map<Int, Int?>): Map<Int, SnapshotItem> =
         owed.toSortedMap().mapNotNull { (index, amount) ->
@@ -104,18 +120,21 @@ internal object PrizeDelivery {
 
     /**
      * Gives [player] the stacks each entry of [owed] builds, and returns what happened to each key. Every entry is
-     * built before any is added, and each goes into the inventory as far as it fits, in key order, as
+     * built before any is added, with the placeholders of its name and lore filled in for [winner] as
+     * [RewardPlaceholders.itemFor] fills them when its [Owed.fill] is true, and each goes into the inventory as far as it fits, in key order, as
      * [org.bukkit.inventory.Inventory.addItem] adds it. An entry whose building throws is [ItemOutcome.Invalid].
      */
-    private fun give(player: Player, owed: Map<Int, () -> List<ItemStack>>): Map<Int, ItemOutcome> {
+    private fun give(player: Player, winner: RewardWinner, owed: Map<Int, Owed>): Map<Int, ItemOutcome> {
         val outcomes = sortedMapOf<Int, ItemOutcome>()
         val built = mutableListOf<Pair<Int, List<ItemStack>>>()
-        for ((index, build) in owed.toSortedMap()) {
-            try {
-                built += index to build()
+        for ((index, item) in owed.toSortedMap()) {
+            val stacks = try {
+                item.build()
             } catch (failure: Exception) {
                 outcomes[index] = ItemOutcome.Invalid(failure)
+                continue
             }
+            built += index to if (item.fill) stacks.map { RewardPlaceholders.itemFor(it, player, winner) } else stacks
         }
         // Inventory.addItem may change the amounts of the stacks it is given, so the totals are read before it runs.
         val totals = built.map { (_, itemStacks) -> itemStacks.sumOf { it.amount } }
@@ -151,22 +170,23 @@ internal object PrizeDelivery {
      * Runs the reward commands of [prize] at [indexes] as [runCommands] runs them. An index with no command in [prize]
      * is [CommandOutcome.NotRun].
      */
-    fun runCommands(player: Player, prize: Prize, indexes: List<Int>): List<CommandOutcome> =
-        runCommands(player, indexes.map { prize.commands.getOrNull(it) })
+    fun runCommands(player: Player, prize: Prize, indexes: List<Int>, winner: RewardWinner): List<CommandOutcome> =
+        runCommands(player, indexes.map { prize.commands.getOrNull(it) }, winner)
 
     /**
-     * Runs [commands], in order, as the console, with `%player%` replaced by the name of [player], and returns the
-     * outcome of each command that started, stopping after the first that is not [CommandOutcome.Ran]. A null command
-     * is [CommandOutcome.NotRun].
+     * Runs [commands], in order, as the console, with their placeholders filled in for [winner] and [player] as
+     * [RewardPlaceholders.command] fills them, and returns the outcome of each command that started, stopping after
+     * the first that is not [CommandOutcome.Ran]. A null command is [CommandOutcome.NotRun].
      */
-    fun runCommands(player: Player, commands: List<String?>): List<CommandOutcome> {
+    fun runCommands(player: Player, commands: List<String?>, winner: RewardWinner): List<CommandOutcome> {
         val outcomes = mutableListOf<CommandOutcome>()
         for (command in commands) {
             val outcome = if (command == null) {
                 CommandOutcome.NotRun
             } else {
                 try {
-                    val ran = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.replace("%player%", player.name))
+                    val filled = RewardPlaceholders.commandFor(command, player, winner)
+                    val ran = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), filled)
                     if (ran) CommandOutcome.Ran else CommandOutcome.NotRun
                 } catch (failure: Exception) {
                     CommandOutcome.Unknown(failure)
@@ -188,6 +208,9 @@ internal object PrizeDelivery {
     } catch (_: Exception) {
         null
     }
+
+    /** One item [give] gives: the stacks [build] builds, with their placeholders filled in when [fill] is true. */
+    private class Owed(val fill: Boolean, val build: () -> List<ItemStack>)
 
     /** [amount] units of [unit] in stacks no larger than its max stack size. */
     private fun split(unit: ItemStack, amount: Int): List<ItemStack> {

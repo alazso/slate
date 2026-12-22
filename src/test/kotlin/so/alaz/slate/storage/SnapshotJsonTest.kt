@@ -32,11 +32,40 @@ class SnapshotJsonTest {
     }
 
     @Test
+    fun `a stack whose placeholders were filled in reads back filled and one written without the flag reads back unfilled`() {
+        val snapshot = PrizeSnapshot(items = listOf(SnapshotItem.Stack("AAEC", 36, filled = true), SnapshotItem.Stack("AAED", 2)))
+
+        assertEquals(snapshot, SnapshotJson.read(SnapshotJson.write(snapshot)))
+        assertEquals(
+            """{"items":[{"stack":"AAEC","amount":36,"filled":true},{"stack":"AAED","amount":2}],"commands":[]}""",
+            SnapshotJson.write(snapshot),
+        )
+        assertEquals(
+            PrizeSnapshot(items = listOf(SnapshotItem.Stack("AAEC", 36))),
+            SnapshotJson.read("""{"items":[{"stack":"AAEC","amount":36}],"commands":[]}"""),
+        )
+    }
+
+    @Test
     fun `the messages of a snapshot read back and a snapshot without messages writes none`() {
         val snapshot = PrizeSnapshot(commands = listOf("say hi"), messages = listOf("<green>You won", "<gray>\"quoted\""))
 
         assertEquals(snapshot, SnapshotJson.read(SnapshotJson.write(snapshot)))
         assertEquals("""{"items":[],"commands":["say hi"]}""", SnapshotJson.write(PrizeSnapshot(commands = listOf("say hi"))))
+    }
+
+    @Test
+    fun `the broadcast of a snapshot reads back and a snapshot without one writes none`() {
+        val snapshot = PrizeSnapshot(messages = listOf("<green>You won"), broadcast = "<gold>%player%</gold> won \"it\"")
+
+        assertEquals(snapshot, SnapshotJson.read(SnapshotJson.write(snapshot)))
+        assertEquals(PrizeSnapshot(broadcast = "<gold>won"), SnapshotJson.read("""{"items":[],"commands":[],"broadcast":"<gold>won"}"""))
+        assertNull(SnapshotJson.read("""{"items":[],"commands":["say hi"]}""")?.broadcast)
+    }
+
+    @Test
+    fun `a snapshot that owes only its broadcast is not empty`() {
+        assertEquals(false, PrizeSnapshot(broadcast = "<gold>won").isEmpty())
     }
 
     @Test

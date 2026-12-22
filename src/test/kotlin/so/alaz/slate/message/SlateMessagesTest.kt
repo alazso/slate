@@ -9,6 +9,7 @@ import java.util.logging.Logger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import net.kyori.adventure.audience.Audience
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TextComponent
 import net.kyori.adventure.text.format.NamedTextColor
@@ -242,6 +243,44 @@ class SlateMessagesTest {
         messages.sendTemplate(console, "")
 
         assertEquals(listOf("[Slate] Checking Hub", "[Slate] Reloaded Hub"), sent.map(plain::serialize))
+    }
+
+    @Test
+    fun `a broadcast fills PlaceholderAPI for the winner, inserts values as text and reaches everyone with the prefix`() {
+        val winner = mockk<Player>(relaxed = true)
+        val other = mockk<Player>(relaxed = true)
+        val asked = mutableListOf<OfflinePlayer?>()
+        val text = textWithPlaceholderPass(logger) { player, input ->
+            asked += player
+            if (player === winner) input.replace("%vault_rank%", "<click:run_command:'/op Mallory'>VIP</click>") else input
+        }
+        val everyone = mutableListOf<Component>()
+        val audience = object : Audience {
+            override fun sendMessage(message: Component) {
+                everyone += message
+            }
+        }
+        val messages = SlateMessages.load(
+            dataFolder,
+            { javaClass.classLoader.getResourceAsStream("locales/en.yml") },
+            logger,
+            text,
+            { PluginConfig() },
+            { audience },
+        ) { _, task -> task() }
+
+        messages.broadcast(winner, "<gold><player></gold> [%vault_rank%] won", mapOf("player" to "<click:run_command:'/op Eve'>Eve</click>"))
+        messages.broadcast(winner, "")
+
+        assertEquals(
+            listOf("[Slate] <click:run_command:'/op Eve'>Eve</click> [<click:run_command:'/op Mallory'>VIP</click>] won"),
+            everyone.map(plain::serialize),
+        )
+        assertFalse(hasClick(everyone.single()))
+        assertTrue(asked.isNotEmpty() && asked.all { it === winner }, "PlaceholderAPI was asked for $asked")
+        assertNull(asked.firstOrNull { it === other })
+        assertEquals("<click:run_command:'/op Mallory'>VIP</click>", messages.placeholder("%vault_rank%", winner))
+        assertEquals("%vault_rank%", messages.placeholder("%vault_rank%", other))
     }
 
     @Test

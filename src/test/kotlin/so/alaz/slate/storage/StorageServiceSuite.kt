@@ -166,6 +166,7 @@ abstract class StorageServiceSuite {
         val snapshot = PrizeSnapshot(
             items = listOf(
                 SnapshotItem.Stack(large, 37),
+                SnapshotItem.Stack("AAEC", 5, filled = true),
                 SnapshotItem.Unbuilt(
                     PrizeItem(
                         material = "DIAMOND_SWORD",
@@ -308,10 +309,10 @@ abstract class StorageServiceSuite {
                 )
                 storage.addPendingSnapshot(playerId, "rare", "a", PrizeSnapshot(commands = listOf("say %player%")), "op-race")
                 // The command and the menu share the server's claim service; each other contender is a server of its own.
-                val server = ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> }
+                val server = ClaimService(storage, mockk(), FakeDispatcher()) { _, _, _ -> }
 
                 val summaries = RaceRunner.race(RACE_CONTENDERS) { index ->
-                    val claims = if (index % 2 == 0) server else ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> }
+                    val claims = if (index % 2 == 0) server else ClaimService(storage, mockk(), FakeDispatcher()) { _, _, _ -> }
                     runBlocking { claims.claimPending(player) }
                 }
 
@@ -352,7 +353,7 @@ abstract class StorageServiceSuite {
                     emptyList(),
                 )
 
-                val summary = ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> }.claimPending(player)
+                val summary = ClaimService(storage, mockk(), FakeDispatcher()) { _, _, _ -> }.claimPending(player)
 
                 assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
                 val pending = storage.getPendingPrizes(playerId)
@@ -732,6 +733,29 @@ abstract class StorageServiceSuite {
             assertEquals(
                 PendingParts(items = mapOf(0 to null, 1 to 3)),
                 storage.listUnknownClaims(10).single().prize.remaining,
+            )
+        }
+    }
+
+    @Test
+    fun `startup recovery of a claim that started a broadcast never sends it again and gives back the commands`() = runTest {
+        val playerId = UUID.randomUUID()
+        withStorage { storage ->
+            val snapshot = PrizeSnapshot(commands = listOf("say won"), broadcast = "<gold>%player%</gold> won")
+            storage.addPendingSnapshot(playerId, "rare", "announced", snapshot, null)
+            val entry = storage.getPendingPrizes(playerId).single()
+            assertEquals(snapshot, entry.snapshot)
+            storage.takePendingPrizes(playerId, listOf(entry.id), "stopped:claim-1", TEST_SERVER_ID)
+            storage.startPendingClaim(playerId, "stopped:claim-1", entry, ClaimPart.BROADCAST)
+
+            storage.recoverPendingClaims(TEST_SERVER_ID, "running:")
+
+            val pending = storage.getPendingPrizes(playerId).single()
+            assertEquals(PrizeSnapshot(commands = listOf("say won")), pending.snapshot)
+            assertTrue(pending.outcomeUnknown)
+            assertEquals(
+                PrizeSnapshot(broadcast = "<gold>%player%</gold> won"),
+                storage.listUnknownClaims(10).single().prize.snapshot,
             )
         }
     }

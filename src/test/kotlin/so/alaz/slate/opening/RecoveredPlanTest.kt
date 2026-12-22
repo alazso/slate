@@ -18,6 +18,25 @@ class RecoveredPlanTest {
     )
 
     @Test
+    fun `a broadcast that never started is kept pending, and one that was sent or started is not`() {
+        val announced = snapshot.copy(broadcast = "<gold>%player% won")
+        fun step(status: DeliveryStepStatus) = listOf(
+            DeliveryStep(DeliveryStep.MESSAGES, DeliveryStepStatus.CONFIRMED, "1 message(s)"),
+            DeliveryStep(DeliveryStep.BROADCAST, status, "broadcast"),
+        )
+
+        val planned = RecoveredPlan.of(step(DeliveryStepStatus.PLANNED), announced)
+        assertEquals(PrizeSnapshot(broadcast = "<gold>%player% won"), planned.pending)
+        assertEquals(DeliveryStepStatus.PENDING, planned.steps.last().status)
+
+        for (status in listOf(DeliveryStepStatus.CONFIRMED, DeliveryStepStatus.ATTEMPTED, DeliveryStepStatus.FAILED)) {
+            val plan = RecoveredPlan.of(step(status), announced)
+            assertEquals(PrizeSnapshot(), plan.pending, "a $status broadcast")
+            assertEquals(status, plan.steps.last().status)
+        }
+    }
+
+    @Test
     fun `steps that never started are kept pending and planned grants are paid, while started steps stay unknown`() {
         val steps = listOf(
             DeliveryStep(DeliveryStep.ITEM, DeliveryStepStatus.CONFIRMED, "item 1: DIAMOND x40"),

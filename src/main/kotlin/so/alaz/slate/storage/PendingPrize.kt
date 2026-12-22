@@ -43,6 +43,9 @@ enum class ClaimPart {
     /** Every message still owed. */
     MESSAGES,
 
+    /** The broadcast still owed. */
+    BROADCAST,
+
     /** The first reward command still owed. */
     COMMAND,
 }
@@ -60,6 +63,7 @@ internal fun PendingPrize.splitAt(part: ClaimPart): Pair<PendingPrize, PendingPr
         val (started, rest) = when (part) {
             ClaimPart.ITEMS -> PrizeSnapshot(items = owed.items) to owed.copy(items = emptyList())
             ClaimPart.MESSAGES -> PrizeSnapshot(messages = owed.messages) to owed.copy(messages = emptyList())
+            ClaimPart.BROADCAST -> PrizeSnapshot(broadcast = owed.broadcast) to owed.copy(broadcast = null)
             ClaimPart.COMMAND -> PrizeSnapshot(commands = owed.commands.take(1)) to owed.copy(commands = owed.commands.drop(1))
         }
         return copy(snapshot = started) to copy(snapshot = rest, outcomeUnknown = true)
@@ -67,7 +71,7 @@ internal fun PendingPrize.splitAt(part: ClaimPart): Pair<PendingPrize, PendingPr
     val owed = remaining ?: return null
     val (started, rest) = when (part) {
         ClaimPart.ITEMS -> PendingParts(items = owed.items) to owed.copy(items = emptyMap())
-        ClaimPart.MESSAGES -> PendingParts() to owed
+        ClaimPart.MESSAGES, ClaimPart.BROADCAST -> PendingParts() to owed
         ClaimPart.COMMAND -> PendingParts(commands = owed.commands.take(1)) to owed.copy(commands = owed.commands.drop(1))
     }
     return copy(remaining = started) to copy(remaining = rest, outcomeUnknown = true)
@@ -75,16 +79,19 @@ internal fun PendingPrize.splitAt(part: ClaimPart): Pair<PendingPrize, PendingPr
 
 /**
  * What a pending prize gives, taken from the prize when it was won: [items], given in order, then the [messages] of the
- * prize, sent as they were rendered when it was won, then the reward [commands], run in order as the prize held them,
- * with their placeholders filled when they run.
+ * prize, sent as they were rendered when it was won, then its [broadcast], rendered the same way, or null when it owes
+ * none, then the reward [commands], run in order as the prize held them. The placeholders of the player and of
+ * PlaceholderAPI in the messages, the broadcast, the commands and the names and lore of the items are filled when
+ * they are given, except in a [SnapshotItem.Stack] whose placeholders were filled in before it was stored.
  */
 data class PrizeSnapshot(
     val items: List<SnapshotItem> = emptyList(),
     val commands: List<String> = emptyList(),
     val messages: List<String> = emptyList(),
+    val broadcast: String? = null,
 ) {
     /** Whether nothing is owed. */
-    fun isEmpty(): Boolean = items.isEmpty() && commands.isEmpty() && messages.isEmpty()
+    fun isEmpty(): Boolean = items.isEmpty() && commands.isEmpty() && messages.isEmpty() && broadcast == null
 }
 
 /** One item a [PrizeSnapshot] gives. */
@@ -92,9 +99,11 @@ sealed interface SnapshotItem {
     /**
      * [amount] units of the item whose single unit [ItemStackCodec][so.alaz.slate.item.ItemStackCodec] encoded as
      * [stack]: the Base64 text of the bytes `ItemStack.serializeAsBytes` wrote, which keep every data component and
-     * the custom data of item plugins.
+     * the custom data of item plugins. [filled] is true when the placeholders of its name and lore were filled in
+     * before it was stored, so a claim gives it as stored and never fills them in again; when false, a claim fills
+     * them in.
      */
-    data class Stack(val stack: String, val amount: Int) : SnapshotItem
+    data class Stack(val stack: String, val amount: Int, val filled: Boolean = false) : SnapshotItem
 
     /**
      * The prize item [item], which could not be built when the prize was won, so a claim builds it: [amount] units of
@@ -161,10 +170,11 @@ internal object PendingJson {
 /**
  * The JSON text the column `pending_prizes.snapshot` holds, such as
  * `{"items":[{"stack":"<Base64>","amount":37},{"item":{"material":"DIAMOND","amount":3},"amount":2}],`
- * `"commands":["give %player% diamond"],"messages":["<green>You won"]}`, where `messages` is left out when there is
- * none. An item is either a `stack` with its `amount`, or an `item` definition with
- * an optional `amount`, owed in full without one. A definition holds `material`, `amount`, and when set `customItem`,
- * `ignoredItemId`, `serialized`, `customModelData` and `pdc`.
+ * `"commands":["give %player% diamond"],"messages":["<green>You won"],"broadcast":"<gold>%player% won"}`, where
+ * `messages` and `broadcast` are left out when there is none. An item is either a `stack` with its `amount`, and
+ * `"filled":true` when its placeholders were filled in before it was stored, or an `item` definition with an optional
+ * `amount`, owed in full without one. A definition holds `material`, `amount`, and
+ * when set `customItem`, `ignoredItemId`, `serialized`, `customModelData` and `pdc`.
  */
 internal object SnapshotJson {
     fun write(snapshot: PrizeSnapshot?): String? = snapshot?.let {
@@ -172,6 +182,7 @@ internal object SnapshotJson {
             add("items", JsonArray().apply { it.items.forEach { item -> add(writeItem(item)) } })
             add("commands", JsonArray().apply { it.commands.forEach(::add) })
             if (it.messages.isNotEmpty()) add("messages", JsonArray().apply { it.messages.forEach(::add) })
+            it.broadcast?.let { broadcast -> addProperty("broadcast", broadcast) }
         }.toString()
     }
 
@@ -181,7 +192,8 @@ internal object SnapshotJson {
         val items = json.getAsJsonArray("items")?.map { readItem(it.asJsonObject) }.orEmpty()
         val commands = json.getAsJsonArray("commands")?.map { it.asString }.orEmpty()
         val messages = json.getAsJsonArray("messages")?.map { it.asString }.orEmpty()
-        return PrizeSnapshot(items, commands, messages)
+        val broadcast = json.get("broadcast")?.takeUnless(JsonElement::isJsonNull)?.asString
+        return PrizeSnapshot(items, commands, messages, broadcast)
     }
 
     private fun writeItem(item: SnapshotItem): JsonObject = JsonObject().apply {
@@ -189,6 +201,7 @@ internal object SnapshotJson {
             is SnapshotItem.Stack -> {
                 addProperty("stack", item.stack)
                 addProperty("amount", item.amount)
+                if (item.filled) addProperty("filled", true)
             }
 
             is SnapshotItem.Unbuilt -> {
@@ -201,7 +214,10 @@ internal object SnapshotJson {
     private fun readItem(json: JsonObject): SnapshotItem {
         val amount = json.get("amount")?.takeUnless(JsonElement::isJsonNull)?.asInt
         val stack = json.get("stack")?.takeUnless(JsonElement::isJsonNull)?.asString
-        if (stack != null) return SnapshotItem.Stack(stack, requireNotNull(amount) { "A snapshot stack has no amount" })
+        if (stack != null) {
+            val filled = json.get("filled")?.takeUnless(JsonElement::isJsonNull)?.asBoolean ?: false
+            return SnapshotItem.Stack(stack, requireNotNull(amount) { "A snapshot stack has no amount" }, filled)
+        }
         return SnapshotItem.Unbuilt(readDefinition(json.getAsJsonObject("item")), amount)
     }
 

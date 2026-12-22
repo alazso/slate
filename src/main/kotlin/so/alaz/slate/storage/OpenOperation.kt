@@ -206,7 +206,10 @@ data class LimitReservation(
 
 /** How far a delivery step got. */
 enum class DeliveryStepStatus {
-    /** Not started. Startup recovery keeps a planned item, messages or command pending, and pays a planned grant. */
+    /**
+     * Not started. Startup recovery keeps a planned item, messages, broadcast or command pending, and pays a planned
+     * grant.
+     */
     PLANNED,
 
     /** Started, and not known to have ended. Never run again. */
@@ -242,6 +245,9 @@ data class DeliveryStep(
 
         /** Sends the messages of the prize to the player. */
         const val MESSAGES = "messages"
+
+        /** Sends the broadcast of the prize to every player online and the console. */
+        const val BROADCAST = "broadcast"
 
         /** Deposits one currency grant, whose amount is the detail. */
         const val CURRENCY_GRANT = "currency_grant"

@@ -19,6 +19,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import net.kyori.adventure.audience.Audience
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Bukkit
 import org.bukkit.command.ConsoleCommandSender
 import org.bukkit.Material
@@ -37,6 +40,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import so.alaz.slate.config.PluginConfig
+import so.alaz.slate.message.SlateMessages
+import so.alaz.slate.message.fakePlaceholderApi
 import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateEligibilityService
@@ -79,6 +86,9 @@ import so.alaz.taffy.platform.ThreadTag
 import java.time.Instant
 
 class OpeningPipelineTest {
+    @TempDir
+    lateinit var dataFolder: java.nio.file.Path
+
     private lateinit var player: Player
     private lateinit var inventory: PlayerInventory
     private lateinit var pluginManager: PluginManager
@@ -891,7 +901,7 @@ class OpeningPipelineTest {
         assertEquals(
             listOf(
                 PrizeSnapshot(
-                    items = listOf(SnapshotItem.Stack(FakeItemCodec.encoded(Material.DIAMOND), 3)),
+                    items = listOf(SnapshotItem.Stack(FakeItemCodec.encoded(Material.DIAMOND), 3, filled = true)),
                     commands = listOf("reward %player%"),
                 ),
             ),
@@ -957,6 +967,139 @@ class OpeningPipelineTest {
         }
         assertEquals(listOf(DeliveryStep(DeliveryStep.MESSAGES, DeliveryStepStatus.PENDING, "1 message(s)")), receipt.deliverySteps)
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `a nickname holding a command fragment and a click tag takes no effect in a broadcast, a message or a command`() = runTest {
+        val nickname = "<click:run_command:'/op Mallory'>Mallory</click> ; op Mallory"
+        val playerId = UUID.fromString("0f8c2f4e-6a51-4c1e-9a43-0d2a8b7d1e55")
+        every { player.uniqueId } returns playerId
+        every { Bukkit.getPlayer(playerId) } returns player
+        val prize = defaultPrize().copy(
+            broadcast = true,
+            broadcastMessage = "<gold>%player%</gold> (%essentials_nickname%) won <aqua>the prize</aqua>",
+            messages = listOf("<green>Well played, %essentials_nickname%</green>"),
+            commands = listOf("lp user %player_uuid% parent add vip", "say <player> won %crate%", "nick %essentials_nickname% set"),
+        )
+        val crate = testCrate(prize = prize)
+        val storage = mockk<StorageService>(relaxed = true)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher()) {}
+        val receipts = stubReceipts(storage)
+        val chat = CopyOnWriteArrayList<Component>()
+        every { player.sendMessage(any<Component>()) } answers { chat += firstArg<Component>() }
+        val broadcasts = CopyOnWriteArrayList<Component>()
+        val everyone = object : Audience {
+            override fun sendMessage(message: Component) {
+                broadcasts += message
+            }
+        }
+        val logger = Logger.getAnonymousLogger().apply { useParentHandlers = false }
+        val messages = SlateMessages.load(
+            dataFolder,
+            { javaClass.classLoader.getResourceAsStream("locales/en.yml") },
+            logger,
+            fakePlaceholderApi(logger, mapOf("%essentials_nickname%" to nickname)),
+            { PluginConfig() },
+            { everyone },
+        ) { _, task -> task() }
+        mockkObject(so.alaz.slate.api.SlateAPI)
+        try {
+            every { so.alaz.slate.api.SlateAPI.messages() } returns messages
+
+            assertEquals(OpeningResult.Success(prize.id), pipeline.execute(player, crate, KeyType.Virtual))
+        } finally {
+            unmockkObject(so.alaz.slate.api.SlateAPI)
+        }
+
+        val plain = PlainTextComponentSerializer.plainText()
+        assertEquals(listOf("[Slate] TestPlayer ($nickname) won the prize"), broadcasts.map(plain::serialize))
+        assertEquals(listOf("Well played, $nickname"), chat.map(plain::serialize))
+        assertFalse((broadcasts + chat).any(::hasClick))
+        io.mockk.verifyOrder {
+            Bukkit.dispatchCommand(any(), "lp user 0f8c2f4e-6a51-4c1e-9a43-0d2a8b7d1e55 parent add vip")
+            Bukkit.dispatchCommand(any(), "say TestPlayer won basic")
+            Bukkit.dispatchCommand(any(), "nick MalloryopMallory set")
+        }
+        io.mockk.verify(exactly = 3) { Bukkit.dispatchCommand(any(), any()) }
+        assertEquals(
+            listOf(
+                DeliveryStep(DeliveryStep.MESSAGES, DeliveryStepStatus.CONFIRMED, "1 message(s)"),
+                DeliveryStep(DeliveryStep.BROADCAST, DeliveryStepStatus.CONFIRMED, "broadcast"),
+                DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.CONFIRMED, prize.commands[0]),
+                DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.CONFIRMED, prize.commands[1]),
+                DeliveryStep(DeliveryStep.COMMAND, DeliveryStepStatus.CONFIRMED, prize.commands[2]),
+            ),
+            receipts.values.single().deliverySteps,
+        )
+        assertEquals(prize.broadcastMessage, receipts.values.single().prizeSnapshot?.broadcast)
+        assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `a broadcast the player's thread does not send is kept pending and a claim sends it once`() = runTest {
+        val dispatcher = FakeDispatcher()
+        val prize = defaultPrize().copy(messages = emptyList(), broadcast = true, broadcastMessage = "<gold>%player%</gold> won")
+        val crate = testCrate(prize = prize)
+        val playerId = player.uniqueId
+        val storage = mockk<StorageService>(relaxed = true)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, dispatcher) { dispatcher.refuse() }
+        val receipts = stubReceipts(storage)
+        val written = CopyOnWriteArrayList<PrizeSnapshot>()
+        coEvery { storage.addPendingSnapshot(playerId, crate.id, prize.id, capture(written), any()) } returns Unit
+
+        val result = pipeline.execute(player, crate, KeyType.Virtual)
+
+        assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
+        assertEquals(listOf(PrizeSnapshot(broadcast = "<gold>%player%</gold> won")), written.toList())
+        assertEquals(listOf(DeliveryStep(DeliveryStep.BROADCAST, DeliveryStepStatus.PENDING, "broadcast")), receipts.values.single().deliverySteps)
+
+        val entry = PendingPrize(crate.id, prize.id, Instant.now(), snapshot = written.single(), id = 7)
+        coEvery { storage.getPendingPrizes(playerId) } returnsMany listOf(listOf(entry), emptyList())
+        val sent = CopyOnWriteArrayList<Pair<String, RewardWinner>>()
+        val claims = ClaimService(storage, mockk(), FakeDispatcher(), sendBroadcast = { _, broadcast, winner -> sent += broadcast to winner }) { _, _, _ -> }
+
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), claims.claimPending(player))
+        assertEquals(ClaimSummary(total = 0, delivered = 0, remaining = 0), claims.claimPending(player))
+        assertEquals(listOf("<gold>%player%</gold> won" to RewardWinner(playerId, "TestPlayer", crate.id)), sent.toList())
+        assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `a broadcast whose sending throws is failed and not kept pending`() = runTest {
+        val prize = defaultPrize().copy(messages = emptyList(), broadcast = true, broadcastMessage = "<gold>won")
+        val crate = testCrate(prize = prize)
+        val storage = mockk<StorageService>(relaxed = true)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher()) {}
+        val receipts = stubReceipts(storage)
+        val messages = mockk<SlateMessages>()
+        every { messages.broadcast(any(), any(), any()) } throws IllegalStateException("chat broke")
+        mockkObject(so.alaz.slate.api.SlateAPI)
+        try {
+            every { so.alaz.slate.api.SlateAPI.messages() } returns messages
+
+            assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_INCOMPLETE), pipeline.execute(player, crate, KeyType.Virtual))
+        } finally {
+            unmockkObject(so.alaz.slate.api.SlateAPI)
+        }
+        coVerify(exactly = 0) { storage.addPendingSnapshot(any(), any(), any(), any(), any()) }
+        assertEquals(
+            listOf(DeliveryStep(DeliveryStep.BROADCAST, DeliveryStepStatus.FAILED, "broadcast")),
+            receipts.values.single().deliverySteps,
+        )
+        assertEquals(listOf("chat broke"), reported.map { it.second.message })
+    }
+
+    @Test
+    fun `a prize with broadcast on and no broadcast message plans no broadcast`() = runTest {
+        val prize = defaultPrize().copy(broadcast = true, broadcastMessage = " ")
+        val crate = testCrate(prize = prize)
+        val storage = mockk<StorageService>(relaxed = true)
+        val pipeline = pipelineHoldingAtDelivery(storage, crate, FakeDispatcher()) {}
+        val receipts = stubReceipts(storage)
+
+        assertEquals(OpeningResult.Success(prize.id), pipeline.execute(player, crate, KeyType.Virtual))
+
+        assertEquals(listOf(DeliveryStep.MESSAGES), receipts.values.single().deliverySteps.map { it.type })
     }
 
     @Test
@@ -1279,14 +1422,14 @@ class OpeningPipelineTest {
         val result = pipeline.execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.DELIVERY_FAILED), result)
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(), any()) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(filled = false), any()) }
         assertEquals(1, economy.deposits.size)
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
 
         val crateManager = mockk<CrateManager>()
         every { crateManager.byId(crate.id) } returns crate
         coEvery { storage.getPendingPrizes(playerId) } returns
-            listOf(PendingPrize(crate.id, prize.id, Instant.now(), snapshot = oneDiamondPending()))
+            listOf(PendingPrize(crate.id, prize.id, Instant.now(), snapshot = oneDiamondPending(filled = false)))
         val summary = ClaimService(storage, crateManager, FakeDispatcher()).claimPending(player)
 
         assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
@@ -1311,7 +1454,7 @@ class OpeningPipelineTest {
         opening.join()
 
         assertEquals(listOf(java.math.BigDecimal("500")), economy.deposits)
-        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(), any()) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, crate.id, prize.id, oneDiamondPending(filled = false), any()) }
         io.mockk.verify(exactly = 0) { inventory.addItem(*anyVararg()) }
     }
 
@@ -1555,12 +1698,13 @@ class OpeningPipelineTest {
     /** A stack of 1 diamond. */
     private fun oneItem(): ItemStack = InventorySlots.stack(Material.DIAMOND, 1)
 
-    /** A pending prize of one stored diamond. */
-    private fun oneDiamondPending() = PrizeSnapshot(items = listOf(SnapshotItem.Stack(FakeItemCodec.encoded(Material.DIAMOND), 1)))
+    /** A pending prize of one stored diamond, whose placeholders were filled in before it was stored when [filled]. */
+    private fun oneDiamondPending(filled: Boolean = true) =
+        PrizeSnapshot(items = listOf(SnapshotItem.Stack(FakeItemCodec.encoded(Material.DIAMOND), 1, filled)))
 
-    /** A pending prize of [amount] stored emeralds. */
+    /** A pending prize of [amount] stored emeralds left over from a delivery, with their placeholders filled in. */
     private fun emeraldsPending(amount: Int) =
-        PrizeSnapshot(items = listOf(SnapshotItem.Stack(FakeItemCodec.encoded(Material.EMERALD), amount)))
+        PrizeSnapshot(items = listOf(SnapshotItem.Stack(FakeItemCodec.encoded(Material.EMERALD), amount, filled = true)))
 
     /** A pending prize of the only item of [prize], kept as its definition since it was not built. */
     private fun unbuiltPending(prize: Prize) = PrizeSnapshot(items = listOf(SnapshotItem.Unbuilt(prize.items.single())))
@@ -1695,6 +1839,9 @@ class OpeningPipelineTest {
         commands = emptyList(),
         messages = listOf("<green>win</green>"),
     )
+
+    private fun hasClick(component: Component): Boolean =
+        component.clickEvent() != null || component.children().any(::hasClick)
 
     private fun stubCreatedOperation(storage: StorageService, playerId: UUID, crateId: String, keyType: KeyType) {
         stubReceipts(storage)

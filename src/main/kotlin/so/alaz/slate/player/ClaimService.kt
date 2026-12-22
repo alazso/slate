@@ -8,12 +8,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.bukkit.entity.Player
-import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.opening.CommandOutcome
 import so.alaz.slate.opening.ItemOutcome
 import so.alaz.slate.opening.PrizeDelivery
+import so.alaz.slate.opening.RewardPlaceholders
+import so.alaz.slate.opening.RewardWinner
 import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.slate.storage.ClaimPart
 import so.alaz.slate.storage.ClosedOperation
@@ -33,17 +34,17 @@ import so.alaz.taffy.platform.TaskGate
 /**
  * Delivers the pending prizes of players. Each claim takes its rows for [server], under an id that starts with
  * [ServerIdentity.claimPrefix], so startup recovery of the same server ends the claims an earlier run left and no other
- * server ends them. [sendMessage] sends one rendered message template of a prize to a player, and may be called on any
- * thread.
+ * server ends them. [sendMessage] sends one rendered message template of a prize to a player, and [sendBroadcast]
+ * sends the rendered broadcast of a prize to every player online, each with the built-in placeholders of the winner as
+ * [RewardPlaceholders] fills them; both are called on the thread that owns the player.
  */
 class ClaimService(
     private val storage: StorageService,
     private val crateManager: CrateManager,
     private val dispatcher: Dispatcher,
     private val server: ServerIdentity = ServerIdentity(UUID.randomUUID().toString()),
-    private val sendMessage: (Player, String) -> Unit = { player, message ->
-        SlateAPI.messages()?.sendTemplate(player, message)
-    },
+    private val sendBroadcast: (Player, String, RewardWinner) -> Unit = RewardPlaceholders::broadcast,
+    private val sendMessage: (Player, String, RewardWinner) -> Unit = RewardPlaceholders::sendMessage,
 ) {
     private val claims = TaskGate()
     private val claiming: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
@@ -70,10 +71,12 @@ class ClaimService(
      *
      * Each pending prize gives its owed items in one task on the player's thread as far as they fit in the inventory,
      * keeping only the leftover pending, and saves the player's data with `Player#saveData` once they are added, then
-     * sends its owed messages in one more task, then runs its owed reward commands in order, one per task, up to the
-     * first that does not run, which stays pending with the commands after it, or that throws, after which the commands
-     * after it stay pending. An item whose adding throws, messages
+     * sends its owed messages in one more task, then its owed broadcast in one more, then runs its owed reward commands
+     * in order, one per task, up to the first that does not run, which stays pending with the commands after it, or
+     * that throws, after which the commands after it stay pending. An item whose adding throws, messages or a broadcast
      * whose sending throws, or a command that throws is dropped and never given again, since it may have taken effect.
+     * The placeholders of the items, messages, broadcast and commands are filled in for the player who claims, whose
+     * UUID is the one the pending prize is stored under, and for the crate of the pending prize.
      * A claim pays no currency grant: an opening pays every grant of its prize, also when the rest of the prize goes
      * pending, so a pending prize owes none. A pending prize that owes nothing is removed. A claim cancelled while it
      * runs gives no further part and still records the parts it gave, so no part is both given and kept pending.
@@ -257,6 +260,9 @@ class ClaimService(
         /** The pending prize for a log line. */
         val where = "pending prize '${entry.prizeId}' of crate '${entry.crateId}' to ${player.name}"
 
+        /** The winner the placeholders of the pending prize are filled in for. */
+        val winner = RewardWinner(player.uniqueId, player.name, entry.crateId)
+
         /** Whether a part was given with an unknown outcome. */
         var unknown = false
 
@@ -317,10 +323,14 @@ class ClaimService(
         }
     }
 
-    /** Gives what the snapshot of the pending prize of [row] holds, part by part: its items, messages and commands. */
+    /**
+     * Gives what the snapshot of the pending prize of [row] holds, part by part: its items, messages, broadcast and
+     * commands.
+     */
     private suspend fun claimSnapshot(row: RowClaim): RowEnd {
         val entry = row.entry
         val player = row.player
+        val winner = row.winner
         var owed = requireNotNull(entry.snapshot)
         if (owed.isEmpty()) return RowEnd.Given(left = null, unknown = false)
         val left = { if (owed.isEmpty()) null else entry.copy(snapshot = owed) }
@@ -329,7 +339,7 @@ class ClaimService(
             if (!row.begin(entry.copy(snapshot = owed), ClaimPart.ITEMS)) return row.end(left())
             val giving = owed
             val given = row.onPlayerThread {
-                PrizeDelivery.giveSnapshotItems(player, entry.prizeId, giving).also { saveData(player, row.where) }
+                PrizeDelivery.giveSnapshotItems(player, entry.prizeId, giving, winner).also { saveData(player, row.where) }
             } ?: return row.end(left())
             owed = owed.copy(items = snapshotItemsLeft(row, giving.items, given.value))
         }
@@ -338,7 +348,7 @@ class ClaimService(
             if (!row.begin(entry.copy(snapshot = owed), ClaimPart.MESSAGES)) return row.end(left())
             val messages = owed.messages
             val sent = row.onPlayerThread {
-                runCatching { messages.forEach { sendMessage(player, it) } }.exceptionOrNull()
+                runCatching { messages.forEach { sendMessage(player, it, winner) } }.exceptionOrNull()
             } ?: return row.end(left())
             sent.value?.let { failure ->
                 row.unknown = true
@@ -352,12 +362,29 @@ class ClaimService(
             owed = owed.copy(messages = emptyList())
         }
 
+        owed.broadcast?.let { broadcast ->
+            if (!row.begin(entry.copy(snapshot = owed), ClaimPart.BROADCAST)) return row.end(left())
+            val sent = row.onPlayerThread {
+                runCatching { sendBroadcast(player, broadcast, winner) }.exceptionOrNull()
+            } ?: return row.end(left())
+            sent.value?.let { failure ->
+                row.unknown = true
+                LogUtil.error(
+                    "claim",
+                    "Sending the broadcast of ${row.where} failed, so whether it was sent is not known; it is not sent " +
+                        "again",
+                    failure,
+                )
+            }
+            owed = owed.copy(broadcast = null)
+        }
+
         var number = 0
         while (owed.commands.isNotEmpty()) {
             if (!row.begin(entry.copy(snapshot = owed), ClaimPart.COMMAND)) return row.end(left())
             val command = owed.commands.first()
             number++
-            val outcome = row.onPlayerThread { PrizeDelivery.runCommands(player, listOf(command)).single() }
+            val outcome = row.onPlayerThread { PrizeDelivery.runCommands(player, listOf(command), winner).single() }
                 ?: return row.end(left())
             if (commandDone(row, outcome.value, "Reward command $number", command)) {
                 owed = owed.copy(commands = owed.commands.drop(1))
@@ -374,6 +401,7 @@ class ClaimService(
     private suspend fun claimParts(row: RowClaim, prize: Prize): RowEnd {
         val entry = row.entry
         val player = row.player
+        val winner = row.winner
         val whole = entry.remaining ?: PendingParts.whole(prize.items.size, prize.commands.size)
         var owed = whole
         if (owed.isEmpty()) return RowEnd.Given(left = null, unknown = false)
@@ -389,7 +417,7 @@ class ClaimService(
             if (!row.begin(entry.copy(remaining = owed), ClaimPart.ITEMS)) return row.end(left())
             val giving = owed.items
             val given = row.onPlayerThread {
-                PrizeDelivery.giveItems(player, prize, giving).also { saveData(player, row.where) }
+                PrizeDelivery.giveItems(player, prize, giving, winner).also { saveData(player, row.where) }
             } ?: return row.end(left())
             owed = owed.copy(items = partsItemsLeft(row, giving, given.value))
         }
@@ -397,7 +425,7 @@ class ClaimService(
         while (owed.commands.isNotEmpty()) {
             if (!row.begin(entry.copy(remaining = owed), ClaimPart.COMMAND)) return row.end(left())
             val index = owed.commands.first()
-            val outcome = row.onPlayerThread { PrizeDelivery.runCommands(player, prize, listOf(index)).single() }
+            val outcome = row.onPlayerThread { PrizeDelivery.runCommands(player, prize, listOf(index), winner).single() }
                 ?: return row.end(left())
             if (commandDone(row, outcome.value, "Reward command ${index + 1}", prize.commands.getOrNull(index))) {
                 owed = owed.copy(commands = owed.commands.drop(1))
@@ -470,11 +498,13 @@ class ClaimService(
 
     /**
      * What is still owed of [owed] after [outcome] gave part of it: the same item for the number left. An item that
-     * was built at the claim keeps the encoded unit of what did not fit, when there is one.
+     * was built at the claim keeps the encoded unit of what did not fit, with its placeholders filled in, when there is
+     * one.
      */
     private fun leftOf(owed: SnapshotItem, outcome: ItemOutcome.Placed): SnapshotItem = when (owed) {
         is SnapshotItem.Stack -> owed.copy(amount = outcome.left)
-        is SnapshotItem.Unbuilt -> outcome.leftover?.let { SnapshotItem.Stack(it, outcome.left) } ?: owed.copy(amount = outcome.left)
+        is SnapshotItem.Unbuilt -> outcome.leftover?.let { SnapshotItem.Stack(it, outcome.left, filled = true) }
+            ?: owed.copy(amount = outcome.left)
     }
 
     /**

@@ -220,8 +220,8 @@ class OpeningPipeline(
      * describes, and an opening whose cost is charged runs to its end: its prize is delivered or kept pending.
      *
      * A player who quits or is kicked during the animation gets no part of the prize in the opening: its items,
-     * messages and reward commands are kept pending for a claim, its currency grants are paid, and the receipt records
-     * each step so. The opening then fails with [FailureReason.DELIVERY_FAILED], or with
+     * messages, broadcast and reward commands are kept pending for a claim, its currency grants are paid, and the
+     * receipt records each step so. The opening then fails with [FailureReason.DELIVERY_FAILED], or with
      * [FailureReason.DELIVERY_INCOMPLETE] when nothing is kept pending.
      */
     suspend fun execute(
@@ -371,12 +371,15 @@ class OpeningPipeline(
             // The key is consumed, so what is left of the prize is recorded also when the opening was cancelled.
             val remaining = delivery.pendingParts()
             val messagesOwed = delivery.messagesPending()
-            val queued = remaining != null || messagesOwed
+            val broadcastOwed = delivery.broadcastPending()
+            val queued = remaining != null || messagesOwed || broadcastOwed
             var kept = queued
             withContext(NonCancellable) {
                 val snapshot = if (queued) {
-                    snapshot(prize, remaining ?: PendingParts(), delivery.leftovers(), delivery.unbuiltItems())
-                        .copy(messages = if (messagesOwed) renderMessages(crate.id, prize) else emptyList())
+                    snapshot(prize, remaining ?: PendingParts(), delivery.leftovers(), delivery.unbuiltItems()).copy(
+                        messages = if (messagesOwed) renderMessages(crate.id, prize) else emptyList(),
+                        broadcast = if (broadcastOwed) renderBroadcast(crate.id, prize) else null,
+                    )
                 } else {
                     null
                 }
@@ -531,14 +534,15 @@ class OpeningPipeline(
     }
 
     /**
-     * What [prize] of the crate [crateId] gives, for the receipt: each item as its definition, the reward commands and
-     * the messages as [renderMessages] renders them. Startup recovery keeps pending from it the parts whose delivery
-     * never started.
+     * What [prize] of the crate [crateId] gives, for the receipt: each item as its definition, the reward commands, and
+     * the messages and broadcast as [renderMessages] and [renderBroadcast] render them. Startup recovery keeps pending
+     * from it the parts whose delivery never started.
      */
     private fun prizeSnapshot(crateId: String, prize: Prize): PrizeSnapshot = PrizeSnapshot(
         items = prize.items.map { SnapshotItem.Unbuilt(it) },
         commands = prize.commands,
         messages = renderMessages(crateId, prize),
+        broadcast = renderBroadcast(crateId, prize),
     )
 
     /** What an opening of [crate] takes from the player: its keys, and its currency costs when it has any. */
@@ -1147,36 +1151,39 @@ class OpeningPipeline(
 
     /**
      * Delivers the selected prize of [session] in the order of its plan in [steps]: its items on the player's thread,
-     * then its currency grants once on the economy's thread without being cancellable, then its messages and each of
-     * its reward commands on the player's thread. Before each step, [StepRecorder.begin] records it as started, and the
-     * step runs only once that is stored; after it, [StepRecorder.done] records its outcome. The items are added in one
-     * task that saves the player's data with `Player#saveData` once they are added, and each command runs in a task of
-     * its own. Each step ends in the delivery log as:
+     * then its currency grants once on the economy's thread without being cancellable, then its messages, its
+     * broadcast and each of its reward commands on the player's thread. Before each step, [StepRecorder.begin] records
+     * it as started, and the step runs only once that is stored; after it, [StepRecorder.done] records its outcome. The
+     * items are added in one task that saves the player's data with `Player#saveData` once they are added, and each
+     * command runs in a task of its own. Each step ends in the delivery log as:
      * - an item: confirmed as far as it fits in the inventory, with only its leftover pending; pending in full when it
      *   cannot be built; attempted, and never queued, when adding it to the inventory throws;
      * - a grant: confirmed, or failed and logged for staff to pay by hand, since a claim pays no grant; planned when
      *   the start of the grants cannot be stored, for startup recovery to pay;
-     * - the messages: confirmed, or failed when sending them threw;
+     * - the messages, and the broadcast: confirmed, or failed when sending them threw;
      * - the commands: run in order up to the first that does not run, which is pending with every command after it. A
      *   command that throws stays attempted and is never run again, since it may have taken effect, and the commands
      *   after it are pending.
      *
      * When the player's thread takes no task, the opening is cancelled before a player step starts, or the start of a
-     * step cannot be stored, the items, messages or commands of that step and the commands after it are pending. A
-     * step that succeeded is never queued again. Once [StepRecorder.stopped] is set, no further step runs.
+     * step cannot be stored, the items, messages, broadcast or commands of that step and the commands after it are
+     * pending. A step that succeeded is never queued again. Once [StepRecorder.stopped] is set, no further step runs.
+     * The placeholders of the items, messages, broadcast and commands are filled in for the player as
+     * [RewardPlaceholders] describes.
      */
     private suspend fun deliverPrize(session: OpeningSession, steps: StepRecorder) {
         val prize = requireNotNull(session.selectedPrize) { "Prize must be selected before delivery" }
         val delivery = steps.delivery
         val player = session.player
         val where = "prize '${prize.id}' of crate '${session.crate.id}' to ${player.name}"
+        val winner = RewardWinner.of(player, session.crate.id)
         if (prize.items.isNotEmpty() &&
             steps.begin("the items of prize ${prize.id}", { startItems() }, { itemsNotGiven("items not recorded as started") })
         ) {
             val owed = prize.items.indices.associateWith<Int, Int?> { null }
             runCatching {
                 dispatcher.runForPlayer(player) {
-                    PrizeDelivery.giveItems(player, prize, owed).also { saveAfterItems(player, where) }
+                    PrizeDelivery.giveItems(player, prize, owed, winner).also { saveAfterItems(player, where) }
                 }
             }
                 .onSuccess { outcomes -> outcomes.forEach { (index, outcome) -> settleItem(delivery, where, index, outcome) } }
@@ -1193,7 +1200,7 @@ class OpeningPipeline(
             steps.begin("the messages of prize ${prize.id}", { startMessages() }, { messagesNotSent("messages not recorded as started") })
         ) {
             val sent = runCatching {
-                dispatcher.runForPlayer(player) { runCatching { sendMessages(session, prize) }.exceptionOrNull() }
+                dispatcher.runForPlayer(player) { runCatching { sendMessages(session, prize, winner) }.exceptionOrNull() }
             }
             sent.onSuccess { messageFailure ->
                 if (messageFailure == null) {
@@ -1205,8 +1212,33 @@ class OpeningPipeline(
                 steps.done("the messages of prize ${prize.id}")
             }.onFailure { failure ->
                 delivery.messagesNotSent("messages not sent: ${notRunReason(failure)}")
+                delivery.broadcastNotSent("broadcast not sent: ${notRunReason(failure)}")
                 delivery.commandsNotRun(from = 0)
-                logNotRun(failure, "the messages and commands of $where")
+                logNotRun(failure, "the messages, broadcast and commands of $where")
+                return
+            }
+        }
+        val broadcast = renderBroadcast(session.crate.id, prize)
+        if (broadcast != null &&
+            steps.begin("the broadcast of prize ${prize.id}", { startBroadcast() }, { broadcastNotSent("broadcast not recorded as started") })
+        ) {
+            val sent = runCatching {
+                dispatcher.runForPlayer(player) {
+                    runCatching { RewardPlaceholders.broadcast(player, broadcast, winner) }.exceptionOrNull()
+                }
+            }
+            sent.onSuccess { broadcastFailure ->
+                if (broadcastFailure == null) {
+                    delivery.broadcastSent()
+                } else {
+                    delivery.broadcastFailed("broadcast not sent")
+                    LogUtil.error("opening", "Could not send the broadcast of $where", broadcastFailure)
+                }
+                steps.done("the broadcast of prize ${prize.id}")
+            }.onFailure { failure ->
+                delivery.broadcastNotSent("broadcast not sent: ${notRunReason(failure)}")
+                delivery.commandsNotRun(from = 0)
+                logNotRun(failure, "the broadcast and commands of $where")
                 return
             }
         }
@@ -1221,7 +1253,7 @@ class OpeningPipeline(
                 return
             }
             val ran = runCatching {
-                dispatcher.runForPlayer(player) { PrizeDelivery.runCommands(player, prize, listOf(index)) }
+                dispatcher.runForPlayer(player) { PrizeDelivery.runCommands(player, prize, listOf(index), winner) }
             }
             val outcomes = ran.getOrElse { failure ->
                 delivery.commandsNotRun(from = index)
@@ -1245,8 +1277,8 @@ class OpeningPipeline(
 
     /**
      * Settles the prize of [session], whose player quit or was kicked during the animation, in the delivery log of
-     * [steps] without reaching the player: its items, messages and reward commands are pending, and its currency
-     * grants are paid once on the economy's thread without being cancellable, as [deliverPrize] pays them.
+     * [steps] without reaching the player: its items, messages, broadcast and reward commands are pending, and its
+     * currency grants are paid once on the economy's thread without being cancellable, as [deliverPrize] pays them.
      */
     private suspend fun keepForPlayerWhoLeft(session: OpeningSession, steps: StepRecorder) {
         val prize = requireNotNull(session.selectedPrize) { "Prize must be selected before delivery" }
@@ -1254,10 +1286,11 @@ class OpeningPipeline(
         if (prize.items.isNotEmpty()) delivery.itemsNotGiven(PLAYER_LEFT_REASON)
         withContext(NonCancellable) { depositGrants(session, prize, steps) }
         delivery.messagesNotSent(PLAYER_LEFT_REASON)
+        delivery.broadcastNotSent(PLAYER_LEFT_REASON)
         delivery.commandsNotRun(from = 0)
         LogUtil.warn(
-            "${session.player.name} left during the opening of crate '${session.crate.id}'; the items, messages and " +
-                "commands of prize '${prize.id}' are queued pending",
+            "${session.player.name} left during the opening of crate '${session.crate.id}'; the items, messages, " +
+                "broadcast and commands of prize '${prize.id}' are queued pending",
         )
     }
 
@@ -1313,8 +1346,9 @@ class OpeningPipeline(
      * What a pending prize of [prize] gives for the parts [owed], taken from [prize] now so that a later edit or
      * removal of the prize does not change it: each owed item as one encoded unit and the number owed, and the text of
      * each owed reward command. An item with an encoded unit in [leftovers], the part of it that did not fit the
-     * inventory, keeps that unit, and an item in [unbuilt], which the delivery could not build, keeps its definition,
-     * which the claim builds. The other owed items are built on the global region thread and encoded there. An item
+     * inventory, keeps that unit, whose placeholders the delivery filled in, and an item in [unbuilt], which the
+     * delivery could not build, keeps its definition, which the claim builds. The other owed items are built on the
+     * global region thread and encoded there with their placeholders not filled in, for the claim to fill in. An item
      * that does not build or encode there, or every one of them when that thread does not build them within
      * [SNAPSHOT_WAIT_MILLIS], keeps its definition. Call without being cancellable.
      */
@@ -1343,7 +1377,7 @@ class OpeningPipeline(
         val items = owed.items.toSortedMap().mapNotNull { (index, amount) ->
             val leftover = leftovers[index]
             if (leftover != null && amount != null) {
-                SnapshotItem.Stack(leftover, amount)
+                SnapshotItem.Stack(leftover, amount, filled = true)
             } else {
                 built[index] ?: prize.items.getOrNull(index)?.let { SnapshotItem.Unbuilt(it, amount) }
             }
@@ -1427,10 +1461,13 @@ class OpeningPipeline(
         }
     }
 
-    /** Sends the messages of [prize] to the player of [session]. Call on the player's thread. */
-    private fun sendMessages(session: OpeningSession, prize: Prize) {
+    /**
+     * Sends the messages of [prize] to the player of [session], with the built-in placeholders of [winner]. Call on the
+     * player's thread.
+     */
+    private fun sendMessages(session: OpeningSession, prize: Prize, winner: RewardWinner) {
         for (rendered in renderMessages(session.crate.id, prize)) {
-            so.alaz.slate.api.SlateAPI.messages()?.sendTemplate(session.player, rendered)
+            RewardPlaceholders.sendMessage(session.player, rendered, winner)
         }
     }
 
@@ -1438,12 +1475,24 @@ class OpeningPipeline(
      * The messages of [prize] of the crate [crateId], with the chance variables of the crate, the prize and its tier
      * filled in.
      */
-    private fun renderMessages(crateId: String, prize: Prize): List<String> = prize.messages.map { message ->
-        val variables = ProbabilityVariableService.crateVariables(crateId) +
+    private fun renderMessages(crateId: String, prize: Prize): List<String> {
+        if (prize.messages.isEmpty()) return emptyList()
+        val variables = chanceVariables(crateId, prize)
+        return prize.messages.map { ProbabilityVariableService.render(it, variables) }
+    }
+
+    /**
+     * The broadcast of [prize] of the crate [crateId], with the chance variables filled in as [renderMessages] fills
+     * them, or null when the prize broadcasts nothing.
+     */
+    private fun renderBroadcast(crateId: String, prize: Prize): String? =
+        prize.announcement?.let { ProbabilityVariableService.render(it, chanceVariables(crateId, prize)) }
+
+    /** The chance variables of the crate [crateId], of [prize] and of its tier. */
+    private fun chanceVariables(crateId: String, prize: Prize): Map<String, String> =
+        ProbabilityVariableService.crateVariables(crateId) +
             ProbabilityVariableService.rewardVariables(crateId, prize.id) +
             (prize.tier?.let { ProbabilityVariableService.tierVariables(crateId, it) } ?: emptyMap())
-        ProbabilityVariableService.render(message, variables)
-    }
 
     /**
      * Deposits the currency grants of [prize] through the Vault economy, in one task on the economy's thread, once
@@ -1582,7 +1631,7 @@ class OpeningPipeline(
 
     /**
      * The delivery plan of [prize] and how far each step got. The plan runs its items, then each currency grant, then
-     * its messages, then each reward command, and [steps] lists them in that order, each starting
+     * its messages, then its broadcast, then each reward command, and [steps] lists them in that order, each starting
      * [DeliveryStepStatus.PLANNED] and [DeliveryStepStatus.ATTEMPTED] once it starts. An item given in part is listed
      * as a confirmed step for what was given and a pending step for its leftover, and each item step names the item by
      * its number in the prize, as `item 2: DIAMOND x37`. May be changed and read from any thread.
@@ -1593,6 +1642,7 @@ class OpeningPipeline(
         private val grantAmounts = prize.grants.filterIsInstance<PrizeGrant.CurrencyGrant>().map { it.amount.toPlainString() }
         private val grants = MutableList(grantAmounts.size) { DeliveryStepStatus.PLANNED }
         private var messages = if (prize.messages.isEmpty()) null else DeliveryStepStatus.PLANNED
+        private var broadcast = if (prize.announcement == null) null else DeliveryStepStatus.PLANNED
         private val commands = MutableList(prize.commands.size) { DeliveryStepStatus.PLANNED }
         private val leftovers = mutableMapOf<Int, String>()
         private val unbuilt = mutableSetOf<Int>()
@@ -1614,6 +1664,7 @@ class OpeningPipeline(
             }
             grants.forEachIndexed { index, status -> add(DeliveryStep(DeliveryStep.CURRENCY_GRANT, status, grantAmounts[index])) }
             messages?.let { add(DeliveryStep(DeliveryStep.MESSAGES, it, "${prize.messages.size} message(s)")) }
+            broadcast?.let { add(DeliveryStep(DeliveryStep.BROADCAST, it, "broadcast")) }
             commands.forEachIndexed { index, status -> add(DeliveryStep(DeliveryStep.COMMAND, status, prize.commands[index])) }
         }
 
@@ -1623,6 +1674,7 @@ class OpeningPipeline(
             items.all { it.status == DeliveryStepStatus.CONFIRMED } &&
                 grants.all { it == DeliveryStepStatus.CONFIRMED } &&
                 (messages ?: DeliveryStepStatus.CONFIRMED) == DeliveryStepStatus.CONFIRMED &&
+                (broadcast ?: DeliveryStepStatus.CONFIRMED) == DeliveryStepStatus.CONFIRMED &&
                 commands.all { it == DeliveryStepStatus.CONFIRMED }
 
         /** The items and commands a claim still gives, or null when no step is pending. */
@@ -1740,6 +1792,38 @@ class OpeningPipeline(
             problems += reason
         }
 
+        /** The broadcast started. */
+        @Synchronized
+        fun startBroadcast() {
+            if (broadcast != null) broadcast = DeliveryStepStatus.ATTEMPTED
+        }
+
+        /** The broadcast was sent. */
+        @Synchronized
+        fun broadcastSent() {
+            if (broadcast != null) broadcast = DeliveryStepStatus.CONFIRMED
+        }
+
+        /** The broadcast did not start, for [reason], so it is pending. */
+        @Synchronized
+        fun broadcastNotSent(reason: String) {
+            if (broadcast == null) return
+            broadcast = DeliveryStepStatus.PENDING
+            problems += reason
+        }
+
+        /** Sending the broadcast threw, for [reason], so it is failed and never sent again. */
+        @Synchronized
+        fun broadcastFailed(reason: String) {
+            if (broadcast == null) return
+            broadcast = DeliveryStepStatus.FAILED
+            problems += reason
+        }
+
+        /** Whether the broadcast is pending. */
+        @Synchronized
+        fun broadcastPending(): Boolean = broadcast == DeliveryStepStatus.PENDING
+
         /** Whether the messages are pending. */
         @Synchronized
         fun messagesPending(): Boolean = messages == DeliveryStepStatus.PENDING
@@ -1835,8 +1919,8 @@ enum class FailureReason {
 
     /**
      * The key was consumed and part of the prize may not have been given, but none of it is kept pending: a currency
-     * grant was not paid, the messages were not sent, or adding an item or running a command failed in a way that
-     * leaves its outcome unknown. Each is logged for staff.
+     * grant was not paid, the messages or the broadcast were not sent, or adding an item or running a command failed
+     * in a way that leaves its outcome unknown. Each is logged for staff.
      */
     DELIVERY_INCOMPLETE,
 

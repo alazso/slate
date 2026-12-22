@@ -16,25 +16,32 @@ import java.util.logging.Logger
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.command.ConsoleCommandSender
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import org.bukkit.inventory.PlayerInventory
+import org.bukkit.inventory.meta.ItemMeta
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeItem
+import so.alaz.slate.item.ItemStackCodec
+import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.opening.FakeItemCodec
 import so.alaz.slate.opening.InventorySlots
+import so.alaz.slate.opening.RewardWinner
 import so.alaz.slate.storage.ClaimPart
 import so.alaz.slate.storage.ClosedOperation
 import so.alaz.slate.storage.PendingParts
@@ -443,11 +450,69 @@ class ClaimServiceTest {
                 playerId,
                 any(),
                 any(),
-                listOf(entry.copy(snapshot = PrizeSnapshot(items = listOf(stored(Material.EMERALD, 54))))),
+                listOf(entry.copy(snapshot = PrizeSnapshot(items = listOf(stored(Material.EMERALD, 54, filled = true))))),
                 emptyList(),
             )
         }
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+    }
+
+    @Test
+    fun `a stored stack whose placeholders were filled in is given and kept pending as stored, without a second fill`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val messages = placeholderApi(mapOf("%player_ip%" to "127.0.0.1"))
+        val meta = loreMeta("Typed %player_ip% in chat", "Signed <player_uuid>")
+        every { ItemStackCodec.decode(FILLED_LORE) } answers { loreStack(Material.DIAMOND, 1, meta) }
+        val leftover = SnapshotItem.Stack(FILLED_LORE, 100, filled = true)
+        val entry = pendingSnapshot(PrizeSnapshot(items = listOf(leftover)))
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
+        slots.fill(emptySlots = 1)
+
+        try {
+            val summary = claims(storage, mockk()).claimPending(player)
+
+            assertEquals(ClaimSummary(total = 1, delivered = 0, remaining = 1), summary)
+            assertEquals(mapOf(Material.DIAMOND to 64), slots.given)
+            io.mockk.verify(exactly = 0) { meta.lore(any()) }
+            io.mockk.verify(exactly = 0) { meta.displayName(any()) }
+            io.mockk.verify(exactly = 0) { messages.placeholder(any(), any()) }
+            coVerify(exactly = 1) {
+                storage.settleClaim(
+                    playerId,
+                    any(),
+                    any(),
+                    listOf(entry.copy(snapshot = PrizeSnapshot(items = listOf(leftover.copy(amount = 36))))),
+                    emptyList(),
+                )
+            }
+            assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a stored stack whose placeholders were not filled in is filled in at the claim`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        placeholderApi(mapOf("%vault_rank%" to "VIP"))
+        val meta = loreMeta("Won by <player>", "Rank %vault_rank%")
+        val lore = mutableListOf<List<Component>>()
+        every { meta.lore(capture(lore)) } returns Unit
+        every { ItemStackCodec.decode(FILLED_LORE) } answers { loreStack(Material.DIAMOND, 1, meta) }
+        coEvery { storage.getPendingPrizes(playerId) } returns
+            listOf(pendingSnapshot(PrizeSnapshot(items = listOf(SnapshotItem.Stack(FILLED_LORE, 1)))))
+
+        try {
+            val summary = claims(storage, mockk()).claimPending(player)
+
+            assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
+            assertEquals(
+                listOf(listOf("Won by Tester", "Rank VIP")),
+                lore.map { lines -> lines.map(PlainTextComponentSerializer.plainText()::serialize) },
+            )
+        } finally {
+            unmockkObject(SlateAPI)
+        }
     }
 
     @Test
@@ -715,13 +780,70 @@ class ClaimServiceTest {
     }
 
     @Test
+    fun `a stored broadcast is sent once between the messages and the commands, for the winner's UUID and crate`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        val snapshot = PrizeSnapshot(
+            commands = listOf("eco give %player_uuid% 5 %crate%"),
+            messages = listOf("<green>You won"),
+            broadcast = "<gold>%player%</gold> won",
+        )
+        val entry = pendingSnapshot(snapshot, id = 1)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
+        val broadcasts = CopyOnWriteArrayList<Pair<String, RewardWinner>>()
+        val service = ClaimService(
+            storage,
+            mockk(),
+            FakeDispatcher(),
+            sendBroadcast = { _, broadcast, winner -> broadcasts += broadcast to winner },
+        ) { _, message, _ -> sent += message }
+
+        val summary = service.claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
+        assertEquals(listOf("<gold>%player%</gold> won" to RewardWinner(playerId, "Tester", "vault")), broadcasts.toList())
+        coVerifyOrder {
+            storage.startPendingClaim(playerId, any(), entry, ClaimPart.MESSAGES)
+            storage.startPendingClaim(playerId, any(), entry.copy(snapshot = snapshot.copy(messages = emptyList())), ClaimPart.BROADCAST)
+            storage.startPendingClaim(playerId, any(), entry.copy(snapshot = PrizeSnapshot(commands = snapshot.commands)), ClaimPart.COMMAND)
+            Bukkit.dispatchCommand(any(), "eco give $playerId 5 vault")
+        }
+    }
+
+    @Test
+    fun `a broadcast that throws is not sent again and the receipt closes with an unknown outcome`() = runTest {
+        val storage = mockk<StorageService>(relaxed = true)
+        coEvery { storage.getPendingPrizes(playerId) } returns listOf(
+            pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%"), broadcast = "<gold>won"), id = 1)
+                .copy(operationId = "op"),
+        )
+        var tries = 0
+        val service = ClaimService(
+            storage,
+            mockk(),
+            FakeDispatcher(),
+            sendBroadcast = { _, _, _ ->
+                tries++
+                throw IllegalStateException("chat broke")
+            },
+        ) { _, message, _ -> sent += message }
+
+        val summary = service.claimPending(player)
+
+        assertEquals(ClaimSummary(total = 1, delivered = 1, remaining = 0), summary)
+        assertEquals(1, tries)
+        io.mockk.verify(exactly = 1) { Bukkit.dispatchCommand(any(), "first Tester") }
+        coVerify(exactly = 1) { storage.settleClaim(playerId, any(), any(), emptyList(), listOf(ClosedOperation("op", unknown = true))) }
+        assertEquals(listOf("chat broke"), reported.map { it.second.message })
+    }
+
+    @Test
     fun `messages that throw are not sent again and the receipt closes with an unknown outcome`() = runTest {
         val storage = mockk<StorageService>(relaxed = true)
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(
             pendingSnapshot(PrizeSnapshot(commands = listOf("first %player%"), messages = listOf("<green>You won")), id = 1)
                 .copy(operationId = "op"),
         )
-        val service = ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> throw IllegalStateException("chat broke") }
+        val service = ClaimService(storage, mockk(), FakeDispatcher()) { _, _, _ -> throw IllegalStateException("chat broke") }
 
         val summary = service.claimPending(player)
 
@@ -742,7 +864,7 @@ class ClaimServiceTest {
         coEvery { storage.settleClaim(playerId, any(), any(), any(), any()) } answers { kept += arg<List<PendingPrize>>(3) }
         coEvery { storage.getPendingPrizes(playerId) } answers { listOf(kept.lastOrNull()?.copy(id = 2) ?: entry) }
         slots.fill(emptySlots = 0)
-        val service = ClaimService(storage, mockk(), FakeDispatcher()) { _, _ -> throw IllegalStateException("chat broke") }
+        val service = ClaimService(storage, mockk(), FakeDispatcher()) { _, _, _ -> throw IllegalStateException("chat broke") }
 
         val first = service.claimPending(player)
 
@@ -777,7 +899,7 @@ class ClaimServiceTest {
         storage: StorageService,
         crateManager: CrateManager,
         dispatcher: FakeDispatcher = FakeDispatcher(),
-    ) = ClaimService(storage, crateManager, dispatcher) { _, message -> sent += message }
+    ) = ClaimService(storage, crateManager, dispatcher) { _, message, _ -> sent += message }
 
     /** A pending prize of prize [prizeId] of crate [crateId], written before snapshots, stored as row [id]. */
     private fun legacy(crateId: String, prizeId: String, remaining: PendingParts? = null, id: Long) =
@@ -787,8 +909,42 @@ class ClaimServiceTest {
     private fun pendingSnapshot(snapshot: PrizeSnapshot, id: Long = 1) =
         PendingPrize("vault", "reward", AT, snapshot = snapshot, id = id)
 
-    /** [amount] stored units of [material]. */
-    private fun stored(material: Material, amount: Int) = SnapshotItem.Stack(FakeItemCodec.encoded(material), amount)
+    /** [amount] stored units of [material], whose placeholders were filled in before it was stored when [filled]. */
+    private fun stored(material: Material, amount: Int, filled: Boolean = false) =
+        SnapshotItem.Stack(FakeItemCodec.encoded(material), amount, filled)
+
+    /** Makes Slate's PlaceholderAPI lookup give [values] for their placeholders and every other one unchanged. */
+    private fun placeholderApi(values: Map<String, String>): SlateMessages {
+        val messages = mockk<SlateMessages>()
+        every { messages.placeholder(any(), any()) } answers { firstArg<String>().let { values[it] ?: it } }
+        mockkObject(SlateAPI)
+        every { SlateAPI.messages() } returns messages
+        return messages
+    }
+
+    /** Item meta with no name and [lines] as its lore. */
+    private fun loreMeta(vararg lines: String): ItemMeta {
+        val meta = mockk<ItemMeta>(relaxed = true)
+        every { meta.displayName() } returns null
+        every { meta.hasItemName() } returns false
+        every { meta.lore() } returns lines.map { Component.text(it) }
+        return meta
+    }
+
+    /** A stack as [InventorySlots.stack] makes it, holding [meta], whose clones hold the same [meta]. */
+    private fun loreStack(material: Material, amount: Int, meta: ItemMeta): ItemStack {
+        var current = amount
+        val stack = mockk<ItemStack>(relaxed = true)
+        every { stack.type } returns material
+        every { stack.amount } answers { current }
+        every { stack.amount = any() } answers { current = firstArg() }
+        every { stack.maxStackSize } returns 64
+        every { stack.isSimilar(any()) } answers { firstArg<ItemStack?>()?.type == material }
+        every { stack.hasItemMeta() } returns true
+        every { stack.itemMeta } returns meta
+        every { stack.clone() } answers { loreStack(material, current, meta) }
+        return stack
+    }
 
     /** A stack of 1 diamond. */
     private fun oneItem(): ItemStack = InventorySlots.stack(Material.DIAMOND, 1)
@@ -829,6 +985,7 @@ class ClaimServiceTest {
 
     private companion object {
         const val STORAGE_SLOTS = 36
+        const val FILLED_LORE = "lore:DIAMOND"
         val AT: Instant = Instant.parse("2026-12-01T00:00:00Z")
     }
 }
