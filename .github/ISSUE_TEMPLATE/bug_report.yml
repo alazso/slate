@@ -1,0 +1,47 @@
+name: Bug report
+description: Something in Slate does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Run `/slate debug dump` on the server first: it writes a support file to `plugins/Slate/diagnostics` and replies with its path. The [support file section of COMMANDS.md](https://github.com/alazso/slate/blob/master/COMMANDS.md#support-file-sla-debug-dump) lists what it holds.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The steps that make the bug happen, starting from a running server.
+      placeholder: |
+        1. Give a key with `/slate key give Steve vip 1`
+        2. Open the `vip` crate
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: support-file
+    attributes:
+      label: Support file
+      description: |
+        Drag the newest file of `plugins/Slate/diagnostics` here, written by `/slate debug dump` after the bug happened. It holds the versions, plugins, storage and integration states, your Slate config, crate and locale files and Slate's recent log, with passwords, tokens and addresses hidden. Read it before you attach it: a player name in a log line stays.
+    validations:
+      required: true
+  - type: input
+    id: slate-version
+    attributes:
+      label: Slate version
+      description: The first line of the support file, or `/slate version`.
+      placeholder: "0.8.0"
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Console errors from outside Slate's log, screenshots, or anything else that helps.

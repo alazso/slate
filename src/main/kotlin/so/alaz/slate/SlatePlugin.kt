@@ -60,6 +60,7 @@ import so.alaz.taffy.hooks.EconomyProvider
 import so.alaz.taffy.hooks.VaultOptions
 import so.alaz.taffy.hooks.VaultWatch
 import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.platform.RecentLog
 import so.alaz.taffy.platform.Scheduler
 import so.alaz.taffy.platform.Text
 
@@ -117,11 +118,16 @@ class SlatePlugin : JavaPlugin() {
     var metrics: StartedMetrics? = null
         private set
 
+    /** The recent lines of Slate's logger, for the support file of `/slate debug dump`; null until enable. */
+    var recentLog: RecentLog? = null
+        private set
+
     override fun onLoad() {
         SlateKeys.init(this)
     }
 
     override fun onEnable() {
+        recentLog = RecentLog.attach(this)
         errorReports = ErrorReports()
         scheduler = Scheduler(this, errorReports)
         globalDispatcher = GlobalDispatcher(scheduler)
@@ -355,6 +361,7 @@ class SlatePlugin : JavaPlugin() {
 
     /** Disables every part [onEnable] built, through [shutDownSlate]. */
     override fun onDisable() {
+        recentLog?.close()
         if (!this::errorReports.isInitialized) return
         if (this::vaultWatch.isInitialized) vaultWatch.close()
         shutDownSlate(

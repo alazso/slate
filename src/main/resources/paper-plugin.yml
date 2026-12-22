@@ -261,7 +261,7 @@ permissions:
     description: Show integration and metrics states with /slate debug integrations and /slate debug metrics
     default: op
   slate.admin.debug.dump:
-    description: Dump a loaded crate summary with /slate debug dump
+    description: Write a support file with /slate debug dump
     default: op
   slate.admin.debug.toggle:
     description: Toggle debug mode with /slate debug toggle

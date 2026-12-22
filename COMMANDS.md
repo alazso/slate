@@ -120,8 +120,24 @@ Aggregate access accepted by this namespace:
 | `/sla debug scheduler` | `slate.admin.debug.scheduler` | Shows detected scheduler platform and dispatcher. |
 | `/sla debug integrations` | `slate.admin.debug.integrations` | Shows the item resolution probes and whether a Vault economy is found (`economy[vault=ready]` or `economy[vault=none]`), then one line per integration: the Vault economy, WorldGuard, PlaceholderAPI and each custom item plugin. A line reads `<plugin> on`, or names the state with the reason and how to fix it, such as Vault with no economy plugin registered. |
 | `/sla debug metrics` | `slate.admin.debug.integrations` | Shows `metrics.enabled` as Slate read it at startup, then whether bStats runs, the FastStats SDK name and version with whether FastStats submits metrics and Slate's charts, and whether FastStats error tracking is on. Shows no token or server id. |
-| `/sla debug dump` | `slate.admin.debug.dump` | Dumps a truncated loaded-crate summary. |
+| `/sla debug dump` | `slate.admin.debug.dump` | Writes a support file to `plugins/Slate/diagnostics` and replies with its path. See [Support File](#support-file-sla-debug-dump). |
 | `/sla debug toggle` | `slate.admin.debug.toggle` | Toggles debug mode in memory. |
+
+### Support File (`/sla debug dump`)
+
+`/sla debug dump` writes the file to attach to a bug report, `plugins/Slate/diagnostics/diagnostics-<yyyy-MM-dd-HH-mm-ss>.txt`, and replies with its path. The folder keeps the newest 10 files and deletes older ones. The file holds, in this order:
+
+- `Server`: Slate's version, the server name and Minecraft version, the Java version and the scheduler (`Paper` or `Folia`).
+- `Platform`: the platform Slate detected (`Paper`, `Purpur` or `Folia`) and the server's full version with its build.
+- `Plugins`: each installed plugin with its version, `(disabled)` after one that is not enabled.
+- `Storage`: the lines of `/sla debug storage`.
+- `Integrations`: one line per integration, as `/sla debug integrations` lists them.
+- `Metrics`: the lines of `/sla debug metrics`.
+- `Crates`: the number of loaded crates.
+- `config.yml`, every crate file and every file of `locales`, with passwords, tokens, keys, connection URLs, host names, IP addresses, UUIDs, email addresses and file paths hidden.
+- `Recent log`: the last 200 messages Slate logged since it was enabled, with the stack trace of each error, hidden the same way.
+
+A section longer than 64 lines is cut, with a line that counts the lines left out. The hiding is no proof that nothing personal is left: a player name in a log line stays. Read the file before you share it.
 
 ### Maintenance And Utility Commands
 

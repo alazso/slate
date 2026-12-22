@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest something Slate could do.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: What you are trying to do on your server, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How Slate could help
+      description: The change you have in mind, such as a setting, a command or a crate option.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you use now
+      description: Workarounds you use today, or how another crate plugin does it.
+  - type: input
+    id: slate-version
+    attributes:
+      label: Slate version
+      description: The output of `/slate version`.
+      placeholder: "0.8.0"

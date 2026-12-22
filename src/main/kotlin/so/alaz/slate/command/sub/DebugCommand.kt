@@ -3,6 +3,7 @@ package so.alaz.slate.command.sub
 import com.mojang.brigadier.Command
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.tree.LiteralCommandNode
+import java.util.concurrent.CompletionException
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
@@ -14,6 +15,8 @@ import org.bukkit.persistence.PersistentDataType
 import so.alaz.slate.SlateKeys
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
+import so.alaz.slate.diagnostics.SupportFile
+import so.alaz.slate.diagnostics.SupportSources
 import so.alaz.slate.item.ItemBuildRequest
 import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.toItemBuildRequest
@@ -23,11 +26,16 @@ import so.alaz.slate.message.OwnerText
 import so.alaz.slate.probability.ProbabilityVariableService
 import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.util.ItemUtil
+import so.alaz.slate.util.LogUtil
 import so.alaz.slate.util.WorldRestrictionUtil
 import so.alaz.taffy.platform.CommandHelpers
+import so.alaz.taffy.platform.DiagnosticFile
 import so.alaz.taffy.platform.EntityUnavailableException
 
 object DebugCommand {
+    /** The source under which a failed support file write is reported. */
+    private const val DUMP_SOURCE = "debug.dump"
+
     fun node(): LiteralCommandNode<CommandSourceStack> =
         Commands.literal("debug")
             .then(
@@ -260,27 +268,7 @@ object DebugCommand {
             .then(
                 Commands.literal("dump")
                     .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_DUMP))
-                    .executes { context ->
-                        val crateManager = SlateAPI.crateManager()
-                        if (crateManager == null) {
-                            CommandMessages.notInitialized(context.source.sender)
-                            return@executes 0
-                        }
-                        val crates = crateManager.all().sortedBy { it.id }
-                        CommandMessages.chat(context.source.sender, MessageKeys.DEBUG_DUMP_HEADER, mapOf("count" to crates.size))
-                        crates.take(20).forEach { crate ->
-                            CommandMessages.chat(
-                                context.source.sender,
-                                MessageKeys.DEBUG_DUMP_LINE,
-                                mapOf(
-                                    "crate" to crate.id,
-                                    "rewards" to crate.prizes.size,
-                                    "mode" to "${crate.selection.mode}/${crate.selection.structure}",
-                                ),
-                            )
-                        }
-                        Command.SINGLE_SUCCESS
-                    },
+                    .executes { context -> debugDump(context.source.sender) },
             )
             .then(
                 Commands.literal("toggle")
@@ -297,6 +285,43 @@ object DebugCommand {
                     },
             )
             .build()
+
+    /**
+     * Builds the [SupportFile] report on the calling thread, which owns [sender], and writes the file off the server
+     * threads. The reply with the file's path, or the failure, goes to [sender] on its own thread.
+     */
+    private fun debugDump(sender: CommandSender): Int {
+        val plugin = SlateAPI.plugin()
+        if (plugin == null) {
+            CommandMessages.notInitialized(sender)
+            return 0
+        }
+        val scheduler = plugin.scheduler
+        val recursiveCrates = SlateAPI.configManager()?.current?.crateScanRecursive ?: false
+        val sources = SupportSources(
+            storage = { plugin.storageService.diagnostics() },
+            integrations = { plugin.integrations.lines() },
+            metrics = { plugin.metrics?.diagnostics() },
+            crateCount = { checkNotNull(SlateAPI.crateManager()) { "crates are not loaded" }.all().size },
+        )
+        val report = SupportFile.report(plugin, scheduler.mode(), sources)
+        CommandMessages.chat(sender, MessageKeys.DEBUG_DUMP_WRITING)
+        SupportFile.write(plugin, scheduler, report, plugin.recentLog, recursiveCrates).whenComplete { file, failure ->
+            if (failure != null) {
+                LogUtil.warn(DUMP_SOURCE, "Cannot write the support file of /slate debug dump", unwrap(failure))
+                CommandMessages.dispatchForSender(sender) { CommandMessages.chat(sender, MessageKeys.DEBUG_DUMP_FAILED) }
+                return@whenComplete
+            }
+            val shown = plugin.dataFolder.toPath().resolve(DiagnosticFile.FOLDER).resolve(file.fileName).toString()
+            CommandMessages.dispatchForSender(sender) {
+                CommandMessages.chat(sender, MessageKeys.DEBUG_DUMP_WRITTEN, mapOf("path" to shown))
+            }
+        }
+        return Command.SINGLE_SUCCESS
+    }
+
+    private fun unwrap(failure: Throwable): Throwable =
+        if (failure is CompletionException && failure.cause != null) failure.cause!! else failure
 
     /** Sends the lines of [so.alaz.slate.storage.TaffyStorage.diagnostics], which neither wait nor take a connection. */
     private fun debugStorage(sender: CommandSender): Int {
