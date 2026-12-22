@@ -76,6 +76,7 @@ import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.Storage
 import so.alaz.taffy.storage.TxWork
 import so.alaz.taffy.storage.StorageSettings
+import so.alaz.taffy.test.CapturedLog
 import so.alaz.taffy.test.RaceRunner
 
 /** The [TaffyStorage] suite, run by a subclass on the database its [databases] make, one new database per test. */
@@ -1356,6 +1357,52 @@ abstract class StorageServiceSuite {
     }
 
     @Test
+    fun `the reads behind placeholders race openings, never see a value go back, and every opening lands`() = runTest {
+        val playerId = UUID.randomUUID()
+        val crateId = "legendary"
+        withStorage { storage ->
+            val pity = StorageBackedPityTracker(storage)
+            storage.setVirtualKeys(playerId, crateId, RACE_CONTENDERS)
+
+            val readers = RaceRunner.race(RACE_CONTENDERS * 2) { index ->
+                runBlocking {
+                    if (index % 2 == 0) {
+                        val opening = index / 2
+                        val receipt = receiptCreate("op-$opening", "req-$opening", playerId, crateId)
+                        assertNotNull(storage.recordOpenOperation(receipt, debitVirtualKeys = true))
+                        pity.increment(playerId, crateId)
+                        storage.logOpen(playerId, crateId, "gem", "Gem", KeyType.Virtual)
+                        null
+                    } else {
+                        List(PLACEHOLDER_READS) {
+                            PlaceholderValues(
+                                keys = storage.getVirtualKeys(playerId, crateId),
+                                pity = storage.getPityCount(playerId, crateId),
+                                opens = storage.countOpens(playerId, crateId),
+                                pending = storage.getPendingPrizes(playerId).size,
+                                receipts = storage.listRecentOpenOperations(1).size,
+                            )
+                        }
+                    }
+                }
+            }.filterNotNull()
+
+            readers.forEach { values ->
+                values.forEach { assertTrue(it.within(RACE_CONTENDERS)) { values.toString() } }
+                values.zipWithNext().forEach { (earlier, later) ->
+                    assertTrue(later.keys <= earlier.keys && later.pity >= earlier.pity && later.opens >= earlier.opens) {
+                        values.toString()
+                    }
+                }
+            }
+            assertEquals(0, storage.getVirtualKeys(playerId, crateId))
+            assertEquals(RACE_CONTENDERS, storage.getPityCount(playerId, crateId))
+            assertEquals(RACE_CONTENDERS, storage.countOpens(playerId, crateId))
+            assertEquals(RACE_CONTENDERS, storage.listRecentOpenOperations(RACE_CONTENDERS * 2).size)
+        }
+    }
+
+    @Test
     fun `a key delivery is recorded once per transaction id, player and crate and credits its virtual keys with it`() = runTest {
         val buyer = UUID.randomUUID()
         val other = UUID.randomUUID()
@@ -2112,15 +2159,17 @@ abstract class StorageServiceSuite {
         withStorage { storage ->
             storage.setVirtualKeys(playerId, "legendary", RACE_START)
 
-            val written = RaceRunner.race(RACE_CONTENDERS) { index ->
+            val results = RaceRunner.race(RACE_CONTENDERS) { index ->
                 runBlocking {
                     runCatching {
                         storage.recordOpenOperation(receiptCreate("op-$index", "req-1", playerId, "legendary"), true)
-                    }.getOrNull()
+                    }
                 }
-            }.count { it != null }
+            }
 
-            assertEquals(1, written)
+            val busy = results.mapNotNull { it.exceptionOrNull() }.filter { it.isSqliteBusy() }
+            assertTrue(busy.isEmpty()) { busy.joinToString("\n") { it.stackTraceToString() } }
+            assertEquals(1, results.count { it.getOrNull() != null })
             assertEquals(RACE_START - 1, storage.getVirtualKeys(playerId, "legendary"))
             assertEquals(1, storage.listRecentOpenOperations(500).size)
         }
@@ -2503,14 +2552,29 @@ abstract class StorageServiceSuite {
         assertFalse(text.contains(server.password())) { text }
     }
 
+    /**
+     * Runs [block] on storage started on the test's database, then shuts it down and fails when storage logged or
+     * reported [SQLITE_BUSY][isSqliteBusy].
+     */
     private suspend fun withStorage(clock: Clock = Clock.systemUTC(), block: suspend (TaffyStorage) -> Unit) {
-        val storage = TaffyStorage(storagePlugin(dataPath), ErrorReports(), database.settings, clock)
+        val log = CapturedLog()
+        val reported = CopyOnWriteArrayList<Throwable>()
+        val errors = ErrorReports().apply { install { _, error -> reported += error } }
+        val storage = TaffyStorage(storagePlugin(dataPath, log.logger), errors, database.settings, clock)
         try {
             storage.initialize()
             block(storage)
         } finally {
             storage.shutdown()
         }
+        assertNoSqliteBusy(log, reported)
+    }
+
+    /** What one round of the placeholders `virtual_keys`, `pity`, `opens`, `pending_count` and `recent_operation_state` read. */
+    private data class PlaceholderValues(val keys: Int, val pity: Int, val opens: Int, val pending: Int, val receipts: Int) {
+        /** Whether each value lies between what no opening and all [openings] openings, from a balance of [openings] keys, leave. */
+        fun within(openings: Int): Boolean =
+            keys in 0..openings && pity in 0..openings && opens in 0..openings && pending == 0 && receipts in 0..1
     }
 
     /** A clock that reads [now], which a test moves. */
@@ -2527,6 +2591,9 @@ abstract class StorageServiceSuite {
         const val RACE_START = 1_000
         const val RACE_GIVE = 5
         const val RACE_TAKE = 2
+
+        /** The rounds of placeholder reads each reader of a race makes. */
+        const val PLACEHOLDER_READS = 5
 
         /** The online players of a give-all test. */
         const val GIVE_ALL_PLAYERS = 50
