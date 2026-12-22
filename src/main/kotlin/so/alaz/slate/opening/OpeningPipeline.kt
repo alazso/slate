@@ -39,6 +39,7 @@ import so.alaz.slate.storage.LimitReservation
 import so.alaz.slate.storage.OpenLogEntry
 import so.alaz.slate.storage.OpenOperationCreate
 import so.alaz.slate.storage.OpenOperationState
+import so.alaz.slate.storage.OpenOperationUnknownException
 import so.alaz.slate.storage.OpenReceiptUpdate
 import so.alaz.slate.storage.OpenTransition
 import so.alaz.slate.storage.PendingParts
@@ -825,17 +826,24 @@ class OpeningPipeline(
      * written in state [OpenOperationState.CREATED] first, the key removed, the player's data saved, and the receipt
      * moved to [OpenOperationState.KEY_CONSUMED]. Returns false, with the receipt failed, when the player holds too few
      * keys. Throws, having removed nothing, when the first write fails or the player's thread takes no task, and
-     * throws once the key is refunded when the move to [OpenOperationState.KEY_CONSUMED] fails.
+     * throws once the key is refunded when the move to [OpenOperationState.KEY_CONSUMED] fails. When whether the first
+     * write was stored is not known, the receipt is moved from [OpenOperationState.CREATED] to
+     * [OpenOperationState.FAILED] if it was stored, so startup recovery does not mark it unknown.
      */
     private suspend fun removePhysicalKey(operation: ReceiptDraft): Boolean {
         val player = operation.player
         val crate = operation.crate
         val operationId = operation.operationId
         operation.inserted = true
-        storageService.recordOpenOperation(
-            operation.create(OpenOperationState.CREATED, PHYSICAL_REMOVAL_STARTED, keysDebited = crate.requiredKeys),
-            debitVirtualKeys = false,
-        )
+        try {
+            storageService.recordOpenOperation(
+                operation.create(OpenOperationState.CREATED, PHYSICAL_REMOVAL_STARTED, keysDebited = crate.requiredKeys),
+                debitVirtualKeys = false,
+            )
+        } catch (unknown: OpenOperationUnknownException) {
+            failCreated(operationId, "receipt write of unknown outcome; no physical key removed")
+            throw unknown
+        }
         val removed = try {
             keyService.consumeKey(player, crate, KeyType.Physical)
         } catch (unavailable: EntityUnavailableException) {

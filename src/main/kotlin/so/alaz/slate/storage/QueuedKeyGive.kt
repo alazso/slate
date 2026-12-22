@@ -26,3 +26,14 @@ data class QueuedKeyGive(
         const val MAX_PLAYER_NAME_LENGTH = 64
     }
 }
+
+/**
+ * The store delivery [delivery] of physical keys, queued as [give] with [record] written for `/slate audit`, or none when
+ * null. A [held] give is stored held by the delivery that queues it, which gives its keys at once.
+ */
+data class QueuedDelivery(
+    val delivery: KeyDelivery,
+    val give: QueuedKeyGive,
+    val held: Boolean,
+    val record: KeyGiveRecord? = null,
+)

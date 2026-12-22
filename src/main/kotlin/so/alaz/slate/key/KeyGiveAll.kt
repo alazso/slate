@@ -35,9 +35,10 @@ data class GiveAllResult(
  * The database work of a batch is one transaction through [storage], which runs it on storage's own threads: the
  * virtual keys of every player of the batch and, with a store transaction id, the record of each player's delivery
  * through [StorageService.recordKeyDeliveries], so a player whose delivery is recorded already, also by another
- * server sharing the database, gets nothing. The physical keys of a batch are given through
- * [KeyGives.giveRecordedPhysical], which puts them in each player's inventory in a task on that player's own thread,
- * the players of the batch at the same time.
+ * server sharing the database, gets nothing. The physical keys of a batch are given through [KeyGives.givePhysical],
+ * or with a store transaction id through [KeyGives.giveDeliveries], which records the deliveries of the batch and
+ * queues their gives in one transaction. Either puts the keys in each player's inventory in a task on that player's
+ * own thread, the players of the batch at the same time.
  *
  * Each player given keys gets a [KeyGiveRecord] with the source [KeyGiveSource.GIVE_ALL], written with the virtual keys
  * of a batch in its transaction, and with the physical keys of a player as [KeyGives] writes them.
@@ -117,7 +118,7 @@ internal class KeyGiveAll(
      * Gives [amount] physical keys of [crate] to each player of [players] as [KeyGives.givePhysical] does, telling
      * each what arrived unless [silent]: a player whose thread takes no task or whose key item plugin is still loading
      * is queued. With [transactionId], the deliveries of a batch are recorded in one transaction before any of its keys
-     * are given, and a player whose delivery is recorded already gets nothing.
+     * are given, as [KeyGives.giveDeliveries] describes, and a player whose delivery is recorded already gets nothing.
      */
     suspend fun givePhysical(
         players: Collection<Player>,
@@ -129,33 +130,22 @@ internal class KeyGiveAll(
         val targets = players.distinctBy(Player::getUniqueId)
         val tally = Tally(crate, amount, "physical")
         eachBatch(targets, tally) { batch ->
-            val gives: List<Pair<Player, KeyDelivery?>> = if (transactionId == null) {
-                batch.map { it to null }
-            } else {
-                val deliveries = batch.associateBy(
-                    { player -> player.uniqueId },
-                    { player -> KeyDelivery(transactionId, player.uniqueId, crate.id, amount, KeyType.Physical) },
-                )
-                val recorded = try {
-                    storage.recordKeyDeliveries(deliveries.values.toList(), creditVirtualKeys = false).map(KeyDelivery::uuid).toSet()
-                } catch (batchFailure: Exception) {
-                    if (batchFailure is CancellationException) throw batchFailure
-                    LogUtil.error(
-                        "storage",
-                        "Recording the give of $amount physical key(s) of crate '${crate.id}' to a batch of " +
-                            "${batch.size} player(s) with transaction $transactionId failed, so none was given: ${names(batch)}",
-                        batchFailure,
-                    )
-                    tally.notGiven(batch, messageOf(batchFailure))
-                    return@eachBatch
+            val outcomes: List<Pair<Player, PhysicalOutcome>> = if (transactionId == null) {
+                coroutineScope {
+                    batch.map { player ->
+                        async {
+                            player to outcomeOf(player, crate, amount) {
+                                keyGives.givePhysical(player, crate, amount, silent, KeyGiveSource.GIVE_ALL)
+                            }
+                        }
+                    }.awaitAll()
                 }
-                tally.repeated += batch.size - recorded.size
-                batch.filter { it.uniqueId in recorded }.map { it to deliveries.getValue(it.uniqueId) }
-            }
-            val outcomes = coroutineScope {
-                gives.map { (player, delivery) ->
-                    async { player to giveOne(player, crate, amount, silent, delivery) }
-                }.awaitAll()
+            } else {
+                val deliveries = batch.map { player ->
+                    player to KeyDelivery(transactionId, player.uniqueId, crate.id, amount, KeyType.Physical)
+                }
+                val given = keyGives.giveDeliveries(deliveries, crate, amount, silent, KeyGiveSource.GIVE_ALL)
+                batch.map { player -> player to outcomeOf(player, crate, amount) { given.getValue(player.uniqueId).getOrThrow() } }
             }
             outcomes.forEach { (player, outcome) ->
                 when (outcome) {
@@ -191,14 +181,14 @@ internal class KeyGiveAll(
         }
     }
 
-    private suspend fun giveOne(
+    /** What the give of [amount] keys of [crate] to [player] that [give] runs or reads did. */
+    private suspend fun outcomeOf(
         player: Player,
         crate: CrateDefinition,
         amount: Int,
-        silent: Boolean,
-        delivery: KeyDelivery?,
+        give: suspend () -> PhysicalGive,
     ): PhysicalOutcome = try {
-        PhysicalOutcome.Given(keyGives.giveRecordedPhysical(player, crate, amount, silent, KeyGiveSource.GIVE_ALL, delivery))
+        PhysicalOutcome.Given(give())
     } catch (failure: Exception) {
         if (failure is CancellationException) throw failure
         val nothingGiven = failure is CrateConfigException || failure is KeysNotGivenException || failure is EntityUnavailableException

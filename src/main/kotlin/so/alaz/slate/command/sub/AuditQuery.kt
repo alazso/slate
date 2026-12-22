@@ -16,7 +16,8 @@ import so.alaz.slate.storage.OpenOperationState
  * The text is an optional number of rows per page of 1 to 3 digits, then options: `--player <name or UUID>`,
  * `--crate <id>`, `--state <state>[,<state>...]`, `--since <time>`, `--until <time>` and `--page <n>`. A single word
  * that is not such a number and not an option is a receipt id, or the start of one, so a receipt id prefix made of 4
- * or more digits is read as an id. A time is a duration before now, such as `30m`, `12h`,
+ * or more digits is read as an id. Such a word followed by more text is refused with the message that the player is
+ * given with `--player`. A time is a duration before now, such as `30m`, `12h`,
  * `7d` or `1d12h`, a date such as `2026-12-01`, which `--until` includes, a local date and time such as
  * `2026-12-01T18:30` in [zone], or an instant such as `2026-12-01T18:30:00Z`.
  */
@@ -76,7 +77,7 @@ internal sealed interface AuditQuery {
                 if (!LIMIT.matches(first)) {
                     if (tokens.size == 1) return Show(first)
                     if (first.toIntOrNull() != null) return invalidLimit(first)
-                    return Invalid(MessageKeys.AUDIT_INVALID_OPTION, mapOf("value" to tokens[1], "options" to optionList()))
+                    return Invalid(MessageKeys.AUDIT_PLAYER_OPTION, mapOf("value" to first))
                 }
                 val number = first.toInt()
                 if (number !in 1..MAX_PAGE_SIZE) return invalidLimit(first)

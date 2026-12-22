@@ -1,6 +1,8 @@
 package so.alaz.slate.key
 
 import java.util.UUID
+import java.util.function.Supplier
+import kotlinx.coroutines.future.await
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.config.InventoryFull
@@ -11,6 +13,7 @@ import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.Dispatcher
 import so.alaz.taffy.platform.EntityUnavailableException
+import so.alaz.taffy.platform.ThreadTag
 
 /**
  * Keys through [StorageService] for virtual keys and through the inventory of the player for physical ones. Physical
@@ -101,6 +104,22 @@ class KeyServiceImpl(
             virtual = if (inventoryFull == InventoryFull.VIRTUAL) leftAmount else 0,
             droppedAt = droppedAt,
         )
+    }
+
+    /**
+     * Builds one physical key item of [crate] and drops it, on the thread that owns [player], or on the global region
+     * thread when [player] is null, so a give can tell beforehand whether its key can be built.
+     *
+     * @throws EntityUnavailableException when the thread of [player] takes no task
+     * @throws ItemPluginLoadingException when the item plugin of the key is still loading its items
+     * @throws so.alaz.slate.crate.CrateConfigException when the key item cannot be built for any other reason
+     */
+    internal suspend fun buildKeyItem(player: Player?, crate: CrateDefinition) {
+        if (player != null) {
+            dispatcher.runForPlayer(player) { KeyItems.mint(crate, 1) }
+        } else {
+            dispatcher.dispatch(ThreadTag.GLOBAL, Supplier { KeyItems.mint(crate, 1) }).await()
+        }
     }
 
     /** [amount] keys of [crate] in stacks of at most the key item's stack size, all built before any is returned. */

@@ -72,8 +72,7 @@ import so.alaz.taffy.platform.Scheduler
 /**
  * An opening animation whose frame throws, in each template: the animation ends at its first error with one warning
  * naming the crate, the template and the prize, one report, and its last frame shown, and the opening delivers the
- * prize with a complete receipt. A display item that cannot be built ends the animation before it starts. The live
- * server check is not covered here.
+ * prize with a complete receipt. A display item that cannot be built ends the animation before it starts.
  */
 class AnimationErrorTest {
     private lateinit var player: Player

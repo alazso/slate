@@ -37,6 +37,7 @@ import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.storage.KeyDelivery
 import so.alaz.slate.storage.KeyGiveRecord
 import so.alaz.slate.storage.KeyGiveSource
+import so.alaz.slate.storage.QueuedDelivery
 import so.alaz.slate.storage.ServerIdentity
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
@@ -78,7 +79,10 @@ class KeyGiveAllTest {
 
     private fun warnings(): List<String> = logged.filter { it.level == Level.WARNING }.map { it.message }
 
-    private fun keyGives(keyService: KeyService = mockk(relaxed = true)) = KeyGives(
+    private fun keyGives(
+        keyService: KeyService = mockk(relaxed = true),
+        buildKey: suspend (Player?, CrateDefinition) -> Unit = { _, _ -> },
+    ) = KeyGives(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
         keyService = keyService,
         storage = storage,
@@ -88,6 +92,7 @@ class KeyGiveAllTest {
         onlinePlayers = { online.values.toList() },
         inventoryFull = { InventoryFull.DROP },
         loading = { false },
+        buildKey = buildKey,
         notify = { player, key, _ -> told += player.uniqueId to key },
     )
 
@@ -169,10 +174,13 @@ class KeyGiveAllTest {
         val key = mockk<ItemStack>(relaxed = true)
         every { key.type } returns Material.TRIPWIRE_HOOK
         players.forEach { every { it.inventory.addItem(*anyVararg()) } returns hashMapOf() }
-        val recorded = CopyOnWriteArrayList<List<KeyDelivery>>()
-        coEvery { storage.recordKeyDeliveries(any(), false, any()) } answers {
-            firstArg<List<KeyDelivery>>().also { recorded += it }
+        val recorded = CopyOnWriteArrayList<List<QueuedDelivery>>()
+        coEvery { storage.queueKeyDeliveries(any(), any(), "server-a") } answers {
+            val queued = firstArg<List<QueuedDelivery>>()
+            recorded += queued
+            queued.map { it.give.copy(id = recorded.size.toLong() * 10 + queued.indexOf(it)) }
         }
+        coEvery { storage.settleQueuedKeyGive(any(), any(), 0, any()) } returns true
         mockkStatic(Bukkit::class)
         mockkObject(KeyItems, PhysicalKeyUtil, Material.TRIPWIRE_HOOK)
         try {
@@ -200,6 +208,7 @@ class KeyGiveAllTest {
             assertEquals(listOf(2, 2, 1), heldPerBatch)
             assertEquals(listOf(1, 2, 3), recordedPerBatch)
             assertEquals(listOf(2, 2, 1), recorded.map { it.size })
+            assertTrue(recorded.flatten().all { it.held && it.delivery.transactionId == "tbx-all" })
             assertEquals(players.map { ThreadTag.entity(it.uniqueId) }, dispatcher.tags())
             assertEquals(GiveAllResult(players = 5, given = 5, queued = 0, repeated = 0, failed = 0), result)
             assertEquals(players.map { it.uniqueId to MessageKeys.KEYS_PHYSICAL_RECEIVED }.toSet(), told.toSet())
@@ -218,10 +227,13 @@ class KeyGiveAllTest {
         coEvery { keyService.deliverPhysicalKeys(stays, crate, 1, InventoryFull.DROP) } returns PhysicalKeyDelivery(1, 0, 0)
         coEvery { keyService.deliverPhysicalKeys(leaves, crate, 1, InventoryFull.DROP) } throws
             so.alaz.taffy.platform.EntityUnavailableException(leaves.uniqueId)
-        coEvery { storage.recordKeyDeliveries(any(), false, any()) } answers {
-            firstArg<List<KeyDelivery>>().filter { it.uuid != repeat.uniqueId }
+        coEvery { storage.queueKeyDeliveries(any(), any(), "server-a") } answers {
+            firstArg<List<QueuedDelivery>>().filter { it.delivery.uuid != repeat.uniqueId }.mapIndexed { index, queued ->
+                queued.give.copy(id = index + 1L)
+            }
         }
-        coEvery { storage.queueKeyGive(any(), any(), any()) } returns true
+        coEvery { storage.settleQueuedKeyGive(any(), any(), 0, any()) } returns true
+        coEvery { storage.releaseQueuedKeyGive(any(), any(), any()) } returns true
 
         val result = KeyGiveAll(storage, keyGives(keyService)).givePhysical(
             listOf(stays, leaves, repeat),
@@ -235,13 +247,15 @@ class KeyGiveAllTest {
         coVerify(exactly = 0) { keyService.deliverPhysicalKeys(repeat, any(), any(), any()) }
         val leftId = leaves.uniqueId
         coVerify(exactly = 1) {
-            storage.queueKeyGive(
-                match { it.uuid == leftId && it.transactionId == "tbx-2" },
-                null,
-                match { it.source == KeyGiveSource.GIVE_ALL && it.queued == 1 && it.transactionId == "tbx-2" },
+            storage.releaseQueuedKeyGive(
+                any(),
+                any(),
+                match { it.uuid == leftId && it.source == KeyGiveSource.GIVE_ALL && it.queued == 1 && it.transactionId == "tbx-2" },
             )
         }
-        coVerify(exactly = 0) { storage.removeKeyDelivery(any(), any(), any()) }
+        val stayId = stays.uniqueId
+        coVerify(exactly = 1) { storage.settleQueuedKeyGive(any(), any(), 0, match { it.uuid == stayId && it.placed == 1 }) }
+        coVerify(exactly = 0) { storage.cancelKeyDelivery(any(), any(), any()) }
     }
 
     @Test
@@ -249,11 +263,13 @@ class KeyGiveAllTest {
         val first = player()
         val second = player()
         val keyService = mockk<KeyService>()
-        coEvery { keyService.deliverPhysicalKeys(second, crate, 1, InventoryFull.DROP) } throws KeysNotGivenException("no key item")
-        coEvery { storage.recordKeyDeliveries(match { it.single().uuid == first.uniqueId }, false, any()) } throws IllegalStateException("database down")
-        coEvery { storage.recordKeyDeliveries(match { it.single().uuid == second.uniqueId }, false, any()) } answers { firstArg() }
+        coEvery { storage.queueKeyDeliveries(match { it.single().delivery.uuid == first.uniqueId }, any(), any()) } throws
+            IllegalStateException("database down")
+        val buildKey: suspend (Player?, CrateDefinition) -> Unit = { target, _ ->
+            if (target === second) throw so.alaz.slate.crate.CrateConfigException("no key item")
+        }
 
-        val result = KeyGiveAll(storage, keyGives(keyService), batchSize = 1).givePhysical(
+        val result = KeyGiveAll(storage, keyGives(keyService, buildKey), batchSize = 1).givePhysical(
             listOf(first, second),
             crate,
             1,

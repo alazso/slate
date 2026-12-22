@@ -32,7 +32,15 @@ class AuditQueryTest {
         assertEquals(AuditQuery.Show("3f2a9c1e"), parse("3f2a9c1e"))
         assertEquals(AuditQuery.Show("12345678"), parse("12345678"))
         assertEquals(AuditQuery.Show("00000042"), parse("00000042"))
-        assertEquals(MessageKeys.AUDIT_INVALID_OPTION, (parse("3f2a9c1e extra") as AuditQuery.Invalid).key)
+        assertEquals(MessageKeys.AUDIT_PLAYER_OPTION, (parse("3f2a9c1e extra") as AuditQuery.Invalid).key)
+    }
+
+    @Test
+    fun `a word before the options is refused with the message that the player is given with --player`() {
+        assertEquals(
+            AuditQuery.Invalid(MessageKeys.AUDIT_PLAYER_OPTION, mapOf("value" to "Steve")),
+            parse("Steve --crate rare"),
+        )
     }
 
     @Test

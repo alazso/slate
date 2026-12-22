@@ -75,14 +75,14 @@ class OpenRecovery(
         }
         var refunded = 0
         var kept = 0
+        var ended = 0
         var unknown = 0
         for (receipt in receipts) {
-            when (recoverOne(receipt)) {
-                Outcome.REFUNDED -> refunded++
-                Outcome.KEPT -> kept++
-                Outcome.UNKNOWN -> unknown++
-                Outcome.NONE -> Unit
-            }
+            val outcome = recoverOne(receipt)
+            if (outcome.refunded) refunded++
+            if (outcome.keptPending) kept++
+            if (outcome.ended) ended++
+            if (outcome.unknown) unknown++
         }
         val claims = try {
             storage.recoverPendingClaims(server.serverId, server.claimPrefix)
@@ -103,14 +103,16 @@ class OpenRecovery(
             keptPending = kept,
             unknown = unknown + claims.count { it.unknown },
             claimsReleased = claims.count { !it.unknown },
+            ended = ended,
         )
         if (receipts.isNotEmpty() || claims.isNotEmpty()) {
             LogUtil.info(
                 "Recovered ${receipts.size} unfinished opening(s) and ${claims.size} pending prize(s) of unfinished " +
                     "claims of this server (${server.serverId}): " +
-                    "${summary.refunded} refunded, ${summary.keptPending} with parts kept pending, " +
-                    "${summary.claimsReleased} pending prize(s) given back to claim, ${summary.unknown} of unknown " +
-                    "outcome for staff to check with /slate audit",
+                    "${summary.refunded} opening(s) refunded, ${summary.keptPending} with parts that never started " +
+                    "kept pending for the player to claim, ${summary.ended} ended with nothing left to give, " +
+                    "${summary.claimsReleased} pending prize(s) given back to claim, and ${summary.unknown} opening(s) " +
+                    "and claim(s) with a part of unknown outcome for staff to check with /slate audit",
             )
         }
         return summary
@@ -125,7 +127,7 @@ class OpenRecovery(
             OpenOperationState.CREATED -> markUnknown(
                 receipt,
                 "stopped after the receipt was written before the physical key removal, so whether the key was " +
-                    "removed is not known; the key is not refunded",
+                    "removed is unconfirmed; the key is not refunded",
             )
 
             OpenOperationState.KEY_CONSUMED -> {
@@ -193,7 +195,7 @@ class OpenRecovery(
                     OpenTransition(OpenOperationState.DELIVERED, "$STEP_PREFIX empty roll delivered", unchangedFrom = receipt),
                 )
             }
-            return if (written == ReceiptWrite.Written) Outcome.KEPT else Outcome.NONE
+            return if (written == ReceiptWrite.Written) Outcome.ENDED else Outcome.NONE
         }
         val plan = RecoveredPlan.of(receipt.deliverySteps, snapshot)
         val owed = plan.pending
@@ -226,7 +228,7 @@ class OpenRecovery(
         }
         if (written != ReceiptWrite.Written) return Outcome.NONE
         if (pays) payGrants(receipt, plan)
-        return if (attempted > 0) Outcome.UNKNOWN else Outcome.KEPT
+        return Outcome(keptPending = !owed.isEmpty(), ended = owed.isEmpty() && attempted == 0, unknown = attempted > 0)
     }
 
     /**
@@ -292,7 +294,23 @@ class OpenRecovery(
         return Outcome.UNKNOWN
     }
 
-    private enum class Outcome { REFUNDED, KEPT, UNKNOWN, NONE }
+    /**
+     * What the recovery of one receipt did: [refunded] its keys, kept the parts that never started pending when
+     * [keptPending], [ended] it with nothing left to give, and left a part of unknown outcome when [unknown].
+     */
+    private data class Outcome(
+        val refunded: Boolean = false,
+        val keptPending: Boolean = false,
+        val ended: Boolean = false,
+        val unknown: Boolean = false,
+    ) {
+        companion object {
+            val NONE = Outcome()
+            val REFUNDED = Outcome(refunded = true)
+            val ENDED = Outcome(ended = true)
+            val UNKNOWN = Outcome(unknown = true)
+        }
+    }
 
     companion object {
         /** The start of each receipt step startup recovery writes. */
@@ -306,11 +324,18 @@ class OpenRecovery(
 }
 
 /**
- * What [OpenRecovery.recover] did: [refunded] openings refunded, [keptPending] openings ended with their parts that
- * never started kept pending, [unknown] openings and claims of unknown outcome for staff, and [claimsReleased] pending
- * prizes given back to their player to claim.
+ * What [OpenRecovery.recover] did: [refunded] openings refunded, [keptPending] openings whose parts that never started
+ * were kept pending, [ended] openings ended with nothing left to give, [unknown] openings and claims with a part of
+ * unknown outcome for staff, and [claimsReleased] pending prizes given back to their player to claim. An opening that
+ * kept parts pending and left a part of unknown outcome counts in both [keptPending] and [unknown].
  */
-data class RecoverySummary(val refunded: Int, val keptPending: Int, val unknown: Int, val claimsReleased: Int)
+data class RecoverySummary(
+    val refunded: Int,
+    val keptPending: Int,
+    val unknown: Int,
+    val claimsReleased: Int,
+    val ended: Int = 0,
+)
 
 /**
  * The delivery steps of a receipt as startup recovery ends them: [steps] with each planned or pending item, messages

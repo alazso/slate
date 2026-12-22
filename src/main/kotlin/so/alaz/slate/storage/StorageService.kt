@@ -80,6 +80,26 @@ interface StorageService {
      */
     suspend fun queueKeyGive(give: QueuedKeyGive, delivery: KeyDelivery? = null, record: KeyGiveRecord? = null): Boolean
 
+    /**
+     * Records the delivery of each of [queued] as [recordKeyDelivery] does without crediting virtual keys, and stores
+     * the queued give of each delivery this call recorded, with the time of the call as [QueuedKeyGive.createdAt] and
+     * its player name cut to [QueuedKeyGive.MAX_PLAYER_NAME_LENGTH] characters, all in one transaction. A give with
+     * [QueuedDelivery.held] is stored held by the delivery [claimId] of the server [serverId], as [takeQueuedKeyGives]
+     * leaves a row it took, and every other give is held by no delivery. The same transaction writes the
+     * [QueuedDelivery.record] of each delivery it recorded, as [recordKeyGive] does without crediting its virtual
+     * keys. Returns the stored gives, each with its [QueuedKeyGive.id], [QueuedKeyGive.heldBy] and
+     * [QueuedKeyGive.heldSince]. Of concurrent calls, also from other servers sharing the database, each delivery is
+     * recorded by at most one.
+     */
+    suspend fun queueKeyDeliveries(queued: List<QueuedDelivery>, claimId: String, serverId: String): List<QueuedKeyGive>
+
+    /**
+     * Removes the queued give row [id] held by the delivery [claimId] and the record of [delivery] that
+     * [queueKeyDeliveries] wrote, in one transaction, so the delivery can run again. Returns false, having changed
+     * nothing, when [claimId] does not hold the row.
+     */
+    suspend fun cancelKeyDelivery(id: Long, claimId: String, delivery: KeyDelivery): Boolean
+
     /** Whether a queued give of [uuid] is held by no delivery. */
     suspend fun hasQueuedKeyGives(uuid: UUID): Boolean
 
@@ -100,9 +120,10 @@ interface StorageService {
 
     /**
      * Gives the queued give row [id] held by the delivery [claimId] back to no delivery, so the next delivery of its
-     * player takes it. Returns false, having changed nothing, when [claimId] does not hold the row.
+     * player takes it, in one transaction that also writes [record], when not null, as [recordKeyGive] does without
+     * crediting its virtual keys. Returns false, having changed nothing, when [claimId] does not hold the row.
      */
-    suspend fun releaseQueuedKeyGive(id: Long, claimId: String): Boolean
+    suspend fun releaseQueuedKeyGive(id: Long, claimId: String, record: KeyGiveRecord? = null): Boolean
 
     /** The queued gives a delivery of any server took before [heldBefore] and still holds, newest first, up to [limit]. */
     suspend fun listHeldKeyGives(limit: Int, heldBefore: Instant): List<QueuedKeyGive>

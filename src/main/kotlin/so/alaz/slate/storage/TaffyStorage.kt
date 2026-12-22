@@ -396,7 +396,7 @@ class TaffyStorage(
                 Tx.Binder {
                     val drop = give.droppedAt
                     it.uuid(give.uuid).text(give.playerName?.take(KeyGiveRecord.MAX_PLAYER_NAME_LENGTH)).text(give.crateId)
-                        .text(give.keyType.serialized).intValue(give.amount).text(give.source.serialized)
+                        .text(give.keyType.serialized).intValue(give.amount).text(give.sourceName)
                         .text(give.transactionId).intValue(give.placed).intValue(give.dropped)
                         .text(drop?.world?.take(KeyGiveRecord.MAX_WORLD_LENGTH)).intValue(drop?.x).intValue(drop?.y)
                         .intValue(drop?.z).intValue(give.virtual).intValue(give.queued).text(give.serverId).time(now)
@@ -447,6 +447,53 @@ class TaffyStorage(
         true
     }
 
+    /**
+     * The records are inserted in the order of their transaction id, player and crate, so concurrent calls over the
+     * same deliveries take the row locks in one order.
+     */
+    override suspend fun queueKeyDeliveries(queued: List<QueuedDelivery>, claimId: String, serverId: String): List<QueuedKeyGive> {
+        if (queued.isEmpty()) return emptyList()
+        val ordered = queued.sortedWith(compareBy(KEY_DELIVERY_ORDER) { it.delivery })
+        return write { tx ->
+            val now = Instant.ofEpochMilli(tx.now().toEpochMilli())
+            val recorded = ordered.filter { entry ->
+                val delivery = entry.delivery
+                tx.update(tx.dialect().insertOrIgnore("key_deliveries", KEY_DELIVERY_COLUMNS, KEY_DELIVERY_KEY)) {
+                    it.text(delivery.transactionId).uuid(delivery.uuid).text(delivery.crateId).intValue(delivery.amount)
+                        .text(delivery.keyType.serialized).time(now)
+                } > 0
+            }
+            val stored = recorded.map { entry ->
+                val give = entry.give
+                val name = give.playerName.take(QueuedKeyGive.MAX_PLAYER_NAME_LENGTH)
+                val id = tx.insert(INSERT_HELD_QUEUED_KEY_GIVE, "id") {
+                    it.uuid(give.uuid).text(name).text(give.crateId).intValue(give.amount).bool(give.silent)
+                        .text(give.transactionId).time(now).text(claimId.takeIf { entry.held })
+                        .text(serverId.takeIf { entry.held }).time(now.takeIf { entry.held })
+                }
+                give.copy(
+                    playerName = name,
+                    createdAt = now,
+                    id = id,
+                    heldBy = serverId.takeIf { entry.held },
+                    heldSince = now.takeIf { entry.held },
+                )
+            }
+            insertKeyGives(tx, recorded.mapNotNull { it.record })
+            stored
+        }
+    }
+
+    override suspend fun cancelKeyDelivery(id: Long, claimId: String, delivery: KeyDelivery): Boolean = write { tx ->
+        if (tx.update("DELETE FROM queued_key_gives WHERE id = ? AND claim_id = ?") { it.integer(id).text(claimId) } != 1) {
+            return@write false
+        }
+        tx.update("DELETE FROM key_deliveries WHERE transaction_id = ? AND uuid = ? AND crate_id = ?") {
+            it.text(delivery.transactionId).uuid(delivery.uuid).text(delivery.crateId)
+        }
+        true
+    }
+
     override suspend fun hasQueuedKeyGives(uuid: UUID): Boolean = read { tx ->
         tx.queryOne(
             "SELECT COUNT(*) AS queued FROM queued_key_gives WHERE uuid = ? AND claim_id IS NULL",
@@ -489,10 +536,12 @@ class TaffyStorage(
         true
     }
 
-    override suspend fun releaseQueuedKeyGive(id: Long, claimId: String): Boolean = write { tx ->
-        tx.update(
+    override suspend fun releaseQueuedKeyGive(id: Long, claimId: String, record: KeyGiveRecord?): Boolean = write { tx ->
+        val released = tx.update(
             "UPDATE queued_key_gives SET claim_id = NULL, claim_server = NULL, claimed_at = NULL WHERE id = ? AND claim_id = ?",
         ) { it.integer(id).text(claimId) } > 0
+        if (released && record != null) insertKeyGives(tx, listOf(record))
+        released
     }
 
     override suspend fun listHeldKeyGives(limit: Int, heldBefore: Instant): List<QueuedKeyGive> = read { tx ->
@@ -1395,13 +1444,14 @@ class TaffyStorage(
 
     private fun Row.toKeyGiveRecord(): KeyGiveRecord {
         val world = text("drop_world")
+        val source = string("give_source")
         return KeyGiveRecord(
             uuid = playerId("uuid"),
             playerName = text("player_name"),
             crateId = string("crate_id"),
             keyType = string("key_type").toKeyType(),
             amount = int("amount"),
-            source = KeyGiveSource.of(string("give_source")),
+            source = KeyGiveSource.of(source),
             transactionId = text("transaction_id"),
             placed = int("placed"),
             dropped = int("dropped"),
@@ -1411,6 +1461,7 @@ class TaffyStorage(
             serverId = text("server_id"),
             createdAt = instant("created_at"),
             id = long("id"),
+            storedSource = source.takeIf { KeyGiveSource.of(it) == KeyGiveSource.UNKNOWN },
         )
     }
 
@@ -1541,6 +1592,10 @@ class TaffyStorage(
         private const val INSERT_QUEUED_KEY_GIVE =
             "INSERT INTO queued_key_gives (uuid, player_name, crate_id, amount, silent, transaction_id, created_at) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?)"
+
+        private const val INSERT_HELD_QUEUED_KEY_GIVE =
+            "INSERT INTO queued_key_gives (uuid, player_name, crate_id, amount, silent, transaction_id, created_at, " +
+                "claim_id, claim_server, claimed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
         private const val KEY_GIVE_COLUMNS =
             "id, uuid, player_name, crate_id, key_type, amount, give_source, transaction_id, placed, dropped, drop_world, " +

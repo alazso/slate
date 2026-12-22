@@ -116,20 +116,27 @@ class AnimationGui(
                 }
             }
 
+            // Ends the animation and rethrows a VirtualMachineError among the failures once it has ended.
             fun fail(error: Throwable) {
                 cancelTask()
+                var fatal = error as? VirtualMachineError
                 try {
                     renderFinalFrame()
                 } catch (finalFrameError: Throwable) {
                     error.addSuppressed(finalFrameError)
+                    if (fatal == null) fatal = finalFrameError as? VirtualMachineError
                 }
-                LogUtil.warn(
-                    TICK_ERROR_SOURCE,
-                    "Animation template '${template.id}' of crate '$crateId' failed at tick $tick while showing prize " +
-                        "'${prize.id}' to ${player.name}; it was ended at its last frame and the opening continues",
-                    error,
-                )
-                finish(AnimationEnd.FINISHED)
+                try {
+                    LogUtil.warn(
+                        TICK_ERROR_SOURCE,
+                        "Animation template '${template.id}' of crate '$crateId' failed at tick $tick while showing prize " +
+                            "'${prize.id}' to ${player.name}; it was ended at its last frame and the opening continues",
+                        error,
+                    )
+                } finally {
+                    finish(AnimationEnd.FINISHED)
+                }
+                fatal?.let { throw it }
             }
 
             fun advance() {

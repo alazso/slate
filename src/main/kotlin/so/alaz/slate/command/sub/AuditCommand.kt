@@ -265,7 +265,7 @@ object AuditCommand {
                 "amount" to give.amount,
                 "keyType" to if (give.keyType == KeyType.Physical) "physical" else "virtual",
                 "crate" to give.crateId,
-                "source" to give.source.serialized,
+                "source" to give.sourceName,
                 "transaction" to (give.transactionId?.let { copyable(messages, it) } ?: Component.text("-")),
                 "server" to (give.serverId ?: "-"),
                 "outcome" to outcome(messages, give),

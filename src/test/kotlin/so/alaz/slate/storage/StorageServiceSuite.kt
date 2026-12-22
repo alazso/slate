@@ -55,12 +55,10 @@ import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.PrizeItem
 import so.alaz.slate.item.CustomItemReference
-import so.alaz.slate.key.KeyDeliveries
 import so.alaz.slate.key.KeyDropLocation
 import so.alaz.slate.key.KeyGives
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyServiceImpl
-import so.alaz.slate.key.KeysNotGivenException
 import so.alaz.slate.key.KeyType
 import so.alaz.slate.key.PhysicalKeyDelivery
 import so.alaz.slate.message.MessageKeys
@@ -1369,11 +1367,9 @@ abstract class StorageServiceSuite {
             KeyDelivery("cart-2", buyer, "rare", 3, KeyType.Virtual),
         )
         withStorage { storage ->
-            val keys = KeyDeliveries(storage)
-
             val recorded = RaceRunner.race(RACE_CONTENDERS) { index ->
                 val delivery = cart[index % cart.size]
-                delivery to runBlocking { keys.giveVirtual(delivery) }
+                delivery to runBlocking { storage.recordKeyDelivery(delivery, creditVirtualKeys = true) }
             }
 
             cart.forEach { delivery ->
@@ -1386,20 +1382,90 @@ abstract class StorageServiceSuite {
     }
 
     @Test
-    fun `a physical delivery whose give gave nothing can run again and one whose give may have given cannot`() = runTest {
+    fun `store deliveries are recorded and queued in one transaction, held by the give or by no delivery, once each`() = runTest {
+        val buyer = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        withStorage { storage ->
+            val held = KeyDelivery("tbx-h", buyer, "alpha", 2, KeyType.Physical)
+            val waiting = KeyDelivery("tbx-h", other, "alpha", 3, KeyType.Physical)
+            val waitingRecord = KeyGiveRecord(
+                other, "Other", "alpha", KeyType.Physical, 3, KeyGiveSource.STORE, "tbx-h", queued = 3, serverId = "server-a",
+            )
+            val queued = listOf(
+                QueuedDelivery(held, QueuedKeyGive(buyer, "Buyer", "alpha", 2, silent = false, transactionId = "tbx-h"), held = true),
+                QueuedDelivery(
+                    waiting,
+                    QueuedKeyGive(other, "Other", "alpha", 3, silent = true, transactionId = "tbx-h"),
+                    held = false,
+                    record = waitingRecord,
+                ),
+            )
+
+            val stored = RaceRunner.race(RACE_CONTENDERS) { index ->
+                runBlocking { storage.queueKeyDeliveries(queued, "server-$index:run:1", "server-$index") }
+            }.flatten().associateBy { it.uuid }
+
+            assertEquals(setOf(buyer, other), stored.keys)
+            val heldRow = stored.getValue(buyer)
+            val waitingRow = stored.getValue(other)
+            assertEquals(Triple(2, false, "tbx-h"), Triple(heldRow.amount, heldRow.silent, heldRow.transactionId))
+            assertTrue(heldRow.heldBy!!.startsWith("server-"))
+            assertNull(waitingRow.heldBy)
+            assertFalse(storage.recordKeyDelivery(held, creditVirtualKeys = false))
+            assertFalse(storage.recordKeyDelivery(waiting, creditVirtualKeys = false))
+            assertFalse(storage.hasQueuedKeyGives(buyer))
+            assertEquals(listOf(waitingRow.id), storage.takeQueuedKeyGives(other, "server-x:run:1", "server-x").map { it.id })
+            assertEquals(
+                listOf(waitingRecord),
+                storage.listKeyGives(ReceiptFilter(uuid = other), 0, 10).gives.map { it.copy(id = 0, createdAt = Instant.EPOCH) },
+            )
+            assertEquals(0, storage.listKeyGives(ReceiptFilter(uuid = buyer), 0, 10).total)
+
+            val claim = "${heldRow.heldBy}:run:1"
+            val settled = waitingRecord.copy(uuid = buyer, playerName = "Buyer", amount = 2, queued = 0, placed = 1, virtual = 1)
+            assertTrue(storage.settleQueuedKeyGive(heldRow.id, claim, 1, settled))
+            assertEquals(1, storage.getVirtualKeys(buyer, "alpha"))
+            assertEquals(1, storage.listKeyGives(ReceiptFilter(uuid = buyer), 0, 10).total)
+        }
+    }
+
+    @Test
+    fun `a held store delivery that gave nothing is removed with its record or given back to the queue with its record`() = runTest {
         val buyer = UUID.randomUUID()
         withStorage { storage ->
-            val keys = KeyDeliveries(storage)
-            val offline = KeyDelivery("tbx-offline", buyer, "alpha", 2, KeyType.Physical)
-            val broken = KeyDelivery("tbx-broken", buyer, "alpha", 2, KeyType.Physical)
+            val delivery = KeyDelivery("tbx-c", buyer, "alpha", 2, KeyType.Physical)
+            val queued = listOf(
+                QueuedDelivery(delivery, QueuedKeyGive(buyer, "Buyer", "alpha", 2, silent = false, transactionId = "tbx-c"), held = true),
+            )
+            val first = storage.queueKeyDeliveries(queued, "server-a:run:1", "server-a").single()
 
-            assertThrows<KeysNotGivenException> { keys.givePhysical(offline) { throw KeysNotGivenException("offline") } }
-            assertEquals("given", keys.givePhysical(offline) { "given" })
-            assertNull(keys.givePhysical(offline) { "given twice" })
+            assertFalse(storage.cancelKeyDelivery(first.id, "server-b:run:1", delivery))
+            assertTrue(storage.cancelKeyDelivery(first.id, "server-a:run:1", delivery))
+            assertFalse(storage.cancelKeyDelivery(first.id, "server-a:run:1", delivery))
+            assertFalse(storage.hasQueuedKeyGives(buyer))
 
-            assertThrows<IllegalStateException> { keys.givePhysical(broken) { error("failed after the inventory changed") } }
-            assertNull(keys.givePhysical(broken) { "given twice" })
-            assertEquals(0, storage.getVirtualKeys(buyer, "alpha"))
+            val again = storage.queueKeyDeliveries(queued, "server-a:run:2", "server-a").single()
+            val record = KeyGiveRecord(buyer, "Buyer", "alpha", KeyType.Physical, 2, KeyGiveSource.STORE, "tbx-c", queued = 2)
+            assertFalse(storage.releaseQueuedKeyGive(again.id, "server-a:run:1", record))
+            assertTrue(storage.releaseQueuedKeyGive(again.id, "server-a:run:2", record))
+
+            assertTrue(storage.hasQueuedKeyGives(buyer))
+            assertEquals(listOf(record), storage.listKeyGives(ReceiptFilter(uuid = buyer), 0, 10).gives.map { it.copy(id = 0, createdAt = Instant.EPOCH) })
+            assertEquals(emptyList<QueuedKeyGive>(), storage.queueKeyDeliveries(queued, "server-a:run:3", "server-a"))
+        }
+    }
+
+    @Test
+    fun `a key give stored under a source this version does not know is listed under its stored name`() = runTest {
+        val buyer = UUID.randomUUID()
+        withStorage { storage ->
+            storage.recordKeyGive(
+                KeyGiveRecord(buyer, "Buyer", "alpha", KeyType.Virtual, 1, KeyGiveSource.UNKNOWN, serverId = "server-b", storedSource = "raffle"),
+            )
+
+            val listed = storage.listKeyGives(ReceiptFilter(uuid = buyer), 0, 10).gives.single()
+
+            assertEquals(KeyGiveSource.UNKNOWN to "raffle", listed.source to listed.sourceName)
         }
     }
 
@@ -1690,6 +1756,7 @@ abstract class StorageServiceSuite {
                 onlinePlayers = { listOf(player) },
                 inventoryFull = { InventoryFull.DROP },
                 loading = { false },
+                buildKey = { _, _ -> },
                 notify = { _, _, _ -> },
             )
             runSlateCommand("slate key give $playerId alpha 5 --physical --transaction tbx-full", storage) {
@@ -1762,6 +1829,7 @@ abstract class StorageServiceSuite {
                     onlinePlayers = { listOfNotNull(online) },
                     inventoryFull = { inventoryFull },
                     loading = { false },
+                    buildKey = { _, _ -> },
                     notify = { _, key, _ -> told += key },
                 )
 
@@ -1902,6 +1970,7 @@ abstract class StorageServiceSuite {
             onlinePlayers = { emptyList() },
             inventoryFull = { InventoryFull.DROP },
             loading = { false },
+            buildKey = { _, _ -> },
             notify = { _, _, _ -> },
         )
     }

@@ -23,6 +23,7 @@ import so.alaz.slate.display.DisplayService
 import so.alaz.slate.crate.CrateAmountUnits
 import so.alaz.slate.economy.VaultStatus
 import so.alaz.slate.integration.IntegrationStatuses
+import so.alaz.slate.key.AuditedKeyService
 import so.alaz.slate.key.KeyRecipeGuard
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.listener.CrateInteractListener
@@ -289,6 +290,7 @@ class SlatePlugin : JavaPlugin() {
             onlinePlayers = { server.onlinePlayers },
             inventoryFull = { configManager.current.keys.inventoryFull },
             loading = SlateCustomItems::loading,
+            buildKey = keyService::buildKeyItem,
             notify = { player, key, values -> messages.send(player, key, values) },
         )
         server.pluginManager.registerEvents(keyGives, this)
@@ -305,7 +307,7 @@ class SlatePlugin : JavaPlugin() {
             configManager,
             crateManager,
             crateEligibilityService,
-            keyService,
+            AuditedKeyService(keyService, storageService, identity.serverId),
             openService,
             storageService,
             anchorService,

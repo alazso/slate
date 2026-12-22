@@ -509,11 +509,19 @@ object KeyCommand {
                         )
                     }
                 }.onFailure { error ->
-                    CommandMessages.chat(
-                        sender,
-                        MessageKeys.KEYS_OPERATION_FAILED,
-                        mapOf("operation" to type.name.lowercase(), "error" to (error.message ?: "unknown error")),
-                    )
+                    if (physical && error is CrateConfigException) {
+                        CommandMessages.chat(
+                            sender,
+                            MessageKeys.KEYS_PHYSICAL_NOT_BUILT,
+                            mapOf("crate" to crateId, "player" to playerName, "error" to (error.message ?: "unknown error")),
+                        )
+                    } else {
+                        CommandMessages.chat(
+                            sender,
+                            MessageKeys.KEYS_OPERATION_FAILED,
+                            mapOf("operation" to type.name.lowercase(), "error" to (error.message ?: "unknown error")),
+                        )
+                    }
                 }
             }
         }

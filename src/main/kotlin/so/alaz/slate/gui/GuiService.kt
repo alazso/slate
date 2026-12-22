@@ -102,7 +102,8 @@ class GuiService(
         val template = templateFor(animationConfig)
         val display = try {
             prizeDisplay(prize, decoys)
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
+            if (error is VirtualMachineError || error is CancellationException) throw error
             LogUtil.warn(
                 ITEMS_ERROR_SOURCE,
                 "The animation items of crate '$crateId' could not be built for prize '${prize.id}' and template " +

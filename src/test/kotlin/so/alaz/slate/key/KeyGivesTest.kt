@@ -24,6 +24,7 @@ import so.alaz.slate.message.OwnerText
 import so.alaz.slate.storage.KeyDelivery
 import so.alaz.slate.storage.KeyGiveRecord
 import so.alaz.slate.storage.KeyGiveSource
+import so.alaz.slate.storage.QueuedDelivery
 import so.alaz.slate.storage.QueuedKeyGive
 import so.alaz.slate.storage.ServerIdentity
 import so.alaz.slate.storage.StorageService
@@ -45,6 +46,7 @@ class KeyGivesTest {
     private val told = CopyOnWriteArrayList<Pair<String, Map<String, Any?>>>()
     private var inventoryFull = InventoryFull.DROP
     private var online: Player? = null
+    private var buildKey: suspend (Player?, CrateDefinition) -> Unit = { _, _ -> }
 
     private fun gives() = KeyGives(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
@@ -56,6 +58,7 @@ class KeyGivesTest {
         onlinePlayers = { listOfNotNull(online) },
         inventoryFull = { inventoryFull },
         loading = { true },
+        buildKey = { player, crate -> buildKey(player, crate) },
         notify = { _, key, values -> told += key to values },
     )
 
@@ -148,31 +151,128 @@ class KeyGivesTest {
     }
 
     @Test
-    fun `a store give records its transaction, queues under that record, and a repeat gives nothing`() = runTest {
+    fun `a store give whose player's thread takes no task records its transaction and queues in one write, and a repeat gives nothing`() = runTest {
         val delivery = KeyDelivery("tbx-1", playerId, "alpha", 2, KeyType.Physical)
-        coEvery { storage.recordKeyDelivery(delivery, false) } returns true andThen false
-        coEvery { keys.deliverPhysicalKeys(player, crate, 2, any()) } throws EntityUnavailableException(playerId)
+        buildKey = { _, _ -> throw EntityUnavailableException(playerId) }
+        val row = QueuedKeyGive(playerId, "Steve", "alpha", 2, silent = false, transactionId = "tbx-1", id = 5)
+        coEvery { storage.queueKeyDeliveries(any(), any(), "server-a") } returns listOf(row) andThen emptyList()
         val gives = gives()
 
         assertEquals(PhysicalGive.Queued(null), gives.givePhysical(player, crate, 2, silent = false, KeyGiveSource.STORE, delivery))
         assertEquals(PhysicalGive.Repeated, gives.givePhysical(player, crate, 2, silent = false, KeyGiveSource.STORE, delivery))
 
-        coVerify(exactly = 1) { keys.deliverPhysicalKeys(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { storage.queueKeyGive(any(), null, record(2, KeyGiveSource.STORE, "tbx-1").copy(queued = 2)) }
-        coVerify(exactly = 0) { storage.removeKeyDelivery(any(), any(), any()) }
+        coVerify(exactly = 0) { keys.deliverPhysicalKeys(any(), any(), any(), any()) }
+        coVerify(exactly = 2) {
+            storage.queueKeyDeliveries(
+                listOf(
+                    QueuedDelivery(
+                        delivery,
+                        QueuedKeyGive(playerId, "Steve", "alpha", 2, silent = false, transactionId = "tbx-1"),
+                        held = false,
+                        record = record(2, KeyGiveSource.STORE, "tbx-1").copy(queued = 2),
+                    ),
+                ),
+                any(),
+                "server-a",
+            )
+        }
+        coVerify(exactly = 0) { storage.recordKeyDelivery(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.queueKeyGive(any(), any(), any()) }
     }
 
     @Test
-    fun `a store give whose key cannot be built gives nothing and can run again`() = runTest {
+    fun `a store give holds its row while it gives the keys, then removes the row with its record`() = runTest {
+        val delivery = KeyDelivery("tbx-5", playerId, "alpha", 3, KeyType.Physical)
+        inventoryFull = InventoryFull.VIRTUAL
+        val row = QueuedKeyGive(playerId, "Steve", "alpha", 3, silent = false, transactionId = "tbx-5", id = 8)
+        coEvery { storage.queueKeyDeliveries(any(), any(), "server-a") } returns listOf(row)
+        coEvery { keys.deliverPhysicalKeys(player, crate, 3, InventoryFull.VIRTUAL) } returns PhysicalKeyDelivery(2, 0, 1)
+        coEvery { storage.settleQueuedKeyGive(8, any(), 1, any()) } returns true
+
+        val given = gives().givePhysical(player, crate, 3, silent = false, KeyGiveSource.STORE, delivery)
+
+        assertEquals(PhysicalGive.Delivered(PhysicalKeyDelivery(2, 0, 1)), given)
+        coVerify(exactly = 1) { storage.queueKeyDeliveries(match { it.single().held && it.single().record == null }, any(), "server-a") }
+        coVerify(exactly = 1) {
+            storage.settleQueuedKeyGive(8, match { it.startsWith("server-a:") }, 1, record(3, KeyGiveSource.STORE, "tbx-5").copy(placed = 2, virtual = 1))
+        }
+        coVerify(exactly = 0) { storage.recordKeyGive(any()) }
+        assertEquals(listOf(MessageKeys.KEYS_PHYSICAL_RECEIVED, MessageKeys.KEYS_OVERFLOW_VIRTUAL), told.map { it.first })
+    }
+
+    @Test
+    fun `a store give whose player left after the key was built gives its held row back with a queued record`() = runTest {
+        val delivery = KeyDelivery("tbx-6", playerId, "alpha", 2, KeyType.Physical)
+        val row = QueuedKeyGive(playerId, "Steve", "alpha", 2, silent = false, transactionId = "tbx-6", id = 11)
+        coEvery { storage.queueKeyDeliveries(any(), any(), "server-a") } returns listOf(row)
+        coEvery { keys.deliverPhysicalKeys(player, crate, 2, any()) } throws EntityUnavailableException(playerId)
+        coEvery { storage.releaseQueuedKeyGive(11, any(), any()) } returns true
+
+        assertEquals(PhysicalGive.Queued(null), gives().givePhysical(player, crate, 2, silent = false, KeyGiveSource.STORE, delivery))
+
+        coVerify(exactly = 1) { storage.releaseQueuedKeyGive(11, any(), record(2, KeyGiveSource.STORE, "tbx-6").copy(queued = 2)) }
+        coVerify(exactly = 0) { storage.settleQueuedKeyGive(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a store give whose held row cannot be given back fails without saying nothing was given`() = runTest {
+        val delivery = KeyDelivery("tbx-7", playerId, "alpha", 2, KeyType.Physical)
+        val row = QueuedKeyGive(playerId, "Steve", "alpha", 2, silent = false, transactionId = "tbx-7", id = 12)
+        coEvery { storage.queueKeyDeliveries(any(), any(), "server-a") } returns listOf(row)
+        coEvery { keys.deliverPhysicalKeys(player, crate, 2, any()) } throws EntityUnavailableException(playerId)
+        coEvery { storage.releaseQueuedKeyGive(12, any(), any()) } throws IllegalStateException("database down")
+
+        val failure = assertThrows<IllegalStateException> {
+            gives().givePhysical(player, crate, 2, silent = false, KeyGiveSource.STORE, delivery)
+        }
+
+        assertFalse(failure is KeysNotGivenException)
+        coVerify(exactly = 0) { storage.cancelKeyDelivery(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a store give whose key cannot be built gives and records nothing and can run again`() = runTest {
         val delivery = KeyDelivery("tbx-2", playerId, "alpha", 2, KeyType.Physical)
-        coEvery { storage.recordKeyDelivery(delivery, false) } returns true
-        coEvery { keys.deliverPhysicalKeys(player, crate, 2, any()) } throws CrateConfigException("no such item")
+        buildKey = { _, _ -> throw CrateConfigException("no such item") }
 
         assertThrows<CrateConfigException> { gives().givePhysical(player, crate, 2, silent = false, KeyGiveSource.STORE, delivery) }
 
-        coVerify(exactly = 1) { storage.removeKeyDelivery("tbx-2", playerId, "alpha") }
-        coVerify(exactly = 0) { storage.queueKeyGive(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.queueKeyDeliveries(any(), any(), any()) }
+        coVerify(exactly = 0) { keys.deliverPhysicalKeys(any(), any(), any(), any()) }
         coVerify(exactly = 0) { storage.recordKeyGive(any()) }
+    }
+
+    @Test
+    fun `a store give whose key stops building after its row is held removes the row and its record in one write`() = runTest {
+        val delivery = KeyDelivery("tbx-8", playerId, "alpha", 2, KeyType.Physical)
+        val row = QueuedKeyGive(playerId, "Steve", "alpha", 2, silent = false, transactionId = "tbx-8", id = 13)
+        coEvery { storage.queueKeyDeliveries(any(), any(), "server-a") } returns listOf(row)
+        coEvery { keys.deliverPhysicalKeys(player, crate, 2, any()) } throws CrateConfigException("no such item")
+        coEvery { storage.cancelKeyDelivery(13, any(), delivery) } returns true
+
+        assertThrows<CrateConfigException> { gives().givePhysical(player, crate, 2, silent = false, KeyGiveSource.STORE, delivery) }
+
+        coVerify(exactly = 1) { storage.cancelKeyDelivery(13, match { it.startsWith("server-a:") }, delivery) }
+        coVerify(exactly = 0) { storage.releaseQueuedKeyGive(any(), any(), any()) }
+    }
+
+    @Test
+    fun `an offline give whose key item cannot be built is refused and one whose item plugin is loading is queued`() = runTest {
+        val plugin = mockk<CustomItemPlugin>(relaxed = true)
+        val gives = gives()
+        buildKey = { target, _ ->
+            assertEquals(null, target)
+            throw CrateConfigException("unknown item")
+        }
+
+        assertThrows<CrateConfigException> { gives.queue(playerId, "Steve", crate, 2, silent = false, KeyGiveSource.COMMAND) }
+        coVerify(exactly = 0) { storage.queueKeyGive(any(), any(), any()) }
+
+        buildKey = { _, _ -> throw ItemPluginLoadingException(plugin, "loading") }
+        coEvery { storage.queueKeyGive(any(), any(), any()) } returns true
+
+        assertTrue(gives.queue(playerId, "Steve", crate, 2, silent = false, KeyGiveSource.COMMAND))
+        coVerify(exactly = 1) { storage.queueKeyGive(any(), null, record(2).copy(queued = 2)) }
     }
 
     @Test
@@ -246,6 +346,41 @@ class KeyGivesTest {
         coVerify(exactly = 1) { storage.releaseQueuedKeyGive(2, any()) }
         coVerify(exactly = 0) { storage.settleQueuedKeyGive(any(), any(), any(), any()) }
         coVerify(exactly = 0) { keys.deliverPhysicalKeys(player, crate, 3, any()) }
+    }
+
+    @Test
+    fun `rows given back after a quit and a quick rejoin are delivered to the player online again`() = runTest {
+        val rejoined = mockk<Player> {
+            every { uniqueId } returns playerId
+            every { name } returns "Steve"
+        }
+        online = rejoined
+        val queued = QueuedKeyGive(playerId, "Steve", "alpha", 2, silent = false, id = 3)
+        coEvery { storage.hasQueuedKeyGives(playerId) } returns true andThen true andThen false
+        coEvery { storage.takeQueuedKeyGives(playerId, any(), "server-a") } returns listOf(queued)
+        coEvery { keys.deliverPhysicalKeys(player, crate, 2, any()) } throws EntityUnavailableException(playerId)
+        coEvery { keys.deliverPhysicalKeys(rejoined, crate, 2, any()) } returns PhysicalKeyDelivery(2, 0, 0)
+        coEvery { storage.settleQueuedKeyGive(3, any(), 0, any()) } returns true
+
+        gives().deliverQueued(player)
+
+        coVerify(exactly = 1) { storage.releaseQueuedKeyGive(3, any()) }
+        coVerify(exactly = 1) { keys.deliverPhysicalKeys(rejoined, crate, 2, any()) }
+        coVerify(exactly = 1) { storage.settleQueuedKeyGive(3, any(), 0, any()) }
+    }
+
+    @Test
+    fun `rows given back while the same player object is online wait for the next join`() = runTest {
+        online = player
+        val queued = QueuedKeyGive(playerId, "Steve", "alpha", 2, silent = false, id = 6)
+        coEvery { storage.hasQueuedKeyGives(playerId) } returns true
+        coEvery { storage.takeQueuedKeyGives(playerId, any(), "server-a") } returns listOf(queued)
+        coEvery { keys.deliverPhysicalKeys(player, crate, 2, any()) } throws EntityUnavailableException(playerId)
+
+        gives().deliverQueued(player)
+
+        coVerify(exactly = 1) { storage.takeQueuedKeyGives(any(), any(), any()) }
+        coVerify(exactly = 1) { storage.releaseQueuedKeyGive(6, any()) }
     }
 
     @Test
