@@ -11,7 +11,7 @@ import so.alaz.taffy.platform.ErrorReports
 /**
  * Slate's console logger and the path from a caught error to [ErrorReports].
  *
- * A source key passed to [error] or [unhandled] is a constant of the plugin: it may leave the server as it is, so
+ * A source key passed to [error], [warn] or [unhandled] is a constant of the plugin: it may leave the server as it is, so
  * it never holds a player name, a UUID, an address or a world name.
  *
  * Thread-safe: every method may be called from any thread.
@@ -59,6 +59,17 @@ object LogUtil {
 
     fun info(message: String) = log(Level.INFO, message)
     fun warn(message: String) = log(Level.WARNING, message)
+
+    /**
+     * Logs [message] as a warning with the stack trace of [cause] and reports [cause] as handled under [source]. Each
+     * call logs, without the repeat counting of [error], so a caller logs through it only an error that cannot repeat
+     * every tick.
+     */
+    fun warn(source: String, message: String, cause: Throwable) {
+        logEndedRepeats(currentTimeMillis())
+        logger.log(Level.WARNING, message, cause)
+        errorReports?.report(source, cause)
+    }
 
     /** Logs [message] as an error that has no throwable, and reports nothing. */
     fun error(message: String) = log(Level.SEVERE, message)

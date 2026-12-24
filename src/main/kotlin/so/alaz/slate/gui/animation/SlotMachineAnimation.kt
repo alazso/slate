@@ -40,7 +40,7 @@ class SlotMachineAnimation(
         }
     }
 
-    override fun frame(tick: Int, prize: Prize, decoys: List<Prize>): AnimationFrame {
+    override fun frame(tick: Int, prize: Prize, decoys: List<Prize>, display: PrizeDisplay): AnimationFrame {
         val pool = if (decoys.isEmpty()) listOf(prize) else decoys
         val items = mutableMapOf<Int, ItemStack>()
         var lockSound: String? = null
@@ -59,7 +59,7 @@ class SlotMachineAnimation(
                 val reelShift = (renderIndexAt(tick, ::shouldRenderOnTick) * spinSpeedMultiplier.coerceAtLeast(0.1)).toInt()
                 pool[(reelShift + index * 2).mod(pool.size)]
             }
-            items[slot] = AnimationItemFactory.fromPrize(source)
+            items[slot] = display.of(source)
         }
         return AnimationFrame(items, sound = lockSound)
     }

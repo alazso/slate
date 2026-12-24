@@ -57,7 +57,19 @@ data class ProbabilityTable(
     fun rowByPrizeId(prizeId: String): ProbabilityRow? = rows.firstOrNull { it.prize.id == prizeId }
 }
 
+/**
+ * The outcome of one [ProbabilityEngine.roll]: [prize], or null for an empty roll, drawn from [table].
+ *
+ * [seed] seeds the generator every draw of the roll came from, so the same crate, pity tier, seed and
+ * [ProbabilityEngine.SELECTOR_VERSION] give the same prize. [rollValue] is the first number drawn, in `[0, 1)`, or
+ * null when the table has no row and nothing was drawn. [effectiveChance] is the chance the outcome had in the draw
+ * that chose it: the effective chance of the prize's row, the chance within its tier when pity forced the tier, or the
+ * empty chance of an empty roll, and null when nothing was drawn.
+ */
 data class SelectionRoll(
     val table: ProbabilityTable,
     val prize: Prize?,
+    val seed: Long = 0L,
+    val rollValue: Double? = null,
+    val effectiveChance: Double? = null,
 )

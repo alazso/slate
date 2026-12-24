@@ -91,7 +91,7 @@ abstract class TakeoverSuite {
     }
 
     @Test
-    fun `the start records migrations 1 to 7 as applied and keeps the old version table as the baseline`() = runTest {
+    fun `the start records migrations 1 to 7 as applied, runs the later ones and keeps the old version table as the baseline`() = runTest {
         val before = database.rows()
 
         withStorage { }
@@ -107,7 +107,21 @@ abstract class TakeoverSuite {
 
         withStorage { }
 
-        assertEquals(before - VERSION_TABLE, database.rows() - versionTable - BASELINE_TABLE)
+        val after = database.rows()
+        assertEquals(
+            before - VERSION_TABLE - OPERATIONS - PENDING - OPEN_LOG,
+            after - versionTable - BASELINE_TABLE - OPERATIONS - PENDING - OPEN_LOG - KEY_DELIVERIES - QUEUED_KEY_GIVES - KEY_GIVES,
+        )
+        assertEquals(emptyList<List<String>>(), after.getValue(KEY_DELIVERIES))
+        assertEquals(emptyList<List<String>>(), after.getValue(QUEUED_KEY_GIVES))
+        assertEquals(emptyList<List<String>>(), after.getValue(KEY_GIVES))
+        assertEquals(before.getValue(PENDING).map { it + List(PENDING_COLUMNS) { "NULL" } }, after.getValue(PENDING))
+        assertEquals(before.getValue(OPEN_LOG).map { it + "NULL" }.sortedBy { it.toString() }, after.getValue(OPEN_LOG))
+        val receipts = before.getValue(OPERATIONS).map { row ->
+            val requestId = row[REQUEST_ID].takeUnless { it == "NULL" } ?: "legacy:${row[0]}"
+            row.take(REQUEST_ID) + requestId + row.drop(REQUEST_ID + 1) + List(RECEIPT_COLUMNS) { "NULL" }
+        }
+        assertEquals(receipts.sortedBy { it.toString() }, after.getValue(OPERATIONS))
     }
 
     @Test
@@ -133,7 +147,7 @@ abstract class TakeoverSuite {
         )
         val blakeOperation = OpenOperation(
             operationId = "op-blake-1",
-            requestId = null,
+            requestId = "legacy:op-blake-1",
             uuid = BLAKE,
             crateId = "common",
             keyType = KeyType.Physical,
@@ -163,10 +177,10 @@ abstract class TakeoverSuite {
 
             assertEquals(
                 listOf(pending("legendary", "diamond_pack"), pending("common", "iron_pack")),
-                storage.getPendingPrizes(ALEX),
+                storage.getPendingPrizes(ALEX).map { it.copy(id = 0) },
             )
             assertEquals(emptyList<PendingPrize>(), storage.getPendingPrizes(BLAKE))
-            assertEquals(listOf(pending("legendary", "emerald_pack")), storage.getPendingPrizes(CASEY))
+            assertEquals(listOf(pending("legendary", "emerald_pack")), storage.getPendingPrizes(CASEY).map { it.copy(id = 0) })
 
             assertEquals(
                 listOf(
@@ -188,6 +202,7 @@ abstract class TakeoverSuite {
             assertEquals(listOf(caseyOperation, blakeOperation, alexOperation), storage.listRecentOpenOperations(500))
             assertEquals(alexOperation, storage.findOpenOperationByRequest("req-alex-1", ALEX, "legendary"))
             assertEquals(caseyOperation, storage.findOpenOperationByRequest("req-casey-1", CASEY, "legendary"))
+            assertEquals(blakeOperation, storage.findOpenOperationByRequest("legacy:op-blake-1", BLAKE, "common"))
 
             assertEquals(ANCHORS, storage.listCrateAnchors())
             ANCHORS.forEach { assertEquals(it, storage.getCrateAnchor(it.worldKey, it.x, it.y, it.z)) }
@@ -229,6 +244,37 @@ abstract class TakeoverSuite {
         withStorage { }
 
         assertEquals(first, database.rows())
+    }
+
+    private companion object {
+        const val OPERATIONS = "open_operations"
+
+        /** The column of the request id in the rows of [OPERATIONS]. */
+        const val REQUEST_ID = 1
+
+        /** The number of columns migrations 8 and 12 add to [OPERATIONS]. */
+        const val RECEIPT_COLUMNS = 14
+
+        /** The columns migrations 9 to 12 add to `pending_prizes`, NULL on a row of Slate 0.6.0. */
+        const val PENDING_COLUMNS = 8
+
+        /** The open history, to which migration 12 adds the column `operation_id`, NULL on every row it finds. */
+        const val OPEN_LOG = "open_log"
+
+        /** The table of store key deliveries, which migration 13 creates empty. */
+        const val KEY_DELIVERIES = "key_deliveries"
+
+        /** The table of queued physical key gives, which migration 14 creates empty. */
+        const val QUEUED_KEY_GIVES = "queued_key_gives"
+
+        /** The table of key gives `/slate audit` lists, which migration 16 creates empty. */
+        const val KEY_GIVES = "key_gives"
+
+        /**
+         * The pending prizes, to which migration 9 adds the column `remaining` and migration 10 the column `snapshot`,
+         * each NULL on every row it finds.
+         */
+        const val PENDING = "pending_prizes"
     }
 
     /** Starts storage on the database, runs [block] and closes the storage. */

@@ -12,6 +12,7 @@ import so.alaz.slate.crate.PreviewRefusal
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.opening.FailureReason
+import so.alaz.slate.opening.OpenBatchResult
 import so.alaz.slate.opening.OpeningResult
 
 /** Sends command feedback through the [SlateMessages] of the enabled Slate, with values supplied as it describes. */
@@ -78,6 +79,18 @@ internal object CommandMessages {
 
     fun openStoppedSuffix(failure: OpeningResult.Failure): Component =
         OpenFailureMessages.stoppedSuffix(failure)
+
+    /**
+     * Tells [player], on the thread that owns [player], that [result] opened nothing because an opening of the same
+     * crate was running. Sends nothing for any other result.
+     */
+    fun reportAlreadyOpening(player: Player, result: OpenBatchResult) {
+        val failure = (result as? OpenBatchResult.Executed)?.failure ?: return
+        if (failure.reason != FailureReason.ALREADY_OPENING) return
+        dispatchForSender(player) {
+            chat(player, MessageKeys.OPEN_FAILED_REASON, mapOf("reason" to openFailureReason(failure)))
+        }
+    }
 
     fun dispatchForSender(
         sender: CommandSender,

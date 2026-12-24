@@ -7,7 +7,11 @@ interface AnimationTemplate {
     val totalTicks: Int
     val tickInterval: Int
 
-    fun frame(tick: Int, prize: Prize, decoys: List<Prize>): AnimationFrame
+    /**
+     * The frame shown at [tick], landing on [prize] among [decoys]. Every item it shows for a prize comes from
+     * [display].
+     */
+    fun frame(tick: Int, prize: Prize, decoys: List<Prize>, display: PrizeDisplay): AnimationFrame
 
     /**
      * Whether this tick should produce a visible frame update.

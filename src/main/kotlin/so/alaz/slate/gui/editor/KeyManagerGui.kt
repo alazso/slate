@@ -19,6 +19,7 @@ import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.storage.KeyGiveSource
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.CommandHelpers
 
@@ -153,8 +154,10 @@ class KeyManagerGui(
         }
         val crates = SlateAPI.crateManager()?.all()?.sortedBy { it.id } ?: return
         if (crates.isEmpty()) return
-        val crateId = crates[crateIndex].id
+        val crate = crates[crateIndex]
+        val crateId = crate.id
         val keyService = SlateAPI.keyService() ?: return
+        val playerName = selectedPlayerName
         val scope = SlateAPI.pluginScope() ?: return
 
         val amount = when (kind) {
@@ -164,7 +167,7 @@ class KeyManagerGui(
                     context,
                     "Enter ${kind.label.lowercase()} amount for $crateId.",
                 ) ?: return
-                raw.trim().toIntOrNull() ?: run {
+                raw.trim().toIntOrNull()?.takeIf { kind != MutationKind.GIVE || it > 0 } ?: run {
                     GuiSounds.denied(context.player)
                     CommandMessages.raw(context.player, "<red>Invalid number.</red>", withPrefix = true)
                     return
@@ -175,7 +178,10 @@ class KeyManagerGui(
         scope.launch {
             val result = runCatching {
                 when (kind) {
-                    MutationKind.GIVE -> keyService.giveVirtualKeys(playerId, crateId, amount, silent = true)
+                    MutationKind.GIVE -> {
+                        val keyGives = checkNotNull(SlateAPI.plugin()?.keyGives) { "Slate is not initialized" }
+                        keyGives.giveVirtual(playerId, playerName, crate, amount, silent = true, KeyGiveSource.EDITOR)
+                    }
                     MutationKind.TAKE -> keyService.takeVirtualKeys(playerId, crateId, amount)
                     MutationKind.SET -> keyService.setVirtualKeys(playerId, crateId, amount)
                     MutationKind.CLEAR -> keyService.setVirtualKeys(playerId, crateId, 0)

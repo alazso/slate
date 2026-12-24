@@ -1,6 +1,7 @@
 package so.alaz.slate.crate
 
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
@@ -100,6 +101,7 @@ class CrateManager(
                     notes.forEach { LogUtil.warn("${file.path}: $it") }
                     notes.clear()
                     val crate = parseFile(file, crateIdOf(fileName), yaml, results)
+                        .copy(contentHash = contentHash(file))
                     parsed[fileName] = crate
                     YamlFolder.Parsed(crate, emptyList())
                 }
@@ -270,6 +272,13 @@ class CrateManager(
             cratePerFileResults = emptyMap(),
             fileOutcomes = mapOf(cratesDir.path to ReloadFileOutcome(status = ReloadFileStatus.FAILED, details = reason)),
         )
+    }
+
+    /** The [CrateContentHash] of [file]. Throws [ConfigLoadException] when the file cannot be read. */
+    private fun contentHash(file: File): String = try {
+        CrateContentHash.of(file.toPath())
+    } catch (failure: IOException) {
+        throw ConfigLoadException("could not read the file to hash its content: ${failure.message ?: failure.javaClass.simpleName}")
     }
 
     /** The crate id of the file [fileName], its path from the crates folder: the last part without the suffix. */

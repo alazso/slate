@@ -1,8 +1,10 @@
 package so.alaz.slate
 
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -21,20 +23,25 @@ import so.alaz.slate.display.DisplayService
 import so.alaz.slate.crate.CrateAmountUnits
 import so.alaz.slate.economy.VaultStatus
 import so.alaz.slate.integration.IntegrationStatuses
+import so.alaz.slate.key.AuditedKeyService
+import so.alaz.slate.key.KeyRecipeGuard
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.listener.CrateInteractListener
 import so.alaz.slate.listener.DisplayLifecycleListener
+import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.metrics.SlateMetrics
 import so.alaz.slate.metrics.StartedMetrics
 import so.alaz.slate.player.ClaimService
+import so.alaz.slate.player.PendingClaimOffer
 import so.alaz.slate.player.PlayerCrateQueryService
 import so.alaz.slate.gui.GuiService
 import so.alaz.slate.gui.preview.PreviewGui
 import so.alaz.slate.item.ItemPluginLoads
 import so.alaz.slate.item.SlateCustomItems
-import so.alaz.slate.key.HeldKeyGives
+import so.alaz.slate.key.KeyGives
 import so.alaz.slate.opening.OpeningPipeline
+import so.alaz.slate.opening.OpenRecovery
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.placeholder.PlaceholderQuitListener
 import so.alaz.slate.placeholder.PlaceholderResolverService
@@ -44,6 +51,7 @@ import so.alaz.slate.prize.StorageBackedPityTracker
 import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.scheduler.runOnPlayerThread
+import so.alaz.slate.storage.ServerIdentity
 import so.alaz.slate.storage.TaffyStorage
 import so.alaz.slate.storage.toStorageSettings
 import so.alaz.slate.util.LogUtil
@@ -52,6 +60,7 @@ import so.alaz.taffy.hooks.EconomyProvider
 import so.alaz.taffy.hooks.VaultOptions
 import so.alaz.taffy.hooks.VaultWatch
 import so.alaz.taffy.platform.ErrorReports
+import so.alaz.taffy.platform.RecentLog
 import so.alaz.taffy.platform.Scheduler
 import so.alaz.taffy.platform.Text
 
@@ -91,7 +100,7 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var playerCrateQueryService: PlayerCrateQueryService
         private set
-    internal lateinit var heldKeyGives: HeldKeyGives
+    internal lateinit var keyGives: KeyGives
         private set
 
     /** Answers the `%slate_*%` placeholders from a cache, for [so.alaz.slate.placeholder.SlatePlaceholderExpansion]. */
@@ -109,11 +118,16 @@ class SlatePlugin : JavaPlugin() {
     var metrics: StartedMetrics? = null
         private set
 
+    /** The recent lines of Slate's logger, for the support file of `/slate debug dump`; null until enable. */
+    var recentLog: RecentLog? = null
+        private set
+
     override fun onLoad() {
         SlateKeys.init(this)
     }
 
     override fun onEnable() {
+        recentLog = RecentLog.attach(this)
         errorReports = ErrorReports()
         scheduler = Scheduler(this, errorReports)
         globalDispatcher = GlobalDispatcher(scheduler)
@@ -130,6 +144,20 @@ class SlatePlugin : JavaPlugin() {
             server.pluginManager.disablePlugin(this)
             return
         }
+        val idFile = File(dataFolder, ServerIdentity.FILE_NAME).path
+        val identity = try {
+            ServerIdentity.load(dataFolder.toPath()) { replaced ->
+                if (replaced != null) LogUtil.warn("$idFile held no valid server id ('$replaced'), so a new one was written")
+            }
+        } catch (failure: IOException) {
+            LogUtil.error("Cannot read or write $idFile, which holds the id of this server: ${failure.message}")
+            server.pluginManager.disablePlugin(this)
+            return
+        }
+        LogUtil.info(
+            "Server id ${identity.serverId} (from $idFile): startup recovery ends only the openings and claims of this " +
+                "id, so give each server that shares a database its own file",
+        )
         val configResult = configManager.load()
         LogUtil.info("Running on ${ServerPlatform.of(scheduler.mode())}")
         if (!configResult.isValid) {
@@ -160,7 +188,7 @@ class SlatePlugin : JavaPlugin() {
         }
         val storageType = configManager.current.database.type.id
         try {
-            startServices(amountUnits)
+            startServices(amountUnits, identity)
         } catch (failure: Throwable) {
             metrics = StartedMetrics(metricsSwitchedOn, metricsBuilder.start())
             throw failure
@@ -171,7 +199,7 @@ class SlatePlugin : JavaPlugin() {
     }
 
     /** Starts the services, listeners and integrations that need storage, once [startStorage] has succeeded. */
-    private fun startServices(amountUnits: CrateAmountUnits) {
+    private fun startServices(amountUnits: CrateAmountUnits, identity: ServerIdentity) {
         vaultWatch = EconomyProvider.watchVault(
             VaultOptions.of(this, errorReports, scheduler.mode() == Scheduler.Mode.FOLIA)
                 .switchedOn(configManager.current.currency.vaultEnabled),
@@ -186,7 +214,7 @@ class SlatePlugin : JavaPlugin() {
                     guiService.refreshOpen { gui -> gui is PreviewGui && gui.crateId in crateIds }
                 }
             },
-            deliverHeld = ::deliverHeldKeyGives,
+            deliverQueued = ::deliverQueuedKeyGives,
         )
         detectCustomItems()
         detectRegions()
@@ -215,10 +243,13 @@ class SlatePlugin : JavaPlugin() {
             crateEligibilityService,
             economy = ::economy,
             crateFile = crateManager::filePath,
+            serverId = identity.serverId,
         )
         openService = OpenService(crateManager, keyService, openingPipeline)
         anchorService = AnchorService(storageService)
-        claimService = ClaimService(storageService, crateManager, scheduler)
+        claimService = ClaimService(storageService, crateManager, scheduler, identity)
+        val recovery = OpenRecovery(storageService, scheduler, ::economy)
+        val startedAt = Instant.now()
         playerCrateQueryService = PlayerCrateQueryService(
             storage = storageService,
             crateManager = crateManager,
@@ -255,21 +286,34 @@ class SlatePlugin : JavaPlugin() {
             DisplayLifecycleListener(displayService),
             this,
         )
-        heldKeyGives = HeldKeyGives(
+        keyGives = KeyGives(
             scope = pluginScope,
             keyService = keyService,
+            storage = storageService,
+            identity = identity,
             crates = crateManager::byId,
             onlinePlayer = { id -> server.getPlayer(id) },
+            onlinePlayers = { server.onlinePlayers },
+            inventoryFull = { configManager.current.keys.inventoryFull },
             loading = SlateCustomItems::loading,
+            buildKey = keyService::buildKeyItem,
+            notify = { player, key, values -> messages.send(player, key, values) },
         )
-        server.pluginManager.registerEvents(heldKeyGives, this)
+        server.pluginManager.registerEvents(keyGives, this)
+        server.pluginManager.registerEvents(
+            PendingClaimOffer(pluginScope, claimService::pendingCount) { player, count ->
+                messages.send(player, MessageKeys.CLAIM_PENDING_ON_JOIN, mapOf("count" to count))
+            },
+            this,
+        )
+        KeyRecipeGuard.protect(this, errorReports)
 
         SlateAPI.init(
             this,
             configManager,
             crateManager,
             crateEligibilityService,
-            keyService,
+            AuditedKeyService(keyService, storageService, identity.serverId),
             openService,
             storageService,
             anchorService,
@@ -299,6 +343,13 @@ class SlatePlugin : JavaPlugin() {
         if (!scheduler.global { integrations.summaries().forEach(LogUtil::info) }) {
             LogUtil.warn("The integration states are not logged on the first tick")
         }
+        // Recovery runs on the first tick, once every plugin has enabled and registered its economy with Vault.
+        val recovers = scheduler.global {
+            pluginScope.launch { recovery.recover(startedAt, identity) }
+        }
+        if (!recovers) {
+            LogUtil.warn("The unfinished openings were not recovered; the next startup recovers them")
+        }
     }
 
     /**
@@ -310,6 +361,7 @@ class SlatePlugin : JavaPlugin() {
 
     /** Disables every part [onEnable] built, through [shutDownSlate]. */
     override fun onDisable() {
+        recentLog?.close()
         if (!this::errorReports.isInitialized) return
         if (this::vaultWatch.isInitialized) vaultWatch.close()
         shutDownSlate(
@@ -322,7 +374,7 @@ class SlatePlugin : JavaPlugin() {
             scheduler = if (this::scheduler.isInitialized) scheduler else null,
             openingPipeline = if (this::openingPipeline.isInitialized) openingPipeline else null,
             claimService = if (this::claimService.isInitialized) claimService else null,
-            closeHeldKeyGives = { if (this::heldKeyGives.isInitialized) heldKeyGives.close() },
+            keyGives = if (this::keyGives.isInitialized) keyGives else null,
             closeCustomItems = SlateCustomItems::close,
             storageService = if (this::storageService.isInitialized) storageService else null,
             scope = supervisorJob,
@@ -334,7 +386,7 @@ class SlatePlugin : JavaPlugin() {
     /**
      * Detects the custom item plugins through [SlateCustomItems.detect]. Once a plugin loads or reloads its items,
      * [ItemPluginLoads.itemsLoaded] checks the crate items again, redraws the open previews of the crates that use it
-     * and gives the held physical key gives on the global region thread. Crate anchor displays are built from the
+     * and delivers the queued physical key gives of the online players on the global region thread. Crate anchor displays are built from the
      * crate file alone, with no custom item, so they are not redrawn. Call on the server thread while Slate is enabled.
      */
     internal fun detectCustomItems() {
@@ -353,9 +405,9 @@ class SlatePlugin : JavaPlugin() {
         if (this::placeholders.isInitialized) placeholders.clear()
     }
 
-    /** Gives every held physical key give whose item plugin has loaded its items, through [HeldKeyGives.deliverReady]. */
-    internal fun deliverHeldKeyGives() {
-        if (this::heldKeyGives.isInitialized) heldKeyGives.deliverReady()
+    /** Delivers the queued physical key gives of every online player, through [KeyGives.deliverOnline]. */
+    internal fun deliverQueuedKeyGives() {
+        if (this::keyGives.isInitialized) keyGives.deliverOnline()
     }
 
     /**

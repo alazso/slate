@@ -186,7 +186,8 @@ class BulkOpenConfirmGui(
         GuiSounds.success(context.player)
         context.session.closeRequested = true
         scope.launch {
-            openService.openById(context.player, crateId, amount)
+            val result = openService.openById(context.player, crateId, amount)
+            CommandMessages.reportAlreadyOpening(context.player, result)
         }
     }
 

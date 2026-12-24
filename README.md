@@ -8,6 +8,7 @@ Modern crate plugin foundation for Paper 26.1+.
 - Open operation ledger persisted in SQL (`open_operations`, `open_operation_steps`) for retry-safe tracking.
 - SQL is the authoritative state store; concurrent opens by the same player on the same crate are serialized with a local lock.
 - Reward items name a custom item as `itemId: <plugin>:<id>`: `nexo:<id>`, `itemsadder:<namespace>:<id>` (or `ia:`), `oraxen:<id>`, `craftengine:<namespace>:<id>`, `mmoitems:<TYPE>:<ID>` or `hdb:<id>`, built through Taffy's `CustomItems` with metadata/PDC overlays. An `adapter` field naming the plugin beside the plugin's own `itemId` is read the same way.
+- Reward commands, messages, `broadcastMessage` and the names and lore of delivered items take the built-in placeholders `<player>` or `%player%` (winner name), `<player_uuid>` or `%player_uuid%` and `<crate>` or `%crate%` without PlaceholderAPI. PlaceholderAPI placeholders are filled in for the winner in commands, messages, broadcasts and item lore. What a placeholder gives is inserted as plain text in messages, broadcasts and lore, and in a command it is stripped to letters, digits and `_ . : , + -` with no leading `-` unless it is a negative number, so a nickname cannot add a tag, a command argument or a flag.
 - Physical keys set `key.provider` to `vanilla`, `nexo`, `itemsadder` (or `ia`), `oraxen`, `craftengine`, `mmoitems` or `headdatabase` (or `hdb`), with the plugin's item id in `key.providerItemId`.
 - Preview/menu/animation/display visuals now use provider-aware item resolution with deterministic fallback materials.
 - Crate lifecycle and eligibility checks support stateful crates (`active`, `disabled`, `hidden`, `archived`, `seasonal`), additive per-crate permissions, and optional WorldGuard-backed region constraints.
@@ -83,7 +84,7 @@ Admin commands:
 - `/sla reward weight|chance|tier ...`
 - `/sla tier list|create|delete|rename|weight|info|rewards ...`
 - `/sla debug helditem|key|crate|player|eligibility|placeholder|database|storage|scheduler|integrations|metrics|dump|toggle`
-- `/sla pity get|reset ...`, `/sla backup`, `/sla restore <backupFile>`, `/sla audit [limit]`
+- `/sla pity get|reset ...`, `/sla backup`, `/sla restore <backupFile>`, `/sla audit [limit] [--player ...] [--crate ...] [--state ...] [--since ...] [--until ...] [--page ...]`, `/sla audit <id>`
 
 See `COMMANDS.md` for the full command, flag, and permission reference.
 

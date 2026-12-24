@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -64,18 +65,9 @@ class SqliteBackupRestoreTest {
     fun `a backup taken during an opening holds the key debit of that opening and none of its later writes`() = runTest {
         withStorage { storage ->
             storage.setVirtualKeys(ALEX, "alpha", 5)
-            val operation = storage.createOrGetOpenOperation(
-                OpenOperationCreate(
-                    operationId = "op-1",
-                    requestId = null,
-                    uuid = ALEX,
-                    crateId = "alpha",
-                    keyType = KeyType.Virtual,
-                ),
-            )
             val opening = launch {
-                assertTrue(storage.tryConsumeVirtualKeys(ALEX, "alpha", 1))
-                storage.updateOpenOperation(operation.operationId, OpenOperationState.KEY_CONSUMED)
+                assertNotNull(storage.recordOpenOperation(receiptCreate("op-1", "req-1", ALEX, "alpha"), debitVirtualKeys = true))
+                storage.updateOpenOperation("op-1", OpenOperationState.PRIZE_SELECTED, prizeId = "p1")
             }
             testScheduler.runCurrent()
 
@@ -83,8 +75,8 @@ class SqliteBackupRestoreTest {
             opening.join()
 
             assertEquals(listOf("4"), column(copy, "SELECT amount FROM virtual_keys WHERE crate_id = 'alpha'"))
-            assertEquals(listOf("CREATED"), column(copy, "SELECT state FROM open_operations WHERE operation_id = 'op-1'"))
-            assertEquals(OpenOperationState.KEY_CONSUMED, storage.listRecentOpenOperations(1).single().state)
+            assertEquals(listOf("KEY_CONSUMED"), column(copy, "SELECT state FROM open_operations WHERE operation_id = 'op-1'"))
+            assertEquals(OpenOperationState.PRIZE_SELECTED, storage.listRecentOpenOperations(1).single().state)
         }
     }
 
@@ -102,7 +94,7 @@ class SqliteBackupRestoreTest {
             storage.setVirtualKeys(ALEX, "alpha", 2)
             pity.increment(ALEX, "alpha")
             storage.upsertCrateAnchor("beta", "minecraft:overworld", 5, 64, 5)
-            storage.addPendingPrize(ALEX, "alpha", "diamond_pack")
+            storage.addPendingPrize(ALEX, "alpha", "diamond_pack", null)
 
             val result = AdminActions.restore(storage, copy, anchors, null)
 

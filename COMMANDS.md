@@ -27,11 +27,22 @@ This document describes all currently registered command paths, flags, and permi
 
 | Command | Permission | Flags | Notes |
 |---|---|---|---|
-| `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. A physical give whose key item plugin is still loading its items is held, also for an offline target, and given once that plugin has loaded them and the target is online. |
+| `/sla key give <player> <crate> <amount> [flags]` | `slate.admin.key.give` | `--virtual`, `--physical`, `--silent`, `--transaction <id>`, `--reason "<text>"` | Default mode is virtual unless `--physical` is present. `<player>` is an online player, a cached name or a UUID; a give also looks up a name the server has not cached. The player is told what arrived unless `--silent` is present. Physical keys that do not fit in the inventory are dropped at the player's feet, or credited as virtual keys when `keys.inventory-full` in `config.yml` is `virtual`. A physical give to an offline player, or whose key item plugin is still loading its items, is queued and given when the player is online and that plugin has loaded them. A physical give whose key item cannot be built for another reason gives and queues nothing and says why. With `--transaction`, a repeat of the same transaction id, player and crate gives nothing. |
+| `/sla key give-all <crate> <amount> [flags]` | `slate.admin.key.give-all` | `--virtual`, `--physical`, `--silent`, `--transaction <id>`, `--reason "<text>"` | Gives the keys to every player online when the command runs, as `key give` gives them to one player, in batches of 100 players. Each batch is one database transaction, run off the server threads, and the physical keys of each player are put in the inventory on that player's own thread. With `--transaction`, each player is credited at most once for that transaction id and crate, so running the command again credits only the players who got none, also on another server sharing the database. The sender gets one summary: players given, queued, already given by the transaction, and failed. The console names the players who got no key, who can be given theirs with `key give`, and those whose give may have given some. |
 | `/sla key take <player> <crate> <amount> [flags]` | `slate.admin.key.take` | `--virtual`, `--physical`, `--reason "<text>"` | Physical take requires target online. |
 | `/sla key set <player> <crate> <amount> [flags]` | `slate.admin.key.set` | `--virtual`, `--reason "<text>"` | Physical `set` is explicitly unsupported. |
 | `/sla key clear <player> [crate] [flags]` | `slate.admin.key.clear` | `--confirm`, `--reason "<text>"` | `--confirm` is required. Clears virtual keys. |
 | `/sla key balance <player> [crate]` | `slate.admin.key.balance` | _(none)_ | Shows virtual key balances. |
+
+### Store Deliveries
+
+Run key gives from a store (Tebex, CraftingStore and others) by the buyer's UUID with the store's transaction id, so a give the store runs again, or runs while the buyer is offline or has never joined, credits exactly once:
+
+```
+slate key give <uuid> <crate> <amount> --transaction <transaction id>
+```
+
+Add `--physical` to give key items: a buyer who is offline gets them on the next join, once. Use the store's placeholders for the buyer's UUID and the transaction id. One purchase may give keys of several crates under one transaction id, and each crate is credited. When one purchase holds two packages that give keys of the same crate, give each its own id, such as the transaction id followed by the package, or the second is taken for a repeat.
 
 ### Anchor Administration
 
@@ -109,8 +120,24 @@ Aggregate access accepted by this namespace:
 | `/sla debug scheduler` | `slate.admin.debug.scheduler` | Shows detected scheduler platform and dispatcher. |
 | `/sla debug integrations` | `slate.admin.debug.integrations` | Shows the item resolution probes and whether a Vault economy is found (`economy[vault=ready]` or `economy[vault=none]`), then one line per integration: the Vault economy, WorldGuard, PlaceholderAPI and each custom item plugin. A line reads `<plugin> on`, or names the state with the reason and how to fix it, such as Vault with no economy plugin registered. |
 | `/sla debug metrics` | `slate.admin.debug.integrations` | Shows `metrics.enabled` as Slate read it at startup, then whether bStats runs, the FastStats SDK name and version with whether FastStats submits metrics and Slate's charts, and whether FastStats error tracking is on. Shows no token or server id. |
-| `/sla debug dump` | `slate.admin.debug.dump` | Dumps a truncated loaded-crate summary. |
+| `/sla debug dump` | `slate.admin.debug.dump` | Writes a support file to `plugins/Slate/diagnostics` and replies with its path. See [Support File](#support-file-sla-debug-dump). |
 | `/sla debug toggle` | `slate.admin.debug.toggle` | Toggles debug mode in memory. |
+
+### Support File (`/sla debug dump`)
+
+`/sla debug dump` writes the file to attach to a bug report, `plugins/Slate/diagnostics/diagnostics-<yyyy-MM-dd-HH-mm-ss>.txt`, and replies with its path. The folder keeps the newest 10 files and deletes older ones. The file holds, in this order:
+
+- `Server`: Slate's version, the server name and Minecraft version, the Java version and the scheduler (`Paper` or `Folia`).
+- `Platform`: the platform Slate detected (`Paper`, `Purpur` or `Folia`) and the server's full version with its build.
+- `Plugins`: each installed plugin with its version, `(disabled)` after one that is not enabled.
+- `Storage`: the lines of `/sla debug storage`.
+- `Integrations`: one line per integration, as `/sla debug integrations` lists them.
+- `Metrics`: the lines of `/sla debug metrics`.
+- `Crates`: the number of loaded crates.
+- `config.yml`, every crate file and every file of `locales`, with passwords, tokens, keys, connection URLs, host names, IP addresses, UUIDs, email addresses and file paths hidden.
+- `Recent log`: the last 200 messages Slate logged since it was enabled, with the stack trace of each error, hidden the same way.
+
+A section longer than 64 lines is cut, with a line that counts the lines left out. The hiding is no proof that nothing personal is left: a player name in a log line stays. Read the file before you share it.
 
 ### Maintenance And Utility Commands
 
@@ -120,7 +147,8 @@ Aggregate access accepted by this namespace:
 | `/sla pity reset <player> <crate>` | `slate.admin.pity` | Resets pity count to 0 for target player/crate. |
 | `/sla backup` | `slate.admin.backup` | Copies the running SQLite database to `plugins/Slate/backups/manual-admin-<time>.db` and keeps the newest 10 of those copies. On MySQL, MariaDB and PostgreSQL it names the database server's own tools instead. |
 | `/sla restore <backupFile>` | `slate.admin.restore` | Restores the SQLite database from a `manual-`, `data-` or `slate-<seconds>.db.bak` file in `plugins/Slate/backups` while the server runs, first copying the database as it is to `manual-pre-restore-<time>.db`. Database writes wait until it ends. Any other path is refused. On MySQL, MariaDB and PostgreSQL it names the database server's own tools instead. |
-| `/sla audit [limit]` | `slate.admin.audit` | Lists recent operation-ledger state transitions. |
+| `/sla audit [limit] [--player <name\|uuid>] [--crate <id>] [--state <state>[,<state>...]] [--since <time>] [--until <time>] [--page <n>]` | `slate.admin.audit` | Lists the receipts of openings newest first, `limit` a page (default 10, at most 100), with the time opened in server time, the receipt id, the player, the crate, the keys debited, the state and the reward, under a header with how many match, how many keys they took and did not refund, and how many keys the matching openings whose outcome is not known (`created` and `unknown`) debited. The options filter by player (the UUID of an online or cached player of that name, otherwise the name the receipt records), crate, state (`created`, `key_consumed`, `charging`, `prize_selected`, `delivered`, `failed`, `recoverable`, `refunding`, `unknown`) and time opened, and pick the page. A time is a duration before now (`30m`, `12h`, `7d`, `2w`, `1d12h`), a date (`2026-12-01`, which `--until` includes), a date and time in server time (`2026-12-01T18:30`) or an instant (`2026-12-01T18:30:00Z`). With no option other than `--until`, page 1 then lists the openings, claims and key gives for staff to check by hand, up to `limit` (default 20) of each: those whose outcome is not known, unfinished openings from before Slate 0.8.0, which startup recovery never ends, openings and claims of any server left unfinished for over an hour, with the server id, and queued physical key gives whose delivery has been unfinished for over an hour, whose keys may have arrived. With `--player` and no `--state`, it also lists the player's key gives on the same page, newest first, matching `--crate`, `--since` and `--until`: the time, the amount, the key type, the crate, the source (`command`, `store`, `give-all`, `offline-delivery`, `editor` or `api`, or the name a newer Slate sharing the database stored), the store transaction id, the server, and where the keys went (placed in the inventory, dropped at the world and block, credited as virtual keys, or queued until the player is online); the page count is that of whichever list is longer. In chat, a receipt id runs `/slate audit <id>` when clicked, and `[Previous]` and `[Next]` run the page before or after. |
+| `/sla audit <id>` | `slate.admin.audit` | Shows one receipt in full: the player and UUID, the crate, the key type, the server, the open and last change times, the keys debited, the amount charged, the pity count before and after, the limits, the reward, its chance, the roll and its seed, the selector version, the crate file hash, the error, each delivery step with its status, and the receipt's history. `id` may be the start of a receipt id, such as the 8 characters a list row shows; when several receipts start with it, the newest 10 are listed. |
 
 ---
 
@@ -137,7 +165,7 @@ Every `slate.player.*` node defaults to every player, so a server without a perm
 | `/crates list` | `slate.player.list` | _(none)_ | Lists loaded crate ids. |
 | `/crates preview <crate>` | `slate.player.preview` | `slate.preview.<crate>` not set to false (see above) | Opens configured preview GUI (falls back to text preview when GUI preview is disabled). |
 | `/crates open <crate> [amount]` | `slate.player.open` | `slate.open.<crate>` not set to false (see above) | Opens crate (bulk amount capped by config). |
-| `/crates claim` | `slate.player.claim` | _(none)_ | Attempts to deliver pending rewards. |
+| `/crates claim` | `slate.player.claim` | _(none)_ | Attempts to deliver pending rewards. One claim runs per player at a time. |
 | `/crates locate` | `slate.player.locate` | _(none)_ | Shows nearest anchor in current world. |
 | `/crates history [crate]` | `slate.player.history` | _(none)_ | Shows recent crate open history (optionally filtered by crate). |
 | `/crates pity [crate]` | `slate.player.pity` | _(none)_ | Shows current pity counter(s) for player. |
@@ -160,9 +188,10 @@ Flags are currently parsed only for `/sla key ...` commands.
 | Flag | Applies To | Behavior |
 |---|---|---|
 | `--virtual` | `key give/take/set` | Forces virtual mode. |
-| `--physical` | `key give/take` | Forces physical mode (target must be online, except for a give held while the key item plugin is loading its items). |
-| `--silent` | `key give` (virtual path) | Passes silent mode to virtual key grant. |
+| `--physical` | `key give/take` | Forces physical mode. A take needs the target online; a give to an offline target is queued until the target joins. |
+| `--silent` | `key give` | The player is not told that keys arrived. |
 | `--confirm` | `key clear` | Required safety flag; command fails without it. |
+| `--transaction <id>` | `key give` | The store's transaction id, 1 to 128 characters with no spaces. The give credits once per transaction id, player and crate, also when the store runs the command again or another server sharing the database runs it. |
 | `--reason "<text>"` | `key give/take/set/clear` | Optional reason text appended to response output. |
 
 ### Flag Parsing Notes
@@ -171,6 +200,7 @@ Flags are currently parsed only for `/sla key ...` commands.
 |---|---|
 | Token parsing | Flags are split on whitespace. |
 | Reason parsing | `--reason` captures remaining substring after marker and trims quotes. |
+| Transaction parsing | `--transaction` takes the next word. Put it before `--reason`, which captures the rest of the command. |
 | Mode conflict | Passing both `--physical` and explicit `--virtual` is rejected. |
 | Default mode | `key give/take/set` defaults to virtual when `--physical` is absent. |
 
@@ -200,6 +230,7 @@ This is the current permission key set defined in `SlatePermissions`.
 | `slate.admin.reload` |
 | `slate.admin.audit` |
 | `slate.admin.key.give` |
+| `slate.admin.key.give-all` |
 | `slate.admin.key.take` |
 | `slate.admin.key.set` |
 | `slate.admin.key.clear` |

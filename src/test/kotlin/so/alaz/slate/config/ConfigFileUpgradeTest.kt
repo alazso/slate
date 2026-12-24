@@ -35,13 +35,13 @@ class ConfigFileUpgradeTest {
         val result = manager.load()
 
         assertTrue(result.isValid, result.errors.toString())
-        assertEquals(2, manager.current.configVersion)
+        assertEquals(3, manager.current.configVersion)
         assertArrayEquals(previous, Files.readAllBytes(dataFolder.resolve("config.yml.v1.bak")))
 
         val before = yaml(previous)
         val shipped = yaml(resource("config.yml"))
         val upgraded = yaml(Files.readAllBytes(configFile))
-        assertEquals(2, upgraded.get("config-version"))
+        assertEquals(3, upgraded.get("config-version"))
         assertFalse(upgraded.contains("cluster"), "cluster")
         assertFalse(upgraded.contains("currency.ledger"), "currency.ledger")
         assertFalse(String(Files.readAllBytes(configFile), Charsets.UTF_8).contains("ledger", ignoreCase = true))
@@ -71,7 +71,43 @@ class ConfigFileUpgradeTest {
         val saved = Files.readAllBytes(configFile)
         assertTrue(manager.load().isValid)
         assertArrayEquals(saved, Files.readAllBytes(configFile))
-        assertFalse(Files.exists(dataFolder.resolve("config.yml.v2.bak")))
+        assertFalse(Files.exists(dataFolder.resolve("config.yml.v3.bak")))
+        assertEquals(InventoryFull.DROP, manager.current.keys.inventoryFull)
+    }
+
+    @Test
+    fun `a 0_7_0 config yml gains keys inventory-full with its comment and keeps every value`() {
+        val previous = resource("upgrade/0.7.0/config.yml")
+        Files.write(configFile, previous)
+
+        val manager = ConfigManager(plugin())
+        val result = manager.load()
+
+        assertTrue(result.isValid, result.errors.toString())
+        assertEquals(3, manager.current.configVersion)
+        assertArrayEquals(previous, Files.readAllBytes(dataFolder.resolve("config.yml.v2.bak")))
+        val before = yaml(previous)
+        val shipped = yaml(resource("config.yml"))
+        val upgraded = yaml(Files.readAllBytes(configFile))
+        assertEquals("drop", upgraded.get("keys.inventory-full"))
+        assertEquals(shipped.getComments("keys.inventory-full"), upgraded.getComments("keys.inventory-full"))
+        for (path in before.getKeys(true).filterNot { before.isConfigurationSection(it) || it == "config-version" }) {
+            assertEquals(before.get(path), upgraded.get(path), path)
+        }
+        assertEquals(InventoryFull.DROP, manager.current.keys.inventoryFull)
+    }
+
+    @Test
+    fun `keys inventory-full set to virtual credits overflow as virtual keys`() {
+        val shipped = String(resource("config.yml"), Charsets.UTF_8)
+        val virtual = shipped.replace("inventory-full: drop", "inventory-full: virtual")
+        assertTrue(virtual != shipped)
+        Files.writeString(configFile, virtual)
+
+        val manager = ConfigManager(plugin())
+        assertTrue(manager.load().isValid)
+
+        assertEquals(InventoryFull.VIRTUAL, manager.current.keys.inventoryFull)
     }
 
     @Test
@@ -182,13 +218,13 @@ class ConfigFileUpgradeTest {
 
         assertTrue(manager.load().isValid)
         assertArrayEquals(resource("config.yml"), Files.readAllBytes(configFile))
-        assertEquals(2, manager.current.configVersion)
+        assertEquals(3, manager.current.configVersion)
     }
 
     @Test
     fun `a config yml newer than this build is refused with its version and the supported one and left as it is`() {
         val newer = String(resource("upgrade/0.6.0/config.yml"), Charsets.UTF_8)
-            .replace("config-version: 1", "config-version: 3")
+            .replace("config-version: 1", "config-version: 4")
             .toByteArray(Charsets.UTF_8)
         Files.write(configFile, newer)
 
@@ -197,7 +233,7 @@ class ConfigFileUpgradeTest {
 
         val error = result.errors.single()
         assertEquals(configFile.toFile().path, error.filePath)
-        assertEquals("config.yml is version 3, newer than the version 2 this build knows, so it is not read", error.message)
+        assertEquals("config.yml is version 4, newer than the version 3 this build knows, so it is not read", error.message)
         assertEquals(PluginConfig(), manager.current)
         assertArrayEquals(newer, Files.readAllBytes(configFile))
         Files.list(dataFolder).use { files -> assertEquals(listOf("config.yml"), files.map { it.fileName.toString() }.toList()) }

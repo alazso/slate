@@ -1,4 +1,4 @@
-config-version: 2
+config-version: 3
 debug: false
 language: en
 broadcastPrefix: "<gold>[Slate]</gold> "
@@ -29,6 +29,12 @@ anchors:
   break-confirmation:
     enabled: false
     window-seconds: 5
+
+keys:
+  # What happens to the physical keys of a give that do not fit in the player's inventory: drop
+  # leaves them on the ground at the player's feet, and virtual credits them to the player as
+  # virtual keys of the same crate. The player's message says which arrived.
+  inventory-full: drop
 
 database:
   # sqlite, mysql, mariadb or postgresql (postgres also means postgresql). sqlite keeps the data

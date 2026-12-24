@@ -27,6 +27,7 @@ object SlatePermissions {
     const val ADMIN_AUDIT = "slate.admin.audit"
 
     const val ADMIN_KEY_GIVE = "slate.admin.key.give"
+    const val ADMIN_KEY_GIVE_ALL = "slate.admin.key.give-all"
     const val ADMIN_KEY_TAKE = "slate.admin.key.take"
     const val ADMIN_KEY_SET = "slate.admin.key.set"
     const val ADMIN_KEY_CLEAR = "slate.admin.key.clear"

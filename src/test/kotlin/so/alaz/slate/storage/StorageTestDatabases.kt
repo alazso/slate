@@ -6,11 +6,15 @@ import io.papermc.paper.plugin.configuration.PluginMeta
 import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
+import java.util.Collections
 import java.util.HexFormat
+import java.util.IdentityHashMap
+import java.util.Properties
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
 import kotlin.time.Duration.Companion.seconds
 import org.bukkit.plugin.Plugin
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.testcontainers.containers.JdbcDatabaseContainer
 import org.testcontainers.containers.MariaDBContainer
 import org.testcontainers.containers.MySQLContainer
@@ -19,6 +23,8 @@ import org.testcontainers.utility.DockerImageName
 import so.alaz.taffy.platform.DiagnosticReport
 import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.StorageSettings
+import so.alaz.taffy.test.CapturedLog
+import so.alaz.taffy.test.FaultyDataSource
 
 /** The server images the storage suites run against, the versions taffy-storage's own suites use. */
 object DatabaseImages {
@@ -55,6 +61,12 @@ interface TestDatabase {
     /** A new connection to the database, in autocommit mode, which the caller closes. */
     fun connect(): Connection
 
+    /**
+     * A data source whose statements and commits fail on demand, over new connections to the database with the
+     * properties [so.alaz.taffy.storage.Storage.start] gives them, for [so.alaz.taffy.storage.Storage.over].
+     */
+    fun faultyDataSource(): FaultyDataSource
+
     /** The names of the tables the database holds, in lowercase. */
     fun tables(): Set<String> = connect().use { it.tableNames(dialect) }
 }
@@ -72,8 +84,11 @@ object SqliteTestDatabases : TestDatabaseSource {
 
         override val settings: StorageSettings = StorageSettings.sqlite(SQLITE_FILE)
 
-        override fun connect(): Connection =
-            DriverManager.getConnection("jdbc:sqlite:${dataPath.resolve(SQLITE_FILE).toAbsolutePath()}")
+        private val url = "jdbc:sqlite:${dataPath.resolve(SQLITE_FILE).toAbsolutePath()}"
+
+        override fun connect(): Connection = DriverManager.getConnection(url)
+
+        override fun faultyDataSource(): FaultyDataSource = FaultyDataSource(url, sqliteProperties())
     }
 }
 
@@ -119,32 +134,82 @@ class ServerTestDatabase(
         ),
     )
 
-    override fun connect(): Connection {
-        val url = when (dialect) {
-            Dialect.MYSQL -> "jdbc:mysql://$host:$port/$name?sslMode=DISABLED&allowPublicKeyRetrieval=true"
-            Dialect.MARIADB -> "jdbc:mariadb://$host:$port/$name"
-            Dialect.POSTGRES -> "jdbc:postgresql://$host:$port/$name"
-            Dialect.SQLITE -> error("a server database is not SQLite")
-        }
-        return DriverManager.getConnection(url, container.username, container.password)
+    private val url = when (dialect) {
+        Dialect.MYSQL -> "jdbc:mysql://$host:$port/$name?sslMode=DISABLED&allowPublicKeyRetrieval=true"
+        Dialect.MARIADB -> "jdbc:mariadb://$host:$port/$name"
+        Dialect.POSTGRES -> "jdbc:postgresql://$host:$port/$name"
+        Dialect.SQLITE -> error("a server database is not SQLite")
     }
+
+    override fun connect(): Connection = DriverManager.getConnection(url, container.username, container.password)
+
+    override fun faultyDataSource(): FaultyDataSource = FaultyDataSource(
+        url,
+        Properties().apply {
+            setProperty("user", container.username)
+            setProperty("password", container.password)
+        },
+    )
+}
+
+/** The connection properties of a SQLite database that behaves as [so.alaz.taffy.storage.Storage.start] opens it. */
+fun sqliteProperties(): Properties = Properties().apply {
+    setProperty("journal_mode", "WAL")
+    setProperty("synchronous", "FULL")
+    setProperty("busy_timeout", "5000")
+    setProperty("foreign_keys", "true")
+    setProperty("transaction_mode", "IMMEDIATE")
 }
 
 /**
- * A plugin named Slate for storage tests: its data folder is [dataFolder], and [Plugin.getResource] opens the
- * migration scripts of Slate's main resources.
+ * A plugin named Slate for storage tests: its data folder is [dataFolder], its logger is [log], and
+ * [Plugin.getResource] opens the migration scripts of Slate's main resources.
  */
-fun storagePlugin(dataFolder: Path): Plugin {
+fun storagePlugin(dataFolder: Path, log: Logger = Logger.getLogger("SlateStorageTest")): Plugin {
     val meta = mockk<PluginMeta> { every { version } returns "0.7.0-test" }
     return mockk {
         every { name } returns "Slate"
         every { pluginMeta } returns meta
         every { dataPath } returns dataFolder
-        every { logger } returns Logger.getLogger("SlateStorageTest")
+        every { logger } returns log
         every { getResource(any()) } answers {
             TaffyStorage::class.java.classLoader.getResourceAsStream(firstArg<String>())
         }
     }
+}
+
+/**
+ * Whether this failure, a cause of it or a failure suppressed in it is SQLite's `SQLITE_BUSY`, or one of its extended
+ * codes such as `SQLITE_BUSY_SNAPSHOT`, which the SQLite driver names in its message, with `database is locked`.
+ */
+fun Throwable.isSqliteBusy(): Boolean {
+    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    val queue = ArrayDeque<Throwable>().apply { add(this@isSqliteBusy) }
+    while (queue.isNotEmpty()) {
+        val failure = queue.removeFirst()
+        if (!seen.add(failure)) continue
+        val message = failure.message.orEmpty()
+        if (message.contains("SQLITE_BUSY") || message.contains("database is locked")) return true
+        failure.cause?.let(queue::add)
+        queue.addAll(failure.suppressed)
+    }
+    return false
+}
+
+/**
+ * Fails when a record of [log], by its message or its throwable, or a failure in [reported] is
+ * [SQLITE_BUSY][isSqliteBusy].
+ */
+fun assertNoSqliteBusy(log: CapturedLog, reported: Collection<Throwable>) {
+    val busyRecords = log.records.filter { record ->
+        record.message.orEmpty().let { it.contains("SQLITE_BUSY") || it.contains("database is locked") } ||
+            record.thrown?.isSqliteBusy() == true
+    }
+    assertTrue(busyRecords.isEmpty()) {
+        busyRecords.joinToString("\n") { "${it.level} ${it.message}: ${it.thrown?.stackTraceToString().orEmpty()}" }
+    }
+    val busyReports = reported.filter { it.isSqliteBusy() }
+    assertTrue(busyReports.isEmpty()) { busyReports.joinToString("\n") { it.stackTraceToString() } }
 }
 
 /**

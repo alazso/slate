@@ -22,4 +22,18 @@ class CommandFlagUtilTest {
     fun `extractReason returns null when missing`() {
         assertNull(CommandFlagUtil.extractReason("--confirm"))
     }
+
+    @Test
+    fun `extractValue returns the word after its flag in the flags before the reason`() {
+        assertEquals("tbx-1", CommandFlagUtil.extractValue("--virtual --TRANSACTION tbx-1 --silent", "--transaction"))
+        assertEquals("tbx-2", CommandFlagUtil.extractValue("--transaction tbx-2 --reason store --transaction tbx-3", "--transaction"))
+        assertNull(CommandFlagUtil.extractValue("--reason paid --transaction tbx-4", "--transaction"))
+        assertNull(CommandFlagUtil.extractValue(null, "--transaction"))
+    }
+
+    @Test
+    fun `extractValue returns an empty value when no word follows its flag`() {
+        assertEquals("", CommandFlagUtil.extractValue("--transaction", "--transaction"))
+        assertEquals("", CommandFlagUtil.extractValue("--transaction --virtual", "--transaction"))
+    }
 }

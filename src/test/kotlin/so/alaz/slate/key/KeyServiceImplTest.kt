@@ -1,7 +1,11 @@
 package so.alaz.slate.key
 
+import io.mockk.Runs
 import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.confirmVerified
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
@@ -13,6 +17,7 @@ import java.util.UUID
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.bukkit.Bukkit
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -28,6 +33,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import so.alaz.slate.SlateKeys
+import so.alaz.slate.config.InventoryFull
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.CratePlaceholderResolver
@@ -172,6 +178,19 @@ class KeyServiceImplTest {
     }
 
     @Test
+    fun `virtual take delegates to one relative storage take`() = runTest {
+        val storage = mockk<StorageService>()
+        val service = KeyServiceImpl(mockk<CrateManager>(), storage, FakeDispatcher())
+        val playerId = UUID.randomUUID()
+        coEvery { storage.takeVirtualKeys(playerId, "legendary", 4) } just Runs
+
+        service.takeVirtualKeys(playerId, "legendary", 4)
+
+        coVerify(exactly = 1) { storage.takeVirtualKeys(playerId, "legendary", 4) }
+        confirmVerified(storage)
+    }
+
+    @Test
     fun `physical hasKey counts matching stacks against requiredKeys on the player's thread`() = runTest {
         ensureSlateKeysInitialized()
         val crate = strictCrate(requiredKeys = 3)
@@ -272,6 +291,67 @@ class KeyServiceImplTest {
             assertEquals(listOf(ThreadTag.entity(player.uniqueId)), dispatcher.tags())
         } finally {
             unmockkObject(KeyItems, PhysicalKeyUtil, Material.TRIPWIRE_HOOK)
+            unmockkStatic(Bukkit::class)
+        }
+    }
+
+    @Test
+    fun `a physical key delivery drops what does not fit at the player's feet or leaves it for virtual keys`() = runTest {
+        ensureSlateKeysInitialized()
+        val crate = strictCrate()
+        val service = KeyServiceImpl(mockk<CrateManager>(), mockk<StorageService>(relaxed = true), FakeDispatcher())
+        val player = onlinePlayer()
+        val key = mockk<ItemStack>(relaxed = true)
+        every { key.type } returns Material.TRIPWIRE_HOOK
+        val left = mockk<ItemStack>(relaxed = true)
+        every { left.amount } returns 2
+        every { player.inventory.addItem(*anyVararg()) } returns hashMapOf(0 to left)
+        mockkObject(KeyItems, PhysicalKeyUtil, Material.TRIPWIRE_HOOK)
+        every { Material.TRIPWIRE_HOOK.maxStackSize } returns 64
+        every { KeyItems.mint(crate, any()) } returns key
+        every { PhysicalKeyUtil.markAsKey(key, crate) } returns key
+        val feet = mockk<Location> {
+            every { blockX } returns 10
+            every { blockY } returns 64
+            every { blockZ } returns -3
+        }
+        every { player.location } returns feet
+        every { player.world.name } returns "world"
+
+        try {
+            assertEquals(
+                PhysicalKeyDelivery(given = 3, dropped = 2, virtual = 0, droppedAt = KeyDropLocation("world", 10, 64, -3)),
+                service.deliverPhysicalKeys(player, crate, 5, InventoryFull.DROP),
+            )
+            verify(exactly = 1) { player.world.dropItem(feet, left) }
+            verify(exactly = 1) { player.saveData() }
+
+            assertEquals(
+                PhysicalKeyDelivery(given = 3, dropped = 0, virtual = 2),
+                service.deliverPhysicalKeys(player, crate, 5, InventoryFull.VIRTUAL),
+            )
+            verify(exactly = 1) { player.world.dropItem(any(), any()) }
+            verify(exactly = 2) { player.saveData() }
+        } finally {
+            unmockkObject(KeyItems, PhysicalKeyUtil, Material.TRIPWIRE_HOOK)
+            unmockkStatic(Bukkit::class)
+        }
+    }
+
+    @Test
+    fun `a physical key delivery whose key cannot be built changes nothing`() = runTest {
+        val crate = strictCrate()
+        val service = KeyServiceImpl(mockk<CrateManager>(), mockk<StorageService>(relaxed = true), FakeDispatcher())
+        val player = onlinePlayer()
+        mockkObject(KeyItems)
+        every { KeyItems.mint(crate, any()) } throws CrateConfigException("no key item")
+
+        try {
+            assertThrows<CrateConfigException> { service.deliverPhysicalKeys(player, crate, 2, InventoryFull.DROP) }
+            verify(exactly = 0) { player.inventory }
+            verify(exactly = 0) { player.saveData() }
+        } finally {
+            unmockkObject(KeyItems)
             unmockkStatic(Bukkit::class)
         }
     }

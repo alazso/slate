@@ -25,7 +25,7 @@ class AgencyPickAnimation(
         else -> fastPhaseRender(tick, tickInterval)
     }
 
-    override fun frame(tick: Int, prize: Prize, decoys: List<Prize>): AnimationFrame {
+    override fun frame(tick: Int, prize: Prize, decoys: List<Prize>, display: PrizeDisplay): AnimationFrame {
         val pool = if (decoys.isEmpty()) listOf(prize) else decoys
         val items = mutableMapOf<Int, ItemStack>()
         val shuffleIndex = (renderIndexAt(tick, ::shouldRenderOnTick) * spinSpeedMultiplier.coerceAtLeast(0.1)).toInt()
@@ -37,7 +37,7 @@ class AgencyPickAnimation(
                 inReveal -> decoys.getOrElse(1) { pool.getOrElse(1) { pool.first() } }
                 else -> pool[(shuffleIndex + index).mod(pool.size)]
             }
-            items[slot] = AnimationItemFactory.fromPrize(source)
+            items[slot] = display.of(source)
         }
         return AnimationFrame(items)
     }

@@ -11,6 +11,7 @@ import org.bukkit.event.Listener
 import org.bukkit.event.block.Action
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.player.PlayerInteractEvent
+import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.Location
 import org.bukkit.entity.Player
 import org.bukkit.inventory.EquipmentSlot
@@ -24,6 +25,7 @@ import so.alaz.slate.event.CrateInteractEvent
 import so.alaz.slate.gui.preview.PreviewGui
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.message.MessageKeys
+import so.alaz.slate.opening.FailureReason
 import so.alaz.slate.opening.OpenService
 import so.alaz.slate.opening.OpeningResult
 import so.alaz.slate.command.sub.CommandMessages
@@ -40,6 +42,7 @@ class CrateInteractListener(
     private val openService: OpenService,
     private val anchorService: AnchorService,
     private val dispatcher: Dispatcher,
+    private val openClicks: OpenClickThrottle = OpenClickThrottle(),
     private val configProvider: () -> PluginConfig = { PluginConfig() },
 ) : Listener {
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -97,49 +100,80 @@ class CrateInteractListener(
             event.setUseInteractedBlock(DENY)
             event.setUseItemInHand(DENY)
         }
+        val openedCrateId = if (rightClick) anchoredCrateId ?: heldKeyCrate?.id else null
+        val openId = if (openedCrateId != null) {
+            when (val decision = openClicks.click(event.player.uniqueId, openedCrateId)) {
+                is OpenClickThrottle.Decision.Accept -> decision.openId
+                OpenClickThrottle.Decision.RefuseAndNotify -> {
+                    sendOpenFailure(event.player, ALREADY_OPENING)
+                    return
+                }
+                OpenClickThrottle.Decision.Refuse -> return
+            }
+        } else {
+            null
+        }
         launchForPlayer {
-            val player = event.player
-            if (anchoredCrateId != null) {
-                val anchoredCrate = SlateAPI.crateManager()?.byId(anchoredCrateId)
-                if (anchoredCrate == null) {
-                    dispatcher.runForPlayer(player) {
-                        CommandMessages.chat(player, MessageKeys.ANCHOR_UNKNOWN_TARGET, mapOf("crate" to anchoredCrateId))
-                    }
-                    return@launchForPlayer
-                }
-                when (event.action) {
-                    Action.RIGHT_CLICK_BLOCK,
-                    Action.RIGHT_CLICK_AIR,
-                    -> openAnchoredCrate(player, anchoredCrate, item)
-
-                    Action.LEFT_CLICK_BLOCK -> {
-                        if (anchoredCrate.interaction.leftClickAction == CrateLeftClickAction.OPEN_PREVIEW) {
-                            openPreviewForLeftClick(player, anchoredCrate)
-                        }
-                    }
-
-                    else -> Unit
-                }
-                return@launchForPlayer
-            }
-
-            val crate = heldKeyCrate ?: return@launchForPlayer
-            val interactEvent = CrateInteractEvent(player, crate)
-            dispatcher.runForPlayer(player) {
-                player.server.pluginManager.callEvent(interactEvent)
-            }
-            if (interactEvent.isCancelled) return@launchForPlayer
-            when (val result = openService.openFromInteraction(player, crate, item)) {
-                is OpeningResult.Success -> Unit
-                is OpeningResult.Failure -> dispatcher.runForPlayer(player) {
-                    CommandMessages.chat(
-                        player,
-                        MessageKeys.OPEN_FAILED_REASON,
-                        mapOf("reason" to CommandMessages.openFailureReason(result)),
-                    )
+            try {
+                handleInteract(event, anchoredCrateId, heldKeyCrate, item, openId)
+            } finally {
+                // Ends an open that stopped before openFromClick ended it; a no-op otherwise.
+                if (openedCrateId != null && openId != null) {
+                    openClicks.finishOpen(event.player.uniqueId, openedCrateId, openId, opened = false)
                 }
             }
         }
+    }
+
+    /**
+     * Handles the click of [event] off the event thread. [openId] is the [OpenClickThrottle.Decision.Accept] of a
+     * right-click that opens a crate, and null for any other click.
+     */
+    private suspend fun handleInteract(
+        event: PlayerInteractEvent,
+        anchoredCrateId: String?,
+        heldKeyCrate: CrateDefinition?,
+        item: org.bukkit.inventory.ItemStack?,
+        openId: Long?,
+    ) {
+        val player = event.player
+        if (anchoredCrateId != null) {
+            val anchoredCrate = SlateAPI.crateManager()?.byId(anchoredCrateId)
+            if (anchoredCrate == null) {
+                dispatcher.runForPlayer(player) {
+                    CommandMessages.chat(player, MessageKeys.ANCHOR_UNKNOWN_TARGET, mapOf("crate" to anchoredCrateId))
+                }
+                return
+            }
+            when (event.action) {
+                Action.RIGHT_CLICK_BLOCK,
+                Action.RIGHT_CLICK_AIR,
+                -> if (openId != null) openFromClick(player, anchoredCrate, item, openId)
+
+                Action.LEFT_CLICK_BLOCK -> {
+                    if (anchoredCrate.interaction.leftClickAction == CrateLeftClickAction.OPEN_PREVIEW) {
+                        openPreviewForLeftClick(player, anchoredCrate)
+                    }
+                }
+
+                else -> Unit
+            }
+            return
+        }
+
+        val crate = heldKeyCrate ?: return
+        if (openId == null) return
+        val interactEvent = CrateInteractEvent(player, crate)
+        dispatcher.runForPlayer(player) {
+            player.server.pluginManager.callEvent(interactEvent)
+        }
+        if (interactEvent.isCancelled) return
+        openFromClick(player, crate, item, openId)
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onQuit(event: PlayerQuitEvent) {
+        openClicks.forget(event.player.uniqueId)
     }
 
     /** Launches [block] in the plugin scope. It ends without an error when the player's thread takes no task. */
@@ -153,19 +187,33 @@ class CrateInteractListener(
         }
     }
 
-    private suspend fun openAnchoredCrate(player: Player, crate: CrateDefinition, item: org.bukkit.inventory.ItemStack?) {
-        when (val result = openService.openFromInteraction(player, crate, item)) {
-            is OpeningResult.Success -> Unit
-            is OpeningResult.Failure -> {
-                dispatcher.runForPlayer(player) {
-                    CommandMessages.chat(
-                        player,
-                        MessageKeys.OPEN_FAILED_REASON,
-                        mapOf("reason" to CommandMessages.openFailureReason(result)),
-                    )
-                }
-            }
+    /**
+     * Opens [crate] for [player] from the accepted click [openId] and ends the open in [openClicks]. A failure is told
+     * to [player] and is the run's message. When the crate opened and a refused click of the run is owed a message,
+     * [player] gets the already-opening message.
+     */
+    private suspend fun openFromClick(
+        player: Player,
+        crate: CrateDefinition,
+        item: org.bukkit.inventory.ItemStack?,
+        openId: Long,
+    ) {
+        val result = openService.openFromInteraction(player, crate, item)
+        val opened = result !is OpeningResult.Failure
+        val owed = openClicks.finishOpen(player.uniqueId, crate.id, openId, opened)
+        when {
+            result is OpeningResult.Failure -> dispatcher.runForPlayer(player) { sendOpenFailure(player, result) }
+            owed -> dispatcher.runForPlayer(player) { sendOpenFailure(player, ALREADY_OPENING) }
         }
+    }
+
+    /** Tells [player] why an opening failed. Call on the player's thread. */
+    private fun sendOpenFailure(player: Player, failure: OpeningResult.Failure) {
+        CommandMessages.chat(
+            player,
+            MessageKeys.OPEN_FAILED_REASON,
+            mapOf("reason" to CommandMessages.openFailureReason(failure)),
+        )
     }
 
     /**
@@ -243,4 +291,8 @@ class CrateInteractListener(
     )
 
     private val breakConfirmations = ConcurrentHashMap<BreakConfirmKey, Long>()
+
+    private companion object {
+        val ALREADY_OPENING = OpeningResult.Failure(FailureReason.ALREADY_OPENING)
+    }
 }

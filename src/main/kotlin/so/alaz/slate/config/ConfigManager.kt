@@ -78,6 +78,9 @@ class ConfigManager(
             ),
             database = parseDatabaseConfig(yaml),
             currency = parseCurrencyConfig(yaml),
+            keys = KeysConfig(
+                inventoryFull = InventoryFull.parse(yaml.getString("keys.inventory-full")) ?: InventoryFull.DROP,
+            ),
             metricsEnabled = yaml.getBoolean("metrics.enabled", true),
         )
     }

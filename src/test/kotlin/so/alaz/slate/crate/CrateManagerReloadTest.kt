@@ -64,6 +64,32 @@ class CrateManagerReloadTest {
     }
 
     @Test
+    fun `a loaded crate holds the SHA-256 of its file bytes, and a reload of a changed file holds the new hash`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
+        cratesDir.toFile().mkdirs()
+        val crateFile = cratesDir.resolve("alpha.yml")
+        crateFile.toFile().writeText(validCrateYaml())
+        val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+
+        manager.reload()
+        val first = manager.byId("alpha")?.contentHash
+        val expected = java.util.HexFormat.of().formatHex(
+            java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(crateFile)),
+        )
+        assertEquals(expected, first)
+        assertEquals(64, first?.length)
+
+        crateFile.toFile().appendText("\n# edited\n")
+        manager.reload()
+        val second = manager.byId("alpha")?.contentHash
+
+        assertEquals(CrateContentHash.of(crateFile), second)
+        assertTrue(first != second)
+    }
+
+    @Test
     fun `reload parses crate display config`() {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
@@ -464,6 +490,8 @@ class CrateManagerReloadTest {
         requiredKeys: 1
         key:
           material: TRIPWIRE_HOOK
+        selection:
+          structure: tiers
         pity:
           enabled: true
           opensRequired: 10
@@ -472,13 +500,20 @@ class CrateManagerReloadTest {
           enabled: true
           item:
             material: ENDER_CHEST
-        prizes:
+        tiers:
           common:
             weight: 90
+          rare:
+            weight: 10
+        prizes:
+          common:
+            tier: common
+            weight: 1
             messages:
               - "<gray>Common prize</gray>"
           rare:
-            weight: 10
+            tier: rare
+            weight: 1
             messages:
               - "<gold>Rare prize</gold>"
     """.trimIndent()

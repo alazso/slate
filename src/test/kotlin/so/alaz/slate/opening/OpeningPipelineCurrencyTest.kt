@@ -33,6 +33,7 @@ import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.CrateType
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
+import so.alaz.slate.crate.PityConfig
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.key.KeyType
@@ -40,6 +41,7 @@ import so.alaz.slate.prize.PityTracker
 import so.alaz.slate.prize.PrizeEngine
 import so.alaz.slate.storage.OpenOperation
 import so.alaz.slate.storage.OpenOperationState
+import so.alaz.slate.storage.PrizeSnapshot
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.hooks.EconomyResult
@@ -77,16 +79,13 @@ class OpeningPipelineCurrencyTest {
             })
         }
         LogUtil.init(logger, ErrorReports())
-        val operation = openOperation(OpenOperationState.CREATED)
-        coEvery { storage.createOrGetOpenOperation(any()) } returns operation
-        coEvery { storage.updateOpenOperation(any(), any(), any(), any()) } returns operation
+        stubReceipts(storage)
         coEvery { storage.getCooldown(any(), any()) } returns null
         coEvery { storage.countOpens(any(), any()) } returns 0
         coEvery { keyService.countKeys(player, any(), any()) } returns 1
         coEvery { keyService.consumeKey(player, any(), any()) } returns true
-        coEvery { keyService.giveVirtualKeys(any(), any(), any(), any()) } returns Unit
-        coEvery { pityTracker.increment(any(), any()) } returns 1
-        coEvery { prizeEngine.selectPrize(any(), null, 1) } returns prize
+        coEvery { storage.addVirtualKeys(any(), any(), any()) } returns Unit
+        coEvery { prizeEngine.select(any(), null, 0) } returns selection(prize)
     }
 
     @AfterEach
@@ -105,10 +104,25 @@ class OpeningPipelineCurrencyTest {
         assertEquals(emptyList<BigDecimal>(), economy.deposits)
         assertTrue(dispatcher.global.tags().all { it == ThreadTag.GLOBAL })
         coVerifyOrder {
-            keyService.consumeKey(player, crate, KeyType.Virtual)
-            storage.updateOpenOperation(any(), OpenOperationState.KEY_CONSUMED, any(), any())
-            storage.appendOpenOperationStep(any(), OpenOperationState.KEY_CONSUMED, "currency_withdraw success count=1")
-            storage.updateOpenOperation(any(), OpenOperationState.PRIZE_SELECTED, prize.id, any())
+            storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED && it.keysDebited == 1 }, true)
+            storage.advanceOpenOperation(
+                any(),
+                setOf(OpenOperationState.KEY_CONSUMED),
+                match { it.to == OpenOperationState.CHARGING && it.step == "currency_withdraw started total=25" },
+            )
+            storage.advanceOpenOperation(
+                any(),
+                setOf(OpenOperationState.CHARGING),
+                match {
+                    it.to == OpenOperationState.KEY_CONSUMED && it.step == "currency_withdraw success count=1" &&
+                        it.update.amountCharged?.compareTo(BigDecimal("25")) == 0
+                },
+            )
+            storage.advanceOpenOperation(
+                any(),
+                setOf(OpenOperationState.KEY_CONSUMED),
+                match { it.to == OpenOperationState.PRIZE_SELECTED && it.prizeId == prize.id },
+            )
         }
     }
 
@@ -120,6 +134,7 @@ class OpeningPipelineCurrencyTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.INSUFFICIENT_CURRENCY), result)
         coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, any()) }
         assertEquals(emptyList<BigDecimal>(), poor.withdraws)
     }
 
@@ -142,13 +157,13 @@ class OpeningPipelineCurrencyTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.PAYMENT_FAILED), result)
         coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, any()) }
     }
 
     @Test
     fun `a request replay does not charge twice`() = runTest {
-        val created = openOperation(OpenOperationState.CREATED, requestId = "cmd:test")
-        val delivered = created.copy(state = OpenOperationState.DELIVERED, prizeId = prize.id)
-        coEvery { storage.createOrGetOpenOperation(any()) } returnsMany listOf(created, delivered)
+        val delivered = openOperation(OpenOperationState.DELIVERED, requestId = "cmd:test").copy(prizeId = prize.id)
+        coEvery { storage.findOpenOperationByRequest("cmd:test", playerId, crate.id) } returnsMany listOf(null, delivered)
         val pipeline = pipeline()
 
         assertEquals(OpeningResult.Success(prize.id), pipeline.execute(player, crate, KeyType.Virtual, requestId = "cmd:test"))
@@ -167,9 +182,9 @@ class OpeningPipelineCurrencyTest {
         val result = pipeline().execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.PAYMENT_FAILED), result)
-        coVerify(exactly = 1) { keyService.giveVirtualKeys(playerId, crate.id, 1, true) }
-        coVerify(exactly = 0) { prizeEngine.selectPrize(any(), any(), any()) }
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "currency withdraw failed: FAILED account frozen") }
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, crate.id, 1) }
+        coVerify(exactly = 0) { prizeEngine.select(any(), any(), any()) }
+        coVerify { storage.advanceOpenOperation(any(), any(), match { it.to == OpenOperationState.FAILED && it.errorMessage == "currency withdraw failed: FAILED account frozen" }) }
         assertEquals(BigDecimal("100.00"), economy.balanceOf(playerId))
         val warning = logged.single { it.level == Level.WARNING }.message
         assertTrue(warning.contains("crates/astral.yml"), warning)
@@ -183,7 +198,7 @@ class OpeningPipelineCurrencyTest {
         val result = pipeline().execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.INSUFFICIENT_CURRENCY), result)
-        coVerify(exactly = 1) { keyService.giveVirtualKeys(playerId, crate.id, 1, true) }
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, crate.id, 1) }
         val warning = logged.single { it.level == Level.WARNING }.message
         assertTrue(warning.contains("crates/astral.yml") && warning.contains("costs[0].amount"), warning)
     }
@@ -195,40 +210,49 @@ class OpeningPipelineCurrencyTest {
         val result = pipeline().execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.PAYMENT_FAILED), result)
-        coVerify(exactly = 1) { keyService.giveVirtualKeys(playerId, crate.id, 1, true) }
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "currency withdraw failed before it started") }
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, crate.id, 1) }
+        coVerify { storage.advanceOpenOperation(any(), any(), match { it.to == OpenOperationState.FAILED && it.errorMessage == "currency withdraw failed before it started" }) }
     }
 
     @Test
-    fun `a charged opening whose withdraw cannot be recorded still selects and delivers its prize`() = runTest {
+    fun `a charged opening whose withdraw cannot be recorded gives the money and the key back and selects no prize`() = runTest {
         coEvery {
-            storage.appendOpenOperationStep(any(), OpenOperationState.KEY_CONSUMED, "currency_withdraw success count=1")
+            storage.advanceOpenOperation(any(), setOf(OpenOperationState.CHARGING), match { it.to == OpenOperationState.KEY_CONSUMED })
         } throws IllegalStateException("storage is not running")
 
         val result = pipeline().execute(player, crate, KeyType.Virtual)
 
-        assertEquals(OpeningResult.Success(prize.id), result)
+        assertEquals(OpeningResult.Failure(FailureReason.PAYMENT_FAILED), result)
         assertEquals(listOf(BigDecimal("25")), economy.withdraws)
-        assertEquals(emptyList<BigDecimal>(), economy.deposits)
-        coVerify(exactly = 0) { keyService.giveVirtualKeys(any(), any(), any(), any()) }
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.DELIVERED, prize.id, any()) }
+        assertEquals(listOf(BigDecimal("25")), economy.deposits)
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, crate.id, 1) }
+        coVerify(exactly = 0) { prizeEngine.select(any(), any(), any()) }
+        coVerify {
+            storage.advanceOpenOperation(
+                any(),
+                setOf(OpenOperationState.REFUNDING),
+                match { it.to == OpenOperationState.FAILED && it.errorMessage == "currency withdraw not recorded as done" },
+            )
+        }
         assertTrue(logged.any { it.level == Level.SEVERE }, "the failed write is logged")
     }
 
     @Test
     fun `a charged opening whose pity cannot be counted selects its prize without pity`() = runTest {
+        val pityCrate = crate.copy(pityConfig = PityConfig(enabled = true, opensRequired = 1, guaranteedTier = "rare"))
         coEvery { pityTracker.increment(any(), any()) } throws IllegalStateException("storage is not running")
-        coEvery { prizeEngine.selectPrize(any(), null, 0) } returns prize
+        coEvery { prizeEngine.select(pityCrate, null, 0) } returns selection(prize)
 
-        val result = pipeline().execute(player, crate, KeyType.Virtual)
+        val result = pipeline().execute(player, pityCrate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Success(prize.id), result)
-        coVerify(exactly = 0) { keyService.giveVirtualKeys(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { pityTracker.increment(playerId, pityCrate.id) }
+        coVerify(exactly = 0) { storage.addVirtualKeys(any(), any(), any()) }
     }
 
     @Test
-    fun `a charged opening whose prize selection fails logs the player, the crate and the amount charged`() = runTest {
-        coEvery { prizeEngine.selectPrize(any(), any(), any()) } throws IllegalStateException("no prize table")
+    fun `a charged opening whose prize selection fails refunds the key and the cost and logs the player, the crate and the amount charged`() = runTest {
+        coEvery { prizeEngine.select(any(), any(), any()) } throws IllegalStateException("no prize table")
 
         val result = pipeline().execute(player, crate, KeyType.Virtual)
 
@@ -236,7 +260,15 @@ class OpeningPipelineCurrencyTest {
         assertEquals(listOf(BigDecimal("25")), economy.withdraws)
         val error = logged.single { it.level == Level.SEVERE }.message
         assertTrue(error.contains("CurrencyTester") && error.contains("astral") && error.contains("charging 25"), error)
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.KEY_CONSUMED, any(), "prize selection failed") }
+        assertEquals(listOf(BigDecimal("25")), economy.deposits)
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, crate.id, 1) }
+        coVerify {
+            storage.advanceOpenOperation(
+                any(),
+                setOf(OpenOperationState.REFUNDING),
+                match { it.to == OpenOperationState.FAILED && it.errorMessage == "prize selection failed" },
+            )
+        }
     }
 
     @Test
@@ -246,8 +278,8 @@ class OpeningPipelineCurrencyTest {
         val result = pipeline().execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.PAYMENT_FAILED), result)
-        coVerify(exactly = 1) { keyService.giveVirtualKeys(playerId, crate.id, 1, true) }
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "currency withdraw refused the amount at costs[0].amount") }
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, crate.id, 1) }
+        coVerify { storage.advanceOpenOperation(any(), any(), match { it.to == OpenOperationState.FAILED && it.errorMessage == "currency withdraw refused the amount at costs[0].amount" }) }
         val warning = logged.single { it.level == Level.WARNING }.message
         assertTrue(warning.contains("crates/astral.yml") && warning.contains("costs[0].amount"), warning)
     }
@@ -262,7 +294,7 @@ class OpeningPipelineCurrencyTest {
         val result = pipeline().execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.PAYMENT_FAILED), result)
-        coVerify(exactly = 1) { keyService.giveVirtualKeys(playerId, crate.id, 1, true) }
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, crate.id, 1) }
         val error = logged.single { it.level == Level.SEVERE }.message
         assertTrue(error.contains("may have moved") && error.contains("Check the balance"), error)
     }
@@ -281,24 +313,21 @@ class OpeningPipelineCurrencyTest {
         assertEquals(listOf(BigDecimal("10"), BigDecimal("20")), economy.withdraws)
         assertEquals(listOf(BigDecimal("10")), economy.deposits)
         assertEquals(listOf(ThreadTag.GLOBAL, ThreadTag.GLOBAL), dispatcher.global.tags())
-        coVerify(exactly = 1) { keyService.giveVirtualKeys(playerId, twoCosts.id, 1, true) }
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, twoCosts.id, 1) }
     }
 
     @Test
     fun `slate disabling after the key is consumed refunds the key and moves no money`() = runTest {
-        coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } answers {
-            dispatcher.refuse()
-            true
-        }
+        stubReceipts(storage) { dispatcher.refuse() }
 
         val result = pipeline().execute(player, crate, KeyType.Virtual)
 
         assertEquals(OpeningResult.Failure(FailureReason.PAYMENT_FAILED), result)
         assertEquals(emptyList<BigDecimal>(), economy.withdraws)
         assertEquals(BigDecimal("100.00"), economy.balanceOf(playerId))
-        coVerify(exactly = 1) { keyService.giveVirtualKeys(playerId, crate.id, 1, true) }
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "currency withdraw not run: the economy's thread took no task") }
-        coVerify(exactly = 0) { prizeEngine.selectPrize(any(), any(), any()) }
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, crate.id, 1) }
+        coVerify { storage.advanceOpenOperation(any(), any(), match { it.to == OpenOperationState.FAILED && it.errorMessage == "currency withdraw not run: the economy's thread took no task" }) }
+        coVerify(exactly = 0) { prizeEngine.select(any(), any(), any()) }
         val warning = logged.single { it.level == Level.WARNING }.message
         assertTrue(warning.contains("crates/astral.yml") && warning.contains("costs[0].amount"), warning)
     }
@@ -315,7 +344,7 @@ class OpeningPipelineCurrencyTest {
 
         assertEquals(OpeningResult.Failure(FailureReason.PAYMENT_FAILED), result)
         assertEquals(emptyList<BigDecimal>(), economy.withdraws)
-        coVerify(exactly = 1) { keyService.giveVirtualKeys(playerId, crate.id, 1, true) }
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, crate.id, 1) }
     }
 
     @Test
@@ -331,16 +360,19 @@ class OpeningPipelineCurrencyTest {
         dispatcher.global.runHeld()
 
         coVerify(exactly = 0) { keyService.consumeKey(any(), any(), any()) }
+        coVerify(exactly = 0) { storage.recordOpenOperation(match { it.state == OpenOperationState.KEY_CONSUMED }, any()) }
         assertEquals(emptyList<BigDecimal>(), economy.withdraws)
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "cancelled before the key was consumed") }
+        coVerify {
+            storage.recordOpenOperation(
+                match { it.state == OpenOperationState.FAILED && it.errorMessage == "cancelled before the key was consumed" },
+                false,
+            )
+        }
     }
 
     @Test
     fun `an opening cancelled while its withdraw waits is charged once and records its prize`() = runTest {
-        coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } answers {
-            dispatcher.global.hold()
-            true
-        }
+        stubReceipts(storage) { dispatcher.global.hold() }
         val pipeline = pipeline()
         val opening = async { pipeline.execute(player, crate, KeyType.Virtual) }
         testScheduler.runCurrent()
@@ -352,16 +384,13 @@ class OpeningPipelineCurrencyTest {
         opening.join()
 
         assertEquals(listOf(BigDecimal("25")), economy.withdraws)
-        coVerify(exactly = 0) { keyService.giveVirtualKeys(any(), any(), any(), any()) }
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.DELIVERED, prize.id, any()) }
+        coVerify(exactly = 0) { storage.addVirtualKeys(any(), any(), any()) }
+        coVerify { storage.advanceOpenOperation(any(), any(), match { it.to == OpenOperationState.DELIVERED && it.prizeId == prize.id }) }
     }
 
     @Test
     fun `an opening cancelled while its withdraw waits as slate disables refunds the key and moves no money`() = runTest {
-        coEvery { keyService.consumeKey(player, crate, KeyType.Virtual) } answers {
-            dispatcher.global.hold()
-            true
-        }
+        stubReceipts(storage) { dispatcher.global.hold() }
         val pipeline = pipeline()
         val opening = async { pipeline.execute(player, crate, KeyType.Virtual) }
         testScheduler.runCurrent()
@@ -373,16 +402,16 @@ class OpeningPipelineCurrencyTest {
 
         assertEquals(emptyList<BigDecimal>(), economy.withdraws)
         assertEquals(BigDecimal("100.00"), economy.balanceOf(playerId))
-        coVerify(exactly = 1) { keyService.giveVirtualKeys(playerId, crate.id, 1, true) }
-        coVerify { storage.updateOpenOperation(any(), OpenOperationState.FAILED, any(), "currency withdraw not run: the economy's thread took no task") }
+        coVerify(exactly = 1) { storage.addVirtualKeys(playerId, crate.id, 1) }
+        coVerify { storage.advanceOpenOperation(any(), any(), match { it.to == OpenOperationState.FAILED && it.errorMessage == "currency withdraw not run: the economy's thread took no task" }) }
     }
 
     @Test
     fun `an opening cancelled after the charge keeps the money and the prize pending`() = runTest {
         val itemCrate = crate.copy(prizes = listOf(prize.copy(commands = listOf("say %player%"))))
-        coEvery { prizeEngine.selectPrize(itemCrate, null, 1) } answers {
+        coEvery { prizeEngine.select(itemCrate, null, 0) } answers {
             dispatcher.players.hold()
-            itemCrate.prizes.single()
+            selection(itemCrate.prizes.single())
         }
         val pipeline = pipeline()
         val opening = async { pipeline.execute(player, itemCrate, KeyType.Virtual) }
@@ -394,8 +423,8 @@ class OpeningPipelineCurrencyTest {
 
         assertEquals(listOf(BigDecimal("25")), economy.withdraws)
         assertEquals(emptyList<BigDecimal>(), economy.deposits)
-        coVerify(exactly = 0) { keyService.giveVirtualKeys(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { storage.addPendingPrize(playerId, itemCrate.id, prize.id) }
+        coVerify(exactly = 0) { storage.addVirtualKeys(any(), any(), any()) }
+        coVerify(exactly = 1) { storage.addPendingSnapshot(playerId, itemCrate.id, prize.id, PrizeSnapshot(commands = listOf("say %player%")), any()) }
     }
 
     @Test

@@ -4,10 +4,12 @@ import java.io.InputStream
 import java.nio.file.Path
 import java.util.Locale
 import java.util.logging.Logger
+import net.kyori.adventure.audience.Audience
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.StyleBuilderApplicable
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver
+import org.bukkit.Bukkit
 import org.bukkit.OfflinePlayer
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
@@ -50,6 +52,7 @@ class SlateMessages private constructor(
     private val config: () -> PluginConfig,
     private val onPlayerThread: (Player, () -> Unit) -> Unit,
     private val loader: (String) -> Messages,
+    private val everyone: () -> Audience,
 ) {
     @Volatile
     private var messages: Messages = initial
@@ -90,6 +93,26 @@ class SlateMessages private constructor(
             sendGlobal(sender, prefix, template, values)
         }
     }
+
+    /**
+     * Renders [template], a broadcast the owner wrote, with `broadcastPrefix` in front and [values] supplied as this
+     * class describes, its PlaceholderAPI placeholders filled in for [winner], and sends it to every player online
+     * and the console. An empty template sends nothing. Belongs on the thread that owns [winner]; the sending itself
+     * is chat, which Paper and Folia take from any thread.
+     */
+    fun broadcast(winner: Player, template: String, values: Map<String, Any?> = emptyMap()) {
+        if (template.isEmpty()) return
+        val rendered = text.render(config().broadcastPrefix + template, winner, *resolvers(values, text, winner))
+        everyone().sendMessage(rendered)
+    }
+
+    /**
+     * What PlaceholderAPI gives for [placeholder], one placeholder such as `%vault_eco_balance%`, for [player], or
+     * [placeholder] unchanged when PlaceholderAPI is absent or does not resolve it. The result is returned as
+     * PlaceholderAPI gave it, section-sign codes and MiniMessage tags included. Belongs on the thread that owns
+     * [player] when it is a [Player].
+     */
+    fun placeholder(placeholder: String, player: OfflinePlayer): String = text.resolve(placeholder, player)
 
     /** Shows the message under [key] to [player] as an action bar. An empty message shows nothing. */
     fun sendActionBar(player: Player, key: String, values: Map<String, Any?> = emptyMap()) {
@@ -215,6 +238,7 @@ class SlateMessages private constructor(
          * Loads the locale files of [dataFolder]`/locales`, writing the bundled `en.yml` there when it is absent, with
          * the `language` setting as the default locale and the bundled English text as the last fallback.
          *
+         * @param everyone the players online and the console, whom a broadcast reaches
          * @param onPlayerThread runs a task on the thread that owns a player: at once when the calling thread owns
          *     the player, and otherwise on that thread later, or not at all when the player is gone
          */
@@ -224,6 +248,7 @@ class SlateMessages private constructor(
             logger: Logger,
             text: Text,
             config: () -> PluginConfig,
+            everyone: () -> Audience = { Bukkit.getServer() },
             onPlayerThread: (Player, () -> Unit) -> Unit,
         ): SlateMessages {
             val loader = { language: String ->
@@ -237,6 +262,7 @@ class SlateMessages private constructor(
                 config,
                 onPlayerThread,
                 loader,
+                everyone,
             )
         }
 

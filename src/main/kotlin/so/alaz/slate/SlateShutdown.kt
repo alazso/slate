@@ -6,6 +6,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import so.alaz.slate.display.DisplayService
 import so.alaz.slate.gui.GuiService
+import so.alaz.slate.key.KeyGives
 import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.storage.StorageService
@@ -21,14 +22,14 @@ internal val SETTLE_WAIT: Duration = Duration.ofSeconds(5)
 /**
  * Disables Slate's parts in the order Taffy documents: the PlaceholderAPI expansion, the placeholder cache through
  * [clearPlaceholders], the open menus, the crate displays, the scheduler, the running crate openings, the running
- * prize claims, the physical key gives still held through [closeHeldKeyGives], the custom item integrations through
+ * prize claims, the running deliveries of queued physical key gives, the custom item integrations through
  * [closeCustomItems], storage, [scope], then [metrics]. A part that is null was never built, and its step is skipped.
  * Each step runs through [Shutdown.closeQuietly], so a step that throws is logged as a warning with its stack trace and
  * reported under `shutdown`, and the next step still runs.
  *
  * Closing the menus ends every animation, and closing the scheduler fails every dispatch that has not started, so an
- * opening or claim waiting on either resumes. The openings and claims steps refuse new ones and wait up to
- * [settleWait], in all, for the running ones to record their prizes before storage closes. The storage step runs
+ * opening, claim or key delivery waiting on either resumes. The openings, claims and key deliveries steps refuse new
+ * ones and wait up to [settleWait], in all, for the running ones to record their prizes and keys before storage closes. The storage step runs
  * [StorageService.shutdown] on the calling thread. The metrics step runs [Metrics.shutdown] last, so its final send
  * holds the errors the earlier steps reported; it waits up to 5 seconds for that send.
  */
@@ -42,7 +43,7 @@ internal fun shutDownSlate(
     scheduler: Scheduler?,
     openingPipeline: OpeningPipeline?,
     claimService: ClaimService?,
-    closeHeldKeyGives: () -> Unit,
+    keyGives: KeyGives?,
     closeCustomItems: () -> Unit,
     storageService: StorageService?,
     scope: Job,
@@ -73,7 +74,17 @@ internal fun shutDownSlate(
             }
         }
     }
-    step("log the held physical key gives", closeHeldKeyGives)
+    keyGives?.let { gives ->
+        step("wait for the running key deliveries") {
+            val running = gives.close(timeLeft(settleDeadline))
+            if (running > 0) {
+                LogUtil.warn(
+                    "$running queued key delivery(ies) or give-all batch(es) still running as storage closes; " +
+                        "/slate audit lists the keys of the deliveries",
+                )
+            }
+        }
+    }
     step("close the custom item integrations", closeCustomItems)
     storageService?.let { storage ->
         step("close storage") { runBlocking { storage.shutdown() } }

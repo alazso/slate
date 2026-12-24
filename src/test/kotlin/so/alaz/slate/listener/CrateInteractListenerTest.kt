@@ -10,6 +10,7 @@ import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +48,11 @@ import so.alaz.slate.gui.GuiService
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
+import so.alaz.slate.key.KeyType
+import so.alaz.slate.opening.FailureReason
 import so.alaz.slate.opening.OpenService
+import so.alaz.slate.opening.OpeningPipeline
+import so.alaz.slate.opening.OpeningResult
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.crate.Prize
 import org.bukkit.event.Event.Result.DENY
@@ -566,6 +571,272 @@ class CrateInteractListenerTest {
             coVerify(exactly = 0) { guiService.openGui(any(), any()) }
             io.mockk.verify(exactly = 1) { messages.send(player, MessageKeys.PREVIEW_HEADER, any()) }
             io.mockk.verify(exactly = 1) { messages.send(player, MessageKeys.PREVIEW_TIERS, any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    /** A crate anchored at a block, opened by right-clicks through a real [OpenService] with 5 virtual keys. */
+    private inner class AnchoredOpenFixture(scope: CoroutineScope) {
+        var now = 0L
+        var keys = 5
+        val crate = CrateDefinition(
+            id = "demo",
+            name = "Demo",
+            type = CrateType.Unknown,
+            keyDefinition = KeyDefinition("Key", emptyList(), Material.TRIPWIRE_HOOK, emptyList(), null, KeyProvider.Vanilla, null, false),
+            prizes = emptyList(),
+        )
+        val player = onlinePlayer()
+        val messages = mockk<SlateMessages>(relaxed = true)
+        val pipeline = mockk<OpeningPipeline>()
+        private val anchorService = mockk<AnchorService>(relaxed = true)
+        private val crateManager = mockk<CrateManager>()
+        private val listener = CrateInteractListener(
+            scope,
+            mockk(relaxed = true),
+            OpenService(crateManager, mockk(relaxed = true), pipeline),
+            anchorService,
+            FakeDispatcher(),
+            openClicks = OpenClickThrottle(windowMillis = 500L, clock = { now }),
+        )
+        private val event = mockk<PlayerInteractEvent>(relaxed = true)
+
+        init {
+            val world = mockk<World>()
+            every { world.key } returns NamespacedKey.minecraft("world")
+            val location = Location(world, 30.0, 64.0, 30.0)
+            val block = mockk<Block>()
+            every { block.location } returns location
+            every { event.hand } returns EquipmentSlot.HAND
+            every { event.action } returns Action.RIGHT_CLICK_BLOCK
+            every { event.clickedBlock } returns block
+            every { event.item } returns null
+            every { event.player } returns player
+            every { anchorService.crateIdAtCached(location) } returns crate.id
+            every { crateManager.byId(crate.id) } returns crate
+            every { SlateAPI.crateManager() } returns crateManager
+            every { SlateAPI.messages() } returns messages
+            coEvery { pipeline.execute(player, crate, KeyType.Virtual, any(), any(), any()) } coAnswers {
+                if (keys == 0) {
+                    OpeningResult.Failure(FailureReason.NO_KEY)
+                } else {
+                    keys--
+                    OpeningResult.Success("p1")
+                }
+            }
+        }
+
+        fun clickAt(millis: Long) {
+            now = millis
+            listener.onInteract(event)
+        }
+    }
+
+    @Test
+    fun `double and held right-clicks on an anchor consume one key per deliberate click and show the message once per run`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchoredOpenFixture(this)
+
+            fixture.clickAt(0)
+            testScheduler.runCurrent()
+            fixture.clickAt(120)
+            testScheduler.runCurrent()
+
+            assertEquals(4, fixture.keys)
+            io.mockk.verify(exactly = 1) { fixture.messages.send(fixture.player, MessageKeys.OPEN_FAILED_REASON, any()) }
+
+            for (millis in 1000L..3000L step 200L) {
+                fixture.clickAt(millis)
+                testScheduler.runCurrent()
+            }
+
+            assertEquals(3, fixture.keys)
+            io.mockk.verify(exactly = 2) { fixture.messages.send(fixture.player, MessageKeys.OPEN_FAILED_REASON, any()) }
+
+            fixture.clickAt(4000)
+            testScheduler.runCurrent()
+
+            assertEquals(2, fixture.keys)
+            io.mockk.verify(exactly = 2) { fixture.messages.send(fixture.player, MessageKeys.OPEN_FAILED_REASON, any()) }
+            io.mockk.verify(exactly = 2) { fixture.messages.render(MessageKeys.OPEN_FAILED_REASON_ALREADY_OPENING, any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a double click that fails for another reason shows only that reason`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchoredOpenFixture(this)
+            fixture.keys = 0
+
+            fixture.clickAt(0)
+            testScheduler.runCurrent()
+            fixture.clickAt(120)
+            testScheduler.runCurrent()
+            fixture.clickAt(240)
+            testScheduler.runCurrent()
+
+            io.mockk.verify(exactly = 1) { fixture.messages.send(fixture.player, MessageKeys.OPEN_FAILED_REASON, any()) }
+            io.mockk.verify(exactly = 1) { fixture.messages.render(MessageKeys.OPEN_FAILED_REASON_NO_KEY, any()) }
+            io.mockk.verify(exactly = 0) { fixture.messages.render(MessageKeys.OPEN_FAILED_REASON_ALREADY_OPENING, any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a double click whose open fails after the second click shows only the failure`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchoredOpenFixture(this)
+            val release = CompletableDeferred<Unit>()
+            coEvery { fixture.pipeline.execute(fixture.player, fixture.crate, KeyType.Virtual, any(), any(), any()) } coAnswers {
+                release.await()
+                OpeningResult.Failure(FailureReason.NO_KEY)
+            }
+
+            fixture.clickAt(0)
+            testScheduler.runCurrent()
+            fixture.clickAt(120)
+            testScheduler.runCurrent()
+            fixture.clickAt(320)
+            testScheduler.runCurrent()
+
+            io.mockk.verify(exactly = 0) { fixture.messages.send(fixture.player, MessageKeys.OPEN_FAILED_REASON, any()) }
+
+            release.complete(Unit)
+            testScheduler.runCurrent()
+            fixture.clickAt(520)
+            testScheduler.runCurrent()
+
+            assertEquals(5, fixture.keys)
+            io.mockk.verify(exactly = 1) { fixture.messages.send(fixture.player, MessageKeys.OPEN_FAILED_REASON, any()) }
+            io.mockk.verify(exactly = 1) { fixture.messages.render(MessageKeys.OPEN_FAILED_REASON_NO_KEY, any()) }
+            io.mockk.verify(exactly = 0) { fixture.messages.render(MessageKeys.OPEN_FAILED_REASON_ALREADY_OPENING, any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a held right-click during a slow open shows the message once after the crate opened`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchoredOpenFixture(this)
+            val release = CompletableDeferred<Unit>()
+            coEvery { fixture.pipeline.execute(fixture.player, fixture.crate, KeyType.Virtual, any(), any(), any()) } coAnswers {
+                fixture.keys--
+                release.await()
+                OpeningResult.Success("p1")
+            }
+
+            for (millis in 0L..400L step 200L) {
+                fixture.clickAt(millis)
+                testScheduler.runCurrent()
+            }
+
+            io.mockk.verify(exactly = 0) { fixture.messages.send(fixture.player, MessageKeys.OPEN_FAILED_REASON, any()) }
+
+            release.complete(Unit)
+            testScheduler.runCurrent()
+            for (millis in 600L..1000L step 200L) {
+                fixture.clickAt(millis)
+                testScheduler.runCurrent()
+            }
+
+            assertEquals(4, fixture.keys)
+            io.mockk.verify(exactly = 1) { fixture.messages.send(fixture.player, MessageKeys.OPEN_FAILED_REASON, any()) }
+            io.mockk.verify(exactly = 1) { fixture.messages.render(MessageKeys.OPEN_FAILED_REASON_ALREADY_OPENING, any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a click during a running opening is refused once with the message and consumes no key`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchoredOpenFixture(this)
+            val release = CompletableDeferred<Unit>()
+            coEvery { fixture.pipeline.execute(fixture.player, fixture.crate, KeyType.Virtual, any(), any(), any()) } coAnswers {
+                fixture.keys--
+                release.await()
+                OpeningResult.Success("p1")
+            }
+
+            fixture.clickAt(0)
+            testScheduler.runCurrent()
+            fixture.clickAt(600)
+            testScheduler.runCurrent()
+            for (millis in 800L..1600L step 200L) {
+                fixture.clickAt(millis)
+                testScheduler.runCurrent()
+            }
+
+            assertEquals(4, fixture.keys)
+            io.mockk.verify(exactly = 1) { fixture.messages.send(fixture.player, MessageKeys.OPEN_FAILED_REASON, any()) }
+            io.mockk.verify(exactly = 1) { fixture.messages.render(MessageKeys.OPEN_FAILED_REASON_ALREADY_OPENING, any()) }
+
+            release.complete(Unit)
+            testScheduler.runCurrent()
+            fixture.clickAt(2500)
+            testScheduler.runCurrent()
+
+            assertEquals(3, fixture.keys)
+            io.mockk.verify(exactly = 1) { fixture.messages.send(fixture.player, MessageKeys.OPEN_FAILED_REASON, any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `held right-clicks with a key in the air open once`() = runTest {
+        val keyService = mockk<KeyService>(relaxed = true)
+        val openService = mockk<OpenService>(relaxed = true)
+        var now = 0L
+        val listener = CrateInteractListener(
+            this,
+            keyService,
+            openService,
+            mockk(relaxed = true),
+            FakeDispatcher(),
+            openClicks = OpenClickThrottle(windowMillis = 500L, clock = { now }),
+        )
+        val player = onlinePlayer()
+        val item = mockk<ItemStack>(relaxed = true)
+        every { item.clone() } returns item
+        val event = mockk<PlayerInteractEvent>(relaxed = true)
+        every { event.hand } returns EquipmentSlot.HAND
+        every { event.action } returns Action.RIGHT_CLICK_AIR
+        every { event.clickedBlock } returns null
+        every { event.item } returns item
+        every { event.player } returns player
+        val crate = CrateDefinition(
+            id = "demo",
+            name = "Demo",
+            keyDefinition = KeyDefinition("Key", emptyList(), Material.TRIPWIRE_HOOK, emptyList(), null, KeyProvider.Vanilla, null, false),
+            prizes = emptyList(),
+        )
+        every { keyService.getCrateForKey(item) } returns crate
+        coEvery { openService.openFromInteraction(player, crate, item) } returns OpeningResult.Success("p1")
+        val messages = mockk<SlateMessages>(relaxed = true)
+        mockkObject(SlateAPI)
+        every { SlateAPI.messages() } returns messages
+
+        try {
+            for (millis in 0L..1000L step 200L) {
+                now = millis
+                listener.onInteract(event)
+                testScheduler.runCurrent()
+            }
+
+            io.mockk.verify(exactly = 6) { event.isCancelled = true }
+            coVerify(exactly = 1) { openService.openFromInteraction(player, crate, item) }
+            io.mockk.verify(exactly = 1) { messages.send(player, MessageKeys.OPEN_FAILED_REASON, any()) }
         } finally {
             unmockkObject(SlateAPI)
         }

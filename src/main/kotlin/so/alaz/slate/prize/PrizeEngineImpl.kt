@@ -11,11 +11,18 @@ class PrizeEngineImpl(
 ) : PrizeEngine {
     private val probabilityEngine = ProbabilityEngine(random)
 
-    override fun selectPrize(crate: CrateDefinition, pityTier: String?, pityCount: Int): Prize? =
-        probabilityEngine.roll(
+    override fun select(crate: CrateDefinition, pityTier: String?, pityCount: Int): PrizeSelection {
+        val roll = probabilityEngine.roll(
             crate = crate,
             pityTier = pityTier.takeIf { pityCount > 0 },
-        ).prize
+        )
+        return PrizeSelection(
+            prize = roll.prize,
+            seed = roll.seed,
+            rollValue = roll.rollValue,
+            effectiveChance = roll.effectiveChance,
+        )
+    }
 
     override fun probabilityTable(crate: CrateDefinition): ProbabilityTable =
         probabilityEngine.buildTable(crate)

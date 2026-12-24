@@ -173,12 +173,16 @@ permissions:
     default: op
     children:
       slate.admin.key.give: true
+      slate.admin.key.give-all: true
       slate.admin.key.take: true
       slate.admin.key.set: true
       slate.admin.key.clear: true
       slate.admin.key.balance: true
   slate.admin.key.give:
     description: Give keys with /slate key give
+    default: op
+  slate.admin.key.give-all:
+    description: Give keys to every online player with /slate key give-all
     default: op
   slate.admin.key.take:
     description: Take keys with /slate key take
@@ -257,7 +261,7 @@ permissions:
     description: Show integration and metrics states with /slate debug integrations and /slate debug metrics
     default: op
   slate.admin.debug.dump:
-    description: Dump a loaded crate summary with /slate debug dump
+    description: Write a support file with /slate debug dump
     default: op
   slate.admin.debug.toggle:
     description: Toggle debug mode with /slate debug toggle

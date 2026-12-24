@@ -41,11 +41,17 @@ object ClaimCommand {
         scope.launch {
             val summary = claimService.claimPending(target)
             CommandMessages.dispatchForSender(target) {
-                CommandMessages.chat(
-                    target,
-                    MessageKeys.CLAIM_RESULT,
-                    mapOf("total" to summary.total, "delivered" to summary.delivered, "remaining" to summary.remaining),
-                )
+                if (summary.inProgress) {
+                    CommandMessages.chat(target, MessageKeys.CLAIM_IN_PROGRESS)
+                } else if (summary.failed) {
+                    CommandMessages.chat(target, MessageKeys.CLAIM_FAILED)
+                } else {
+                    CommandMessages.chat(
+                        target,
+                        MessageKeys.CLAIM_RESULT,
+                        mapOf("total" to summary.total, "delivered" to summary.delivered, "remaining" to summary.remaining),
+                    )
+                }
             }
         }
     }

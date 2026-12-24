@@ -11,8 +11,11 @@ import so.alaz.taffy.platform.CommandHelpers
 
 /** The candidates Slate's command arguments suggest through [CommandHelpers.suggest]. */
 internal object CommandCandidates {
-    /** The flags of `/slate key give`, `take` and `set`. `--reason` ends with the space before its text. */
+    /** The flags of `/slate key take` and `set`. `--reason` ends with the space before its text. */
     val KEY_MUTATION_FLAGS = listOf("--virtual", "--physical", "--silent", "--reason ")
+
+    /** The flags of `/slate key give`. `--transaction` and `--reason` end with the space before their value. */
+    val KEY_GIVE_FLAGS = listOf("--virtual", "--physical", "--silent", "--transaction ", "--reason ")
 
     /** The flags of `/slate key clear`. `--reason` ends with the space before its text. */
     val KEY_CLEAR_FLAGS = listOf("--confirm", "--reason ")
