@@ -349,6 +349,18 @@ class ConfigValidator {
                 "keys.inventory-full must be ${InventoryFull.entries.joinToString(" or ") { it.id }}",
             )
         }
+
+        val crateVersions = config.get("backups.crate-versions")
+        if (crateVersions != null &&
+            (crateVersions !is Int || crateVersions !in BackupsConfig.MIN_CRATE_VERSIONS..BackupsConfig.MAX_CRATE_VERSIONS)
+        ) {
+            errors += ValidationError(
+                file.path,
+                "backups.crate-versions",
+                "backups.crate-versions must be a whole number from ${BackupsConfig.MIN_CRATE_VERSIONS} to " +
+                    "${BackupsConfig.MAX_CRATE_VERSIONS}",
+            )
+        }
     }
 
     /**

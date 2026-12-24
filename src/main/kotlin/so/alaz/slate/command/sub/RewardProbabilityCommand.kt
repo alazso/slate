@@ -64,12 +64,12 @@ object RewardProbabilityCommand {
                                         if (mutability.warning != null) {
                                             CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                         }
-                                        val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
+                                        val loaded = ProbabilityCommandSupport.edit(crate.id)
                                         if (loaded == null) {
                                             CommandMessages.chat(context.source.sender, MessageKeys.CRATE_VALIDATE_ERRORS, mapOf("crate" to crateId, "count" to 1))
                                             return@executes 0
                                         }
-                                        val (file, yaml) = loaded
+                                        val yaml = loaded.yaml
                                         val state = readRewards(context.source.sender, crateId, yaml) ?: return@executes 0
                                         val mutation = RewardMutationSupport.setRewardWeight(state, crate, rewardId, weight)
                                         if (mutation.error == RewardMutationSupport.Error.UNKNOWN_REWARD) {
@@ -84,13 +84,9 @@ object RewardProbabilityCommand {
                                             return@executes 0
                                         }
                                         RewardMutationSupport.writeToYaml(state, yaml)
-                                        val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-                                        if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-                                            return@executes 0
+                                        ProbabilityCommandSupport.save(context.source.sender, loaded) {
+                                            CommandMessages.chat(context.source.sender, MessageKeys.REWARD_WEIGHT_SET, mapOf("reward" to rewardId, "weight" to weight, "crate" to crateId))
                                         }
-                                        CommandMessages.chat(context.source.sender, MessageKeys.REWARD_WEIGHT_SET, mapOf("reward" to rewardId, "weight" to weight, "crate" to crateId))
-                                        Command.SINGLE_SUCCESS
                                     },
                             ),
                     ),
@@ -128,12 +124,12 @@ object RewardProbabilityCommand {
                                         if (mutability.warning != null) {
                                             CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                         }
-                                        val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
+                                        val loaded = ProbabilityCommandSupport.edit(crate.id)
                                         if (loaded == null) {
                                             CommandMessages.chat(context.source.sender, MessageKeys.CRATE_VALIDATE_ERRORS, mapOf("crate" to crateId, "count" to 1))
                                             return@executes 0
                                         }
-                                        val (file, yaml) = loaded
+                                        val yaml = loaded.yaml
                                         val state = readRewards(context.source.sender, crateId, yaml) ?: return@executes 0
                                         val mutation = RewardMutationSupport.setRewardChance(state, crate, rewardId, chance)
                                         if (mutation.error == RewardMutationSupport.Error.UNKNOWN_REWARD) {
@@ -152,13 +148,9 @@ object RewardProbabilityCommand {
                                             return@executes 0
                                         }
                                         RewardMutationSupport.writeToYaml(state, yaml)
-                                        val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-                                        if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-                                            return@executes 0
+                                        ProbabilityCommandSupport.save(context.source.sender, loaded) {
+                                            CommandMessages.chat(context.source.sender, MessageKeys.REWARD_CHANCE_SET, mapOf("reward" to rewardId, "chance" to chance, "crate" to crateId))
                                         }
-                                        CommandMessages.chat(context.source.sender, MessageKeys.REWARD_CHANCE_SET, mapOf("reward" to rewardId, "chance" to chance, "crate" to crateId))
-                                        Command.SINGLE_SUCCESS
                                     },
                             ),
                     ),
@@ -200,12 +192,12 @@ object RewardProbabilityCommand {
                                         if (mutability.warning != null) {
                                             CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                         }
-                                        val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
+                                        val loaded = ProbabilityCommandSupport.edit(crate.id)
                                         if (loaded == null) {
                                             CommandMessages.chat(context.source.sender, MessageKeys.CRATE_VALIDATE_ERRORS, mapOf("crate" to crateId, "count" to 1))
                                             return@executes 0
                                         }
-                                        val (file, yaml) = loaded
+                                        val yaml = loaded.yaml
                                         val state = readRewards(context.source.sender, crateId, yaml) ?: return@executes 0
                                         val mutation = RewardMutationSupport.setRewardTier(state, crate, rewardId, tierId)
                                         when (mutation.error) {
@@ -225,13 +217,9 @@ object RewardProbabilityCommand {
                                         }
                                         if (!mutation.success) return@executes 0
                                         RewardMutationSupport.writeToYaml(state, yaml)
-                                        val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-                                        if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-                                            return@executes 0
+                                        ProbabilityCommandSupport.save(context.source.sender, loaded) {
+                                            CommandMessages.chat(context.source.sender, MessageKeys.REWARD_TIER_SET, mapOf("reward" to rewardId, "tier" to tierId, "crate" to crateId))
                                         }
-                                        CommandMessages.chat(context.source.sender, MessageKeys.REWARD_TIER_SET, mapOf("reward" to rewardId, "tier" to tierId, "crate" to crateId))
-                                        Command.SINGLE_SUCCESS
                                     },
                             ),
                     ),

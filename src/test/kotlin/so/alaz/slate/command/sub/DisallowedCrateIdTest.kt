@@ -27,6 +27,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.mockCrateWrites
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.editor.CrateManagerGui
@@ -112,7 +113,7 @@ class DisallowedCrateIdTest {
     }
 
     @Test
-    fun `createDefault and clone return DisallowedId for an id that starts with a dot and write no file`() {
+    fun `createDefault and clone return DisallowedId for an id that starts with a dot and write no file`() = runTest {
         crateManager()
 
         assertEquals(CrateAdminOperations.Result.DisallowedId(".gold"), CrateAdminOperations.createDefault(".gold"))
@@ -167,6 +168,7 @@ class DisallowedCrateIdTest {
         every { SlateAPI.configManager() } returns null
         every { SlateAPI.crateManager() } returns manager
         every { SlateAPI.messages() } returns messages
+        mockCrateWrites(manager, tempDir)
         return manager
     }
 }

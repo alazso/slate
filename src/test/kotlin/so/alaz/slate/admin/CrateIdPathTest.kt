@@ -29,6 +29,7 @@ import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.mockCrateWrites
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.editor.CrateManagerGui
@@ -130,7 +131,7 @@ class CrateIdPathTest {
     }
 
     @Test
-    fun `createDefault and clone still accept an id that stays in the crates folder`() {
+    fun `createDefault and clone still accept an id that stays in the crates folder`() = runTest {
         val manager = crateManager()
 
         assertEquals(CrateAdminOperations.Result.Ok("gold+2"), CrateAdminOperations.createDefault("gold+2"))
@@ -146,7 +147,7 @@ class CrateIdPathTest {
      * Asserts that `createDefault` and `clone` from `gold` return [CrateAdminOperations.Result.DisallowedId] for each of
      * [ids], and that no file or folder under the test root is created, changed or removed.
      */
-    private fun assertRefusedEverywhere(vararg ids: String) {
+    private fun assertRefusedEverywhere(vararg ids: String) = runTest {
         val manager = crateManager()
         for (id in ids) {
             val before = snapshot()
@@ -192,6 +193,7 @@ class CrateIdPathTest {
         every { SlateAPI.configManager() } returns null
         every { SlateAPI.crateManager() } returns manager
         every { SlateAPI.messages() } returns messages
+        mockCrateWrites(manager, dataFolder)
         return manager
     }
 }

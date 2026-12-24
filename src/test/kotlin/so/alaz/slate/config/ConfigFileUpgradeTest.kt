@@ -35,13 +35,13 @@ class ConfigFileUpgradeTest {
         val result = manager.load()
 
         assertTrue(result.isValid, result.errors.toString())
-        assertEquals(3, manager.current.configVersion)
+        assertEquals(4, manager.current.configVersion)
         assertArrayEquals(previous, Files.readAllBytes(dataFolder.resolve("config.yml.v1.bak")))
 
         val before = yaml(previous)
         val shipped = yaml(resource("config.yml"))
         val upgraded = yaml(Files.readAllBytes(configFile))
-        assertEquals(3, upgraded.get("config-version"))
+        assertEquals(4, upgraded.get("config-version"))
         assertFalse(upgraded.contains("cluster"), "cluster")
         assertFalse(upgraded.contains("currency.ledger"), "currency.ledger")
         assertFalse(String(Files.readAllBytes(configFile), Charsets.UTF_8).contains("ledger", ignoreCase = true))
@@ -71,7 +71,7 @@ class ConfigFileUpgradeTest {
         val saved = Files.readAllBytes(configFile)
         assertTrue(manager.load().isValid)
         assertArrayEquals(saved, Files.readAllBytes(configFile))
-        assertFalse(Files.exists(dataFolder.resolve("config.yml.v3.bak")))
+        assertFalse(Files.exists(dataFolder.resolve("config.yml.v4.bak")))
         assertEquals(InventoryFull.DROP, manager.current.keys.inventoryFull)
     }
 
@@ -84,7 +84,7 @@ class ConfigFileUpgradeTest {
         val result = manager.load()
 
         assertTrue(result.isValid, result.errors.toString())
-        assertEquals(3, manager.current.configVersion)
+        assertEquals(4, manager.current.configVersion)
         assertArrayEquals(previous, Files.readAllBytes(dataFolder.resolve("config.yml.v2.bak")))
         val before = yaml(previous)
         val shipped = yaml(resource("config.yml"))
@@ -95,6 +95,56 @@ class ConfigFileUpgradeTest {
             assertEquals(before.get(path), upgraded.get(path), path)
         }
         assertEquals(InventoryFull.DROP, manager.current.keys.inventoryFull)
+    }
+
+    @Test
+    fun `a 0_8_0 config yml gains backups crate-versions with its comment and keeps every value`() {
+        val previous = resource("upgrade/0.8.0/config.yml")
+        Files.write(configFile, previous)
+
+        val manager = ConfigManager(plugin())
+        val result = manager.load()
+
+        assertTrue(result.isValid, result.errors.toString())
+        assertEquals(4, manager.current.configVersion)
+        assertArrayEquals(previous, Files.readAllBytes(dataFolder.resolve("config.yml.v3.bak")))
+        val before = yaml(previous)
+        val shipped = yaml(resource("config.yml"))
+        val upgraded = yaml(Files.readAllBytes(configFile))
+        assertEquals(20, upgraded.get("backups.crate-versions"))
+        assertEquals(shipped.getComments("backups.crate-versions"), upgraded.getComments("backups.crate-versions"))
+        for (path in before.getKeys(true).filterNot { before.isConfigurationSection(it) || it == "config-version" }) {
+            assertEquals(before.get(path), upgraded.get(path), path)
+            assertEquals(before.getComments(path), upgraded.getComments(path), path)
+        }
+        assertEquals(BackupsConfig(crateVersions = 20), manager.current.backups)
+    }
+
+    @Test
+    fun `backups crate-versions set in config yml is the number of versions kept`() {
+        val shipped = String(resource("config.yml"), Charsets.UTF_8)
+        Files.writeString(configFile, shipped.replace("crate-versions: 20", "crate-versions: 5"))
+
+        val manager = ConfigManager(plugin())
+        assertTrue(manager.load().isValid)
+
+        assertEquals(5, manager.current.backups.crateVersions)
+    }
+
+    @Test
+    fun `backups crate-versions outside 1 to 1000 or not a whole number stops the load with an error that names it`() {
+        val shipped = String(resource("config.yml"), Charsets.UTF_8)
+        for (value in listOf("0", "1001", "-3", "2.5", "many")) {
+            Files.writeString(configFile, shipped.replace("crate-versions: 20", "crate-versions: $value"))
+
+            val manager = ConfigManager(plugin())
+            val result = manager.load()
+
+            val error = result.errors.single()
+            assertEquals("backups.crate-versions", error.keyPath, value)
+            assertEquals("backups.crate-versions must be a whole number from 1 to 1000", error.message, value)
+            assertEquals(PluginConfig(), manager.current, value)
+        }
     }
 
     @Test
@@ -218,13 +268,13 @@ class ConfigFileUpgradeTest {
 
         assertTrue(manager.load().isValid)
         assertArrayEquals(resource("config.yml"), Files.readAllBytes(configFile))
-        assertEquals(3, manager.current.configVersion)
+        assertEquals(4, manager.current.configVersion)
     }
 
     @Test
     fun `a config yml newer than this build is refused with its version and the supported one and left as it is`() {
         val newer = String(resource("upgrade/0.6.0/config.yml"), Charsets.UTF_8)
-            .replace("config-version: 1", "config-version: 4")
+            .replace("config-version: 1", "config-version: 5")
             .toByteArray(Charsets.UTF_8)
         Files.write(configFile, newer)
 
@@ -233,7 +283,7 @@ class ConfigFileUpgradeTest {
 
         val error = result.errors.single()
         assertEquals(configFile.toFile().path, error.filePath)
-        assertEquals("config.yml is version 4, newer than the version 3 this build knows, so it is not read", error.message)
+        assertEquals("config.yml is version 5, newer than the version 4 this build knows, so it is not read", error.message)
         assertEquals(PluginConfig(), manager.current)
         assertArrayEquals(newer, Files.readAllBytes(configFile))
         Files.list(dataFolder).use { files -> assertEquals(listOf("config.yml"), files.map { it.fileName.toString() }.toList()) }

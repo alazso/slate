@@ -259,9 +259,9 @@ open class CrateManagerGui(
                 GuiSounds.denied(context.player)
                 CommandMessages.raw(context.player, "<red>Crate '{id}' was not found.</red>", mapOf("id" to result.id), withPrefix = true)
             }
-            is CrateAdminOperations.Result.ReloadFailed -> {
+            is CrateAdminOperations.Result.NotWritten -> {
                 GuiSounds.denied(context.player)
-                CommandMessages.raw(context.player, "<red>Reload failed for '{id}': {reason}</red>", mapOf("id" to result.id, "reason" to (result.reason ?: "unknown")), withPrefix = true)
+                ProbabilityCommandSupport.reportWrite(context.player, result.result, result.deletes)
             }
             is CrateAdminOperations.Result.IoFailed -> {
                 GuiSounds.denied(context.player)

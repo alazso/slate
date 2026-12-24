@@ -206,7 +206,7 @@ class RewardEditorGui(
     }
 
     private suspend fun saveDraft(context: GuiClickContext) {
-        val loaded = EditorCrateAccess.loadForEdit(crate.id)
+        val loaded = EditorCrateAccess.edit(crate.id, crate)
         if (loaded == null) {
             GuiSounds.denied(context.player)
             CommandMessages.raw(context.player, "<red>Crate file is missing.</red>", withPrefix = true)
@@ -224,12 +224,8 @@ class RewardEditorGui(
             return
         }
         draft.writeToYaml(loaded.yaml)
-        val result = EditorCrateAccess.saveAndReload(loaded.file, loaded.yaml)
-        if (!result.success) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>{error}</red>", mapOf("error" to (result.message ?: "Save failed.")), withPrefix = true)
-            return
-        }
+        val selected = draft.selectedRewardId
+        if (!EditorCrateAccess.save(context.player, loaded) { RewardEditorGui(it, selected) }) return
         GuiSounds.success(context.player)
         SlateAPI.messages()?.sendActionBar(context.player, MessageKeys.GUI_REWARD_EDITOR_SAVE_OK, mapOf("crate" to crate.id))
         val refreshed = EditorCrateAccess.findCrate(crate.id)

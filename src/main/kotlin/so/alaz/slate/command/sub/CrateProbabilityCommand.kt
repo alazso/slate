@@ -8,9 +8,6 @@ import com.mojang.brigadier.context.CommandContext
 import com.mojang.brigadier.tree.LiteralCommandNode
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
-import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.function.Predicate
 import kotlinx.coroutines.launch
 import org.bukkit.Bukkit
@@ -18,6 +15,7 @@ import org.bukkit.command.CommandSender
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import so.alaz.slate.admin.CrateAdminOperations
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlatePermissions
 import so.alaz.slate.config.ConfigValidator
@@ -139,15 +137,9 @@ object CrateProbabilityCommand {
             .then(
                 Commands.argument("crate", StringArgumentType.word())
                     .executes { context ->
+                        val sender = context.source.sender
                         val crateId = StringArgumentType.getString(context, "crate")
-                        if (refuseDisallowedId(context.source.sender, crateId)) return@executes 0
-                        val existing = ProbabilityCommandSupport.findCrateFile(crateId)
-                        if (existing != null) {
-                            CommandMessages.raw(context.source.sender, "<red>Crate '{crate}' already exists.</red>", mapOf("crate" to crateId))
-                            return@executes 0
-                        }
-                        val cratesDir = cratesDir() ?: return@executes 0
-                        val file = File(cratesDir, "${crateId}.yml")
+                        if (refuseDisallowedId(sender, crateId)) return@executes 0
                         val yaml = YamlConfiguration().apply {
                             set(CrateFileUpgrades.VERSION_KEY, CrateFileUpgrades.CURRENT_VERSION)
                             set("name", crateId)
@@ -159,13 +151,9 @@ object CrateProbabilityCommand {
                             set("prizes.default.weight", 1)
                             set("prizes.default.messages", listOf("<green>You won ${crateId}.</green>"))
                         }
-                        val result = ProbabilityCommandSupport.saveAndReload(file, yaml)
-                        if (!result.success) {
-                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (result.message ?: "Failed to create crate.")))
-                            return@executes 0
+                        admin(sender, { CrateAdminOperations.create(crateId, yaml) }) {
+                            CommandMessages.chat(sender, MessageKeys.CRATE_CREATED, mapOf("crate" to crateId))
                         }
-                        CommandMessages.chat(context.source.sender, MessageKeys.CRATE_CREATED, mapOf("crate" to crateId))
-                        Command.SINGLE_SUCCESS
                     },
             )
             .build()
@@ -179,31 +167,17 @@ object CrateProbabilityCommand {
                     .then(
                         Commands.argument("target", StringArgumentType.word())
                             .executes { context ->
+                                val sender = context.source.sender
                                 val sourceId = StringArgumentType.getString(context, "source")
                                 val targetId = StringArgumentType.getString(context, "target")
-                                if (refuseDisallowedId(context.source.sender, targetId)) return@executes 0
-                                val sourceFile = ProbabilityCommandSupport.findCrateFile(sourceId)
-                                if (sourceFile == null) {
-                                    CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to sourceId))
-                                    return@executes 0
+                                if (refuseDisallowedId(sender, targetId)) return@executes 0
+                                admin(sender, { CrateAdminOperations.clone(sourceId, targetId) }) {
+                                    CommandMessages.chat(
+                                        sender,
+                                        MessageKeys.CRATE_CLONED,
+                                        mapOf("source" to sourceId, "target" to targetId),
+                                    )
                                 }
-                                if (ProbabilityCommandSupport.findCrateFile(targetId) != null) {
-                                    CommandMessages.raw(context.source.sender, "<red>Crate '{target}' already exists.</red>", mapOf("target" to targetId))
-                                    return@executes 0
-                                }
-                                val targetFile = File(sourceFile.parentFile, "${targetId}.yml")
-                                Files.copy(sourceFile.toPath(), targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                                val summary = SlateAPI.crateManager()?.reload()
-                                if (summary?.fileOutcomes?.get(targetFile.path)?.status != so.alaz.slate.crate.ReloadFileStatus.UPDATED) {
-                                    CommandMessages.raw(context.source.sender, "<red>Cloned file but reload failed for '{target}'.</red>", mapOf("target" to targetId))
-                                    return@executes 0
-                                }
-                                CommandMessages.chat(
-                                    context.source.sender,
-                                    MessageKeys.CRATE_CLONED,
-                                    mapOf("source" to sourceId, "target" to targetId),
-                                )
-                                Command.SINGLE_SUCCESS
                             },
                     ),
             )
@@ -218,32 +192,17 @@ object CrateProbabilityCommand {
                     .then(
                         Commands.argument("new", StringArgumentType.word())
                             .executes { context ->
+                                val sender = context.source.sender
                                 val oldId = StringArgumentType.getString(context, "old")
                                 val newId = StringArgumentType.getString(context, "new")
-                                if (refuseDisallowedId(context.source.sender, newId)) return@executes 0
-                                val file = ProbabilityCommandSupport.findCrateFile(oldId)
-                                if (file == null) {
-                                    CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to oldId))
-                                    return@executes 0
+                                if (refuseDisallowedId(sender, newId)) return@executes 0
+                                admin(sender, { CrateAdminOperations.rename(oldId, newId) }) {
+                                    CommandMessages.chat(
+                                        sender,
+                                        MessageKeys.CRATE_RENAMED,
+                                        mapOf("old" to oldId, "new" to newId),
+                                    )
                                 }
-                                if (ProbabilityCommandSupport.findCrateFile(newId) != null) {
-                                    CommandMessages.raw(context.source.sender, "<red>Crate '{target}' already exists.</red>", mapOf("target" to newId))
-                                    return@executes 0
-                                }
-                                val target = File(file.parentFile, "${newId}.yml")
-                                Files.move(file.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                                val summary = SlateAPI.crateManager()?.reload()
-                                val updated = summary?.fileOutcomes?.get(target.path)?.status == so.alaz.slate.crate.ReloadFileStatus.UPDATED
-                                if (!updated) {
-                                    CommandMessages.raw(context.source.sender, "<red>Renamed file but reload failed for '{target}'.</red>", mapOf("target" to newId))
-                                    return@executes 0
-                                }
-                                CommandMessages.chat(
-                                    context.source.sender,
-                                    MessageKeys.CRATE_RENAMED,
-                                    mapOf("old" to oldId, "new" to newId),
-                                )
-                                Command.SINGLE_SUCCESS
                             },
                     ),
             )
@@ -268,19 +227,11 @@ object CrateProbabilityCommand {
                                     CommandMessages.chat(context.source.sender, MessageKeys.CRATE_CONFIRM_REQUIRED)
                                     return@executes 0
                                 }
+                                val sender = context.source.sender
                                 val crateId = StringArgumentType.getString(context, "crate")
-                                val file = ProbabilityCommandSupport.findCrateFile(crateId)
-                                if (file == null) {
-                                    CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to crateId))
-                                    return@executes 0
+                                admin(sender, { CrateAdminOperations.delete(crateId) }) {
+                                    CommandMessages.chat(sender, MessageKeys.CRATE_DELETED, mapOf("crate" to crateId))
                                 }
-                                if (!file.delete()) {
-                                    CommandMessages.raw(context.source.sender, "<red>Failed to delete crate file for '{crate}'.</red>", mapOf("crate" to crateId))
-                                    return@executes 0
-                                }
-                                SlateAPI.crateManager()?.reload()
-                                CommandMessages.chat(context.source.sender, MessageKeys.CRATE_DELETED, mapOf("crate" to crateId))
-                                Command.SINGLE_SUCCESS
                             },
                     ),
             )
@@ -350,24 +301,19 @@ object CrateProbabilityCommand {
                                         } else {
                                             parseYamlValue(rawValue)
                                         }
-                                        val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
-                                        if (loaded == null) {
+                                        val edit = ProbabilityCommandSupport.edit(crate.id)
+                                        if (edit == null) {
                                             CommandMessages.raw(context.source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
                                             return@executes 0
                                         }
-                                        val (file, yaml) = loaded
-                                        yaml.set(path, value)
-                                        val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-                                        if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-                                            return@executes 0
+                                        edit.yaml.set(path, value)
+                                        ProbabilityCommandSupport.save(context.source.sender, edit) {
+                                            CommandMessages.chat(
+                                                context.source.sender,
+                                                MessageKeys.CRATE_PATH_SET,
+                                                mapOf("path" to path, "crate" to crateId),
+                                            )
                                         }
-                                        CommandMessages.chat(
-                                            context.source.sender,
-                                            MessageKeys.CRATE_PATH_SET,
-                                            mapOf("path" to path, "crate" to crateId),
-                                        )
-                                        Command.SINGLE_SUCCESS
                                     },
                             ),
                     ),
@@ -396,24 +342,19 @@ object CrateProbabilityCommand {
                                     CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                     return@executes 0
                                 }
-                                val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
-                                if (loaded == null) {
+                                val edit = ProbabilityCommandSupport.edit(crate.id)
+                                if (edit == null) {
                                     CommandMessages.raw(context.source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
                                     return@executes 0
                                 }
-                                val (file, yaml) = loaded
-                                yaml.set(path, null)
-                                val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-                                if (!reloadResult.success) {
-                                    CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-                                    return@executes 0
+                                edit.yaml.set(path, null)
+                                ProbabilityCommandSupport.save(context.source.sender, edit) {
+                                    CommandMessages.chat(
+                                        context.source.sender,
+                                        MessageKeys.CRATE_PATH_UNSET,
+                                        mapOf("path" to path, "crate" to crateId),
+                                    )
                                 }
-                                CommandMessages.chat(
-                                    context.source.sender,
-                                    MessageKeys.CRATE_PATH_UNSET,
-                                    mapOf("path" to path, "crate" to crateId),
-                                )
-                                Command.SINGLE_SUCCESS
                             },
                     ),
             )
@@ -628,12 +569,12 @@ object CrateProbabilityCommand {
             return 0
         }
         validateRewardInputs(context.source, crate, tier, value)?.let { return it }
-        val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
-        if (loaded == null) {
+        val edit = ProbabilityCommandSupport.edit(crate.id)
+        if (edit == null) {
             CommandMessages.raw(context.source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
             return 0
         }
-        val (file, yaml) = loaded
+        val yaml = edit.yaml
         val items = player.inventory.contents.filterNotNull().filter { !it.type.isAir }
         if (items.isEmpty()) {
             CommandMessages.raw(context.source.sender, "<red>Your inventory is empty.</red>")
@@ -659,17 +600,13 @@ object CrateProbabilityCommand {
         if (added == 0) {
             return 0
         }
-        val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-        if (!reloadResult.success) {
-            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-            return 0
+        return ProbabilityCommandSupport.save(context.source.sender, edit) {
+            CommandMessages.chat(
+                context.source.sender,
+                MessageKeys.CRATE_ADDREWARD_BULK_ADDED,
+                mapOf("count" to added, "crate" to crateId),
+            )
         }
-        CommandMessages.chat(
-            context.source.sender,
-            MessageKeys.CRATE_ADDREWARD_BULK_ADDED,
-            mapOf("count" to added, "crate" to crateId),
-        )
-        return Command.SINGLE_SUCCESS
     }
 
     private fun addRewardFromItemString(
@@ -712,12 +649,12 @@ object CrateProbabilityCommand {
             return 0
         }
         validateRewardInputs(source, crate, tier, value)?.let { return it }
-        val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
-        if (loaded == null) {
+        val edit = ProbabilityCommandSupport.edit(crate.id)
+        if (edit == null) {
             CommandMessages.raw(source.sender, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crateId))
             return 0
         }
-        val (file, yaml) = loaded
+        val yaml = edit.yaml
         val existing = yaml.getConfigurationSection("prizes")?.getKeys(false).orEmpty()
         if (existing.contains(rewardId)) {
             CommandMessages.raw(source.sender, "<red>Reward '{reward}' already exists in '{crate}'.</red>", mapOf("reward" to rewardId, "crate" to crateId))
@@ -734,17 +671,13 @@ object CrateProbabilityCommand {
         if (!applied) {
             return 0
         }
-        val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-        if (!reloadResult.success) {
-            CommandMessages.raw(source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-            return 0
+        return ProbabilityCommandSupport.save(source.sender, edit) {
+            CommandMessages.chat(
+                source.sender,
+                MessageKeys.CRATE_ADDREWARD_ADDED,
+                mapOf("reward" to rewardId, "crate" to crateId),
+            )
         }
-        CommandMessages.chat(
-            source.sender,
-            MessageKeys.CRATE_ADDREWARD_ADDED,
-            mapOf("reward" to rewardId, "crate" to crateId),
-        )
-        return Command.SINGLE_SUCCESS
     }
 
     private fun applyRewardToYaml(
@@ -1010,9 +943,40 @@ object CrateProbabilityCommand {
         else -> value.toString()
     }
 
-    private fun cratesDir(): File? {
-        val plugin = SlateAPI.plugin()
-        if (plugin == null) return null
-        return File(plugin.dataFolder, "crates").apply { mkdirs() }
+    /**
+     * Runs [operation] on the plugin scope and runs [ok] when it gives [CrateAdminOperations.Result.Ok], or tells
+     * [sender] why it did not. Returns [Command.SINGLE_SUCCESS] once the operation is started, or 0 with a message to
+     * [sender] when Slate is not enabled.
+     */
+    private fun admin(
+        sender: CommandSender,
+        operation: suspend () -> CrateAdminOperations.Result,
+        ok: () -> Unit,
+    ): Int {
+        val scope = SlateAPI.pluginScope()
+        if (scope == null) {
+            CommandMessages.notInitialized(sender)
+            return 0
+        }
+        scope.launch {
+            when (val result = operation()) {
+                is CrateAdminOperations.Result.Ok -> ok()
+                is CrateAdminOperations.Result.AlreadyExists ->
+                    CommandMessages.raw(sender, "<red>Crate '{crate}' already exists.</red>", mapOf("crate" to result.id))
+                is CrateAdminOperations.Result.DisallowedId ->
+                    CommandMessages.raw(sender, ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE, mapOf("crate" to result.id))
+                is CrateAdminOperations.Result.Missing ->
+                    CommandMessages.chat(sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to result.id))
+                is CrateAdminOperations.Result.NotWritten ->
+                    ProbabilityCommandSupport.reportWrite(sender, result.result, result.deletes)
+                is CrateAdminOperations.Result.IoFailed ->
+                    CommandMessages.raw(
+                        sender,
+                        "<red>{error}</red>",
+                        mapOf("error" to (result.cause.message ?: result.cause.javaClass.simpleName)),
+                    )
+            }
+        }
+        return Command.SINGLE_SUCCESS
     }
 }

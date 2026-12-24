@@ -155,7 +155,7 @@ class DisplayEditorGui(
         EditorPromptSupport.prompt(context, prompt)
 
     private suspend fun saveDraft(context: GuiClickContext) {
-        val loaded = EditorCrateAccess.loadForEdit(crate.id)
+        val loaded = EditorCrateAccess.edit(crate.id, crate)
         if (loaded == null) {
             CommandMessages.raw(context.player, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crate.id), withPrefix = true)
             return
@@ -171,12 +171,7 @@ class DisplayEditorGui(
         }
 
         draft.writeToYaml(loaded.yaml)
-        val result = EditorCrateAccess.saveAndReload(loaded.file, loaded.yaml)
-        if (!result.success) {
-            CommandMessages.raw(context.player, "<red>{error}</red>", mapOf("error" to (result.message ?: "Failed to save display changes.")), withPrefix = true)
-            return
-        }
-        so.alaz.slate.api.SlateAPI.displayService()?.reloadDisplays()
+        if (!EditorCrateAccess.save(context.player, loaded) { DisplayEditorGui(it) }) return
         val refreshed = EditorCrateAccess.findCrate(crate.id)
         if (refreshed != null) {
             EditorNavigationSupport.openGui(context, DisplayEditorGui(refreshed))

@@ -1,14 +1,21 @@
 package so.alaz.slate.command.sub
 
+import com.mojang.brigadier.Command
 import com.mojang.brigadier.StringReader
 import java.io.File
 import java.nio.file.Files
 import java.time.Instant
+import kotlinx.coroutines.launch
+import org.bukkit.command.CommandSender
 import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.crate.CrateDefinition
+import so.alaz.slate.crate.CrateEdit
 import so.alaz.slate.crate.CrateState
+import so.alaz.slate.crate.CrateWriter
 import so.alaz.slate.crate.ReloadFileStatus
+import so.alaz.slate.crate.ReloadSummary
+import so.alaz.slate.message.MessageKeys
 
 internal object ProbabilityCommandSupport {
     private const val CRATE_FILE_SUFFIX = ".yml"
@@ -16,11 +23,6 @@ internal object ProbabilityCommandSupport {
     /** The refusal of a crate id that [isAllowedCrateId] rejects, a MiniMessage template with the id as `{crate}`. */
     const val DISALLOWED_CRATE_ID_MESSAGE =
         "<red>'{crate}' can't be a crate id: Slate skips crate files whose names start with a dot.</red>"
-
-    data class SaveReloadResult(
-        val success: Boolean,
-        val message: String? = null,
-    )
 
     data class MutabilityDecision(
         val allowed: Boolean,
@@ -72,17 +74,82 @@ internal object ProbabilityCommandSupport {
         return file to YamlConfiguration.loadConfiguration(file)
     }
 
-    fun saveAndReload(file: File, yaml: YamlConfiguration): SaveReloadResult {
-        yaml.save(file)
-        val summary = SlateAPI.crateManager()?.reload() ?: return SaveReloadResult(false, "Crate manager unavailable during reload.")
-        val outcome = summary.fileOutcomes[file.path]
-        return when (outcome?.status) {
-            ReloadFileStatus.UPDATED -> SaveReloadResult(true)
-            ReloadFileStatus.RETAINED_LAST_GOOD -> SaveReloadResult(false, "Reload retained the previous crate config. Changes were invalid.")
-            ReloadFileStatus.FAILED -> SaveReloadResult(false, "Reload failed for this crate file.")
-            ReloadFileStatus.REMOVED -> SaveReloadResult(false, "Crate file was removed during reload.")
-            null -> SaveReloadResult(false, "Reload did not report an outcome for the edited crate file.")
+    /**
+     * An edit of the crate [crateId] in effect, from the bytes it was loaded from, as [so.alaz.slate.crate.CrateManager.edit]
+     * gives it, or null when Slate is not enabled or no such crate is in effect.
+     */
+    fun edit(crateId: String): CrateEdit? = SlateAPI.crateManager()?.edit(crateId)
+
+    /**
+     * Runs [write] with the crate writer on the plugin scope, then runs [saved] when the write put its file in effect,
+     * or, for a write that [deletes] the file, took it out of effect. Any other outcome is told to [sender] through
+     * [reportWrite]. Returns [Command.SINGLE_SUCCESS] once the write is started, or 0 with a message to [sender] when
+     * Slate is not enabled.
+     */
+    fun write(
+        sender: CommandSender,
+        deletes: Boolean = false,
+        write: suspend (CrateWriter) -> CrateWriter.Result,
+        saved: (CrateWriter.Result.Saved) -> Unit,
+    ): Int {
+        val writer = SlateAPI.crateWriter()
+        val scope = SlateAPI.pluginScope()
+        if (writer == null || scope == null) {
+            CommandMessages.notInitialized(sender)
+            return 0
         }
+        scope.launch {
+            val result = write(writer)
+            if (reportWrite(sender, result, deletes)) saved(result as CrateWriter.Result.Saved)
+        }
+        return Command.SINGLE_SUCCESS
+    }
+
+    /** [write] of the text of [edit] to its file, against the revision it started from. */
+    fun save(sender: CommandSender, edit: CrateEdit, saved: (CrateWriter.Result.Saved) -> Unit): Int =
+        write(sender, write = { it.save(edit) }, saved = saved)
+
+    /**
+     * Whether [result] put its file in effect, or, when [deletes], took it out of effect. When it did not, tells
+     * [sender] why.
+     */
+    fun reportWrite(sender: CommandSender, result: CrateWriter.Result, deletes: Boolean = false): Boolean {
+        val file = displayName(result.file)
+        when (result) {
+            is CrateWriter.Result.Saved -> return reportReload(sender, result.file, result.summary, deletes)
+            is CrateWriter.Result.Invalid ->
+                CommandMessages.chat(sender, MessageKeys.CRATE_WRITE_INVALID, mapOf("file" to file, "reason" to result.reason))
+            is CrateWriter.Result.Conflict ->
+                CommandMessages.chat(sender, MessageKeys.CRATE_WRITE_CONFLICT, mapOf("file" to file))
+            is CrateWriter.Result.Failed ->
+                CommandMessages.chat(sender, MessageKeys.CRATE_WRITE_FAILED, mapOf("file" to file, "reason" to result.reason))
+        }
+        return false
+    }
+
+    /**
+     * Whether [summary] put [file] in effect, or, when [deletes], took it out of effect. When it did not, tells
+     * [sender] why.
+     */
+    fun reportReload(sender: CommandSender, file: File, summary: ReloadSummary, deletes: Boolean = false): Boolean {
+        val outcome = summary.fileOutcomes[file.path]
+        val expected = if (deletes) ReloadFileStatus.REMOVED else ReloadFileStatus.UPDATED
+        if (outcome?.status == expected) return true
+        val reason = outcome?.details ?: outcome?.status?.name?.lowercase() ?: "the reload did not read it"
+        CommandMessages.chat(
+            sender,
+            MessageKeys.CRATE_WRITE_NOT_LOADED,
+            mapOf("file" to displayName(file), "reason" to reason),
+        )
+        return false
+    }
+
+    /** The path of [file] from the data folder, with `/` between the parts, such as `crates/gold.yml`. */
+    fun displayName(file: File): String {
+        val dataFolder = SlateAPI.plugin()?.dataFolder ?: return file.name
+        val root = dataFolder.toPath().toAbsolutePath().normalize()
+        val path = file.toPath().toAbsolutePath().normalize()
+        return if (path.startsWith(root)) root.relativize(path).joinToString("/") else file.name
     }
 
     fun requireCrate(crateId: String): CrateDefinition? =

@@ -67,16 +67,18 @@ Aggregate access accepted by this namespace:
 | `/sla crate simulate <crate> <rolls>` | `slate.crate.simulate` | Async simulation; capped to 250,000 rolls. |
 | `/sla crate list` | `slate.crate.list` | Lists loaded crates for admins. |
 | `/sla crate info <crate>` | `slate.crate.info` | Shows crate mode/structure and reward counts. |
-| `/sla crate create <crate>` | `slate.crate.create` | Creates a minimal valid crate file and reloads. |
-| `/sla crate clone <source> <target>` | `slate.crate.clone` | Clones a crate file under a new id. |
-| `/sla crate rename <old> <new>` | `slate.crate.rename` | Renames the crate file and reloads runtime crates. |
-| `/sla crate delete <crate> --confirm` | `slate.crate.delete` | Deletes a crate file; `remove` alias also available. |
+| `/sla crate create <crate>` | `slate.crate.create` | Creates a minimal valid crate file and loads it. |
+| `/sla crate clone <source> <target>` | `slate.crate.clone` | Writes the text of a crate file as a new crate file under a new id, beside it, and loads it. Refused when the text does not load. |
+| `/sla crate rename <old> <new>` | `slate.crate.rename` | Writes the crate file under the new id, deletes the old file once it is kept in `backups/crates`, and reloads both files. |
+| `/sla crate delete <crate> --confirm` | `slate.crate.delete` | Deletes a crate file once it is kept in `backups/crates`; `remove` alias also available. |
 | `/sla crate get <crate> <path>` | `slate.crate.get` | Reads a YAML field by path from crate file. |
-| `/sla crate set <crate> <path> <value>` | `slate.crate.set` | Writes a YAML field by path and reloads. |
-| `/sla crate unset <crate> <path>` | `slate.crate.unset` | Removes a YAML field by path and reloads. |
+| `/sla crate set <crate> <path> <value>` | `slate.crate.set` | Writes a YAML field by path and reloads the crate. Refused when the crate would not load, or when its file changed on disk since Slate loaded it. |
+| `/sla crate unset <crate> <path>` | `slate.crate.unset` | Removes a YAML field by path and reloads the crate, refused as `set` is. |
 | `/sla crate addreward <crate> hand <reward> ...` | `slate.crate.addreward` | Adds current held item as a reward using serialized item data. |
 | `/sla crate addreward <crate> inventory <prefix> ...` | `slate.crate.addreward` | Adds each non-empty inventory slot as separate rewards. |
 | `/sla crate addreward <crate> item <reward> <minecraft-item>` | `slate.crate.addreward` | Parses item strings (including component syntax) into rewards. |
+
+Every command that writes a crate file (`create`, `clone`, `rename`, `delete`, `set`, `unset`, `addreward`, and the reward and tier commands below) writes it off the server threads and replies once the write is done. The new text must load as a crate, or the file is left as it was and the reply tells why. `set`, `unset`, `addreward` and the reward and tier commands start from the crate file as Slate last loaded it, and write nothing when the file changed on disk since: run `/sla reload` and the command again. The file as it was is kept in `plugins/Slate/backups/crates`, the newest `backups.crate-versions` versions of each file. The editor writes crate files the same way, and when a file changed on disk after its edit started, it offers to reload the file from disk or to overwrite it.
 
 ### Probability: Reward Commands
 

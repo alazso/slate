@@ -1,7 +1,9 @@
 package so.alaz.slate
 
 import java.time.Instant
+import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
@@ -17,6 +19,7 @@ import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.anchor.AnchorService
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.CrateWriter
 import so.alaz.slate.crate.WorldGuardRegionAccessService
 import so.alaz.slate.display.DisplayFactory
 import so.alaz.slate.display.DisplayService
@@ -77,6 +80,8 @@ class SlatePlugin : JavaPlugin() {
     lateinit var configManager: ConfigManager
         private set
     lateinit var crateManager: CrateManager
+        private set
+    lateinit var crateWriter: CrateWriter
         private set
     lateinit var crateEligibilityService: CrateEligibilityService
         private set
@@ -229,7 +234,13 @@ class SlatePlugin : JavaPlugin() {
             placeholders = placeholderHook::status,
             customItems = SlateCustomItems::statuses,
         )
-        crateManager = CrateManager(this, ConfigValidator(), amountUnits) { configManager.current }
+        val crateCopies = Dispatchers.IO.limitedParallelism(1)
+        crateManager = CrateManager(
+            this,
+            ConfigValidator(),
+            amountUnits,
+            Executor { copy -> pluginScope.launch(crateCopies) { copy.run() } },
+        ) { configManager.current }
         crateEligibilityService = CrateEligibilityService(regionAccess)
         keyService = KeyServiceImpl(crateManager, storageService, scheduler)
         val prizeEngine = PrizeEngineImpl()
@@ -276,6 +287,16 @@ class SlatePlugin : JavaPlugin() {
         )
         displayService.cleanupAllStaleDisplays()
         displayService.reloadDisplays()
+        crateWriter = CrateWriter(
+            crates = crateManager,
+            versionsFolder = dataFolder.toPath().resolve(CrateManager.VERSIONS_FOLDER),
+            versionsKept = { configManager.current.backups.crateVersions },
+            io = Dispatchers.IO,
+            itemThread = globalDispatcher,
+        ) {
+            clearPlaceholderCache()
+            displayService.reloadDisplays()
+        }
         guiService = GuiService(this, scheduler, scheduler, pluginScope) { configManager.current }
         guiService.register()
         server.pluginManager.registerEvents(
@@ -312,6 +333,7 @@ class SlatePlugin : JavaPlugin() {
             this,
             configManager,
             crateManager,
+            crateWriter,
             crateEligibilityService,
             AuditedKeyService(keyService, storageService, identity.serverId),
             openService,

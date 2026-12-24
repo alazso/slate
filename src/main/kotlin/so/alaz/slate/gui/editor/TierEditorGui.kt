@@ -319,7 +319,7 @@ class TierEditorGui(
             )
             return
         }
-        val loaded = EditorCrateAccess.loadForEdit(crate.id)
+        val loaded = EditorCrateAccess.edit(crate.id, crate)
         if (loaded == null) {
             CommandMessages.raw(context.player, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crate.id), withPrefix = true)
             return
@@ -335,16 +335,7 @@ class TierEditorGui(
         }
 
         draft.writeToYaml(loaded.yaml)
-        val result = EditorCrateAccess.saveAndReload(loaded.file, loaded.yaml)
-        if (!result.success) {
-            CommandMessages.raw(
-                context.player,
-                "<red>{error}</red>",
-                mapOf("error" to (result.message ?: "Failed to save tier changes.")),
-                withPrefix = true,
-            )
-            return
-        }
+        if (!EditorCrateAccess.save(context.player, loaded) { TierEditorGui(it) }) return
         val refreshed = EditorCrateAccess.findCrate(crate.id)
         if (refreshed != null) {
             EditorNavigationSupport.openGui(context, TierEditorGui(refreshed))

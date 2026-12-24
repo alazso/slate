@@ -145,11 +145,14 @@ object CrateFileUpgrades {
         } catch (_: InvalidConfigurationException) {
             return 0
         }
-        return when (val raw = yaml.get(VERSION_KEY)) {
-            is Number -> raw.toInt()
-            is String -> raw.trim().takeIf { VERSION_TEXT.matches(it) }?.toInt() ?: 0
-            else -> 0
-        }
+        return version(yaml.get(VERSION_KEY))
+    }
+
+    /** The layout version [raw], the [VERSION_KEY] of a crate file, as [YamlFolder] reads it: 0 when it is not usable. */
+    internal fun version(raw: Any?): Int = when (raw) {
+        is Number -> raw.toInt()
+        is String -> raw.trim().takeIf { VERSION_TEXT.matches(it) }?.toInt() ?: 0
+        else -> 0
     }
 
     /** Whether [raw], the [VERSION_KEY] of a file, is a usable layout version of 0. */

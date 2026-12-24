@@ -142,7 +142,7 @@ class KeyEditorGui(
     }
 
     private suspend fun saveDraft(context: GuiClickContext) {
-        val loaded = EditorCrateAccess.loadForEdit(crate.id)
+        val loaded = EditorCrateAccess.edit(crate.id, crate)
         if (loaded == null) {
             CommandMessages.raw(context.player, "<red>Crate file for '{crate}' is missing.</red>", mapOf("crate" to crate.id), withPrefix = true)
             return
@@ -158,16 +158,7 @@ class KeyEditorGui(
         }
 
         draft.writeToYaml(loaded.yaml)
-        val result = EditorCrateAccess.saveAndReload(loaded.file, loaded.yaml)
-        if (!result.success) {
-            CommandMessages.raw(
-                context.player,
-                "<red>{error}</red>",
-                mapOf("error" to (result.message ?: "Failed to save key changes.")),
-                withPrefix = true,
-            )
-            return
-        }
+        if (!EditorCrateAccess.save(context.player, loaded) { KeyEditorGui(it) }) return
         val refreshed = EditorCrateAccess.findCrate(crate.id)
         if (refreshed != null) {
             dirty = false

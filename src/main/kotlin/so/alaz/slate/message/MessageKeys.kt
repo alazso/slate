@@ -193,6 +193,10 @@ object MessageKeys {
     const val CRATE_PATH_UNSET = "messages.chat.crate.path_unset"
     const val CRATE_ADDREWARD_ADDED = "messages.chat.crate.addreward_added"
     const val CRATE_ADDREWARD_BULK_ADDED = "messages.chat.crate.addreward_bulk_added"
+    const val CRATE_WRITE_INVALID = "messages.chat.crate.write_invalid"
+    const val CRATE_WRITE_CONFLICT = "messages.chat.crate.write_conflict"
+    const val CRATE_WRITE_FAILED = "messages.chat.crate.write_failed"
+    const val CRATE_WRITE_NOT_LOADED = "messages.chat.crate.write_not_loaded"
 
     const val REWARD_WEIGHT_ONLY = "messages.chat.reward.weight_only"
     const val REWARD_CHANCE_ONLY = "messages.chat.reward.chance_only"
@@ -499,6 +503,16 @@ object MessageKeys {
     const val GUI_EDITOR_REWARD_LORE = "messages.gui.editor.reward.lore"
     const val GUI_EDITOR_SAVE_OK = "messages.gui.editor.save_ok"
     const val GUI_EDITOR_DISCARD_OK = "messages.gui.editor.discard_ok"
+    const val GUI_EDITOR_CONFLICT_TITLE = "messages.gui.editor.conflict.title"
+    const val GUI_EDITOR_CONFLICT_INFO_NAME = "messages.gui.editor.conflict.info.name"
+    const val GUI_EDITOR_CONFLICT_INFO_LORE = "messages.gui.editor.conflict.info.lore"
+    const val GUI_EDITOR_CONFLICT_RELOAD_NAME = "messages.gui.editor.conflict.reload.name"
+    const val GUI_EDITOR_CONFLICT_RELOAD_LORE = "messages.gui.editor.conflict.reload.lore"
+    const val GUI_EDITOR_CONFLICT_OVERWRITE_NAME = "messages.gui.editor.conflict.overwrite.name"
+    const val GUI_EDITOR_CONFLICT_OVERWRITE_LORE = "messages.gui.editor.conflict.overwrite.lore"
+    const val GUI_EDITOR_CONFLICT_RELOADED = "messages.gui.editor.conflict.reloaded"
+    const val GUI_EDITOR_CONFLICT_OVERWRITTEN = "messages.gui.editor.conflict.overwritten"
+    const val GUI_EDITOR_CONFLICT_RELOAD_FAILED = "messages.gui.editor.conflict.reload_failed"
 
     // ---- GUI: key editor -------------------------------------------------------------------
     const val GUI_KEY_EDITOR_PROVIDER_LORE = "messages.gui.key_editor.provider.lore"

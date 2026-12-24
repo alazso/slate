@@ -10,6 +10,7 @@ import io.papermc.paper.command.brigadier.CommandSourceStack
 import java.math.BigDecimal
 import java.nio.file.Files
 import java.util.logging.Logger
+import kotlinx.coroutines.runBlocking
 import org.bukkit.command.CommandSender
 import org.bukkit.configuration.file.YamlConfiguration
 import org.junit.jupiter.api.AfterEach
@@ -331,8 +332,9 @@ class CrateFileUpgradeTest {
             every { SlateAPI.configManager() } returns null
             every { SlateAPI.crateManager() } returns manager
             every { SlateAPI.messages() } returns mockk<SlateMessages>(relaxed = true)
+            mockCrateWrites(manager, tempDir)
 
-            assertEquals(CrateAdminOperations.Result.Ok("beta"), CrateAdminOperations.createDefault("beta"))
+            assertEquals(CrateAdminOperations.Result.Ok("beta"), runBlocking { CrateAdminOperations.createDefault("beta") })
             val dispatcher = CommandDispatcher<CommandSourceStack>()
             dispatcher.root.addChild(CrateProbabilityCommand.node())
             assertEquals(1, dispatcher.execute("crate create gamma", source))

@@ -286,6 +286,10 @@ messages:
       path_unset: "<green>Unset {path} on '{crate}'.</green>"
       addreward_added: "<green>Added reward '{reward}' to '{crate}'.</green>"
       addreward_bulk_added: "<green>Added {count} rewards to '{crate}' from inventory.</green>"
+      write_invalid: "<red>{file} was not changed:</red> <gray>{reason}</gray>"
+      write_conflict: "<red>{file} changed on disk since Slate loaded it, so it was not changed.</red> <gray>Run /slate reload to load the file, then try again.</gray>"
+      write_failed: "<red>Slate could not write {file}:</red> <gray>{reason}</gray>"
+      write_not_loaded: "<yellow>{file} was written, but it did not load:</yellow> <gray>{reason}</gray>"
 
     reward:
       weight_only: "<red>You can only change reward weight in weighted mode.</red>"
@@ -654,6 +658,20 @@ messages:
       no_changes: "<gray>Nothing to save.</gray>"
       save_ok: "<green>Saved & reloaded {crate}.</green>"
       discard_ok: "<gray>Discarded edits for {crate}.</gray>"
+      conflict:
+        title: "<red>{crate} changed on disk</red>"
+        info:
+          name: "<gold>{file} changed on disk</gold>"
+          lore: "<gray>The file was changed outside Slate after this edit started,</gray>\n<gray>so your change was not saved.</gray>"
+        reload:
+          name: "<green>Reload from disk</green>"
+          lore: "<gray>Load the file as it is on disk</gray>\n<gray>and drop your change.</gray>"
+        overwrite:
+          name: "<red>Overwrite</red>"
+          lore: "<gray>Write your change over the file on disk.</gray>\n<gray>The file as it is on disk is kept in backups/crates.</gray>"
+        reloaded: "<green>Loaded {crate} from disk.</green>"
+        overwritten: "<green>Wrote your change over {file}.</green>"
+        reload_failed: "<red>{file} did not load:</red> <gray>{reason}</gray>"
       header:
         name: "<gold>{name}</gold> <dark_gray>({id})</dark_gray>"
         lore: "<gray>State:</gray> <yellow>{state}</yellow>\n<gray>Tiers:</gray> <yellow>{tiers}</yellow>\n<gray>Rewards:</gray> <yellow>{rewards}</yellow>\n<gray>Costs:</gray> <yellow>{costs}</yellow>"

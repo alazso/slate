@@ -81,6 +81,9 @@ class ConfigManager(
             keys = KeysConfig(
                 inventoryFull = InventoryFull.parse(yaml.getString("keys.inventory-full")) ?: InventoryFull.DROP,
             ),
+            backups = BackupsConfig(
+                crateVersions = yaml.getInt("backups.crate-versions", BackupsConfig.DEFAULT_CRATE_VERSIONS),
+            ),
             metricsEnabled = yaml.getBoolean("metrics.enabled", true),
         )
     }

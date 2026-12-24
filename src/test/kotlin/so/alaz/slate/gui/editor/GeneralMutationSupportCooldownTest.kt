@@ -30,6 +30,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.mockCrateWrites
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.message.SlateMessages
@@ -121,6 +122,7 @@ class GeneralMutationSupportCooldownTest {
         every { SlateAPI.configManager() } returns null
         every { SlateAPI.crateManager() } returns manager
         every { SlateAPI.messages() } returns messages
+        mockCrateWrites(manager, tempDir)
         coEvery { EditorPromptSupport.prompt(any(), any()) } returns input
         every { GuiSounds.success(any()) } returns Unit
         every { GuiSounds.denied(any()) } returns Unit

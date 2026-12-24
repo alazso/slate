@@ -87,12 +87,12 @@ object TierProbabilityCommand {
                                 if (mutability.warning != null) {
                                     CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                 }
-                                val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
+                                val loaded = ProbabilityCommandSupport.edit(crate.id)
                                 if (loaded == null) {
                                     CommandMessages.chat(context.source.sender, MessageKeys.CRATE_VALIDATE_ERRORS, mapOf("crate" to crateId, "count" to 1))
                                     return@executes 0
                                 }
-                                val (file, yaml) = loaded
+                                val yaml = loaded.yaml
                                 val state = TierMutationSupport.fromYaml(yaml)
                                 val mutation = TierMutationSupport.createTier(state, tierId, displayName = tierId, weight = 1)
                                 if (!mutation.success) {
@@ -100,13 +100,9 @@ object TierProbabilityCommand {
                                     return@executes 0
                                 }
                                 TierMutationSupport.writeToYaml(state, yaml)
-                                val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-                                if (!reloadResult.success) {
-                                    CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-                                    return@executes 0
+                                ProbabilityCommandSupport.save(context.source.sender, loaded) {
+                                    CommandMessages.chat(context.source.sender, MessageKeys.TIER_CREATED, mapOf("tier" to tierId, "crate" to crateId))
                                 }
-                                CommandMessages.chat(context.source.sender, MessageKeys.TIER_CREATED, mapOf("tier" to tierId, "crate" to crateId))
-                                Command.SINGLE_SUCCESS
                             },
                     ),
             )
@@ -136,12 +132,12 @@ object TierProbabilityCommand {
                                 if (mutability.warning != null) {
                                     CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                 }
-                                val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
+                                val loaded = ProbabilityCommandSupport.edit(crate.id)
                                 if (loaded == null) {
                                     CommandMessages.chat(context.source.sender, MessageKeys.CRATE_VALIDATE_ERRORS, mapOf("crate" to crateId, "count" to 1))
                                     return@executes 0
                                 }
-                                val (file, yaml) = loaded
+                                val yaml = loaded.yaml
                                 val state = TierMutationSupport.fromYaml(yaml)
                                 val mutation = TierMutationSupport.deleteTier(state, tierId)
                                 if (!mutation.success) {
@@ -153,13 +149,9 @@ object TierProbabilityCommand {
                                     return@executes 0
                                 }
                                 TierMutationSupport.writeToYaml(state, yaml)
-                                val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-                                if (!reloadResult.success) {
-                                    CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-                                    return@executes 0
+                                ProbabilityCommandSupport.save(context.source.sender, loaded) {
+                                    CommandMessages.chat(context.source.sender, MessageKeys.TIER_DELETED, mapOf("tier" to tierId, "crate" to crateId))
                                 }
-                                CommandMessages.chat(context.source.sender, MessageKeys.TIER_DELETED, mapOf("tier" to tierId, "crate" to crateId))
-                                Command.SINGLE_SUCCESS
                             },
                     ),
             )
@@ -192,12 +184,12 @@ object TierProbabilityCommand {
                                         if (mutability.warning != null) {
                                             CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                         }
-                                        val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
+                                        val loaded = ProbabilityCommandSupport.edit(crate.id)
                                         if (loaded == null) {
                                             CommandMessages.chat(context.source.sender, MessageKeys.CRATE_VALIDATE_ERRORS, mapOf("crate" to crateId, "count" to 1))
                                             return@executes 0
                                         }
-                                        val (file, yaml) = loaded
+                                        val yaml = loaded.yaml
                                         val state = TierMutationSupport.fromYaml(yaml)
                                         val mutation = TierMutationSupport.renameTier(state, oldTier, newTier)
                                         when (mutation.error) {
@@ -213,13 +205,9 @@ object TierProbabilityCommand {
                                         }
                                         if (!mutation.success) return@executes 0
                                         TierMutationSupport.writeToYaml(state, yaml)
-                                        val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-                                        if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-                                            return@executes 0
+                                        ProbabilityCommandSupport.save(context.source.sender, loaded) {
+                                            CommandMessages.chat(context.source.sender, MessageKeys.TIER_RENAMED, mapOf("oldTier" to oldTier, "newTier" to newTier, "crate" to crateId))
                                         }
-                                        CommandMessages.chat(context.source.sender, MessageKeys.TIER_RENAMED, mapOf("oldTier" to oldTier, "newTier" to newTier, "crate" to crateId))
-                                        Command.SINGLE_SUCCESS
                                     },
                             ),
                     ),
@@ -253,12 +241,12 @@ object TierProbabilityCommand {
                                         if (mutability.warning != null) {
                                             CommandMessages.raw(context.source.sender, "<yellow>{warning}</yellow>", mapOf("warning" to mutability.warning))
                                         }
-                                        val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
+                                        val loaded = ProbabilityCommandSupport.edit(crate.id)
                                         if (loaded == null) {
                                             CommandMessages.chat(context.source.sender, MessageKeys.CRATE_VALIDATE_ERRORS, mapOf("crate" to crateId, "count" to 1))
                                             return@executes 0
                                         }
-                                        val (file, yaml) = loaded
+                                        val yaml = loaded.yaml
                                         val state = TierMutationSupport.fromYaml(yaml)
                                         val mutation = TierMutationSupport.setTierWeight(state, tierId, weight)
                                         if (mutation.error == TierMutationSupport.Error.UNKNOWN_TIER) {
@@ -269,13 +257,9 @@ object TierProbabilityCommand {
                                             return@executes 0
                                         }
                                         TierMutationSupport.writeToYaml(state, yaml)
-                                        val reloadResult = ProbabilityCommandSupport.saveAndReload(file, yaml)
-                                        if (!reloadResult.success) {
-                                            CommandMessages.raw(context.source.sender, "<red>{error}</red>", mapOf("error" to (reloadResult.message ?: "Reload failed.")))
-                                            return@executes 0
+                                        ProbabilityCommandSupport.save(context.source.sender, loaded) {
+                                            CommandMessages.chat(context.source.sender, MessageKeys.TIER_WEIGHT_SET, mapOf("tier" to tierId, "weight" to weight, "crate" to crateId))
                                         }
-                                        CommandMessages.chat(context.source.sender, MessageKeys.TIER_WEIGHT_SET, mapOf("tier" to tierId, "weight" to weight, "crate" to crateId))
-                                        Command.SINGLE_SUCCESS
                                     },
                             ),
                     ),

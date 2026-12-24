@@ -1,4 +1,4 @@
-config-version: 3
+config-version: 4
 debug: false
 language: en
 broadcastPrefix: "<gold>[Slate]</gold> "
@@ -69,6 +69,14 @@ currency:
     # with Vault, such as EssentialsX. Amounts in crate files are written in that economy's money,
     # such as 12.50, and shown as the economy formats them. Slate reads this when the server starts.
     enabled: true
+
+backups:
+  # How many earlier versions of each crate file Slate keeps in backups/crates, 1 to 1000. Each
+  # time the editor or a command writes a crate file, the file as it was is kept there, and the
+  # oldest versions beyond this number are deleted. backups/crates/last-good holds the last
+  # version of each crate file that loaded, which Slate loads at startup in place of a crate file
+  # that does not load.
+  crate-versions: 20
 
 metrics:
   # Whether Slate sends anonymous usage statistics and the errors it catches to FastStats

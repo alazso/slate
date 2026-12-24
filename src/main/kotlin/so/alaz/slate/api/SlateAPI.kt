@@ -9,6 +9,7 @@ import so.alaz.slate.crate.anchor.AnchorService
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.CrateWriter
 import so.alaz.slate.display.DisplayService
 import so.alaz.slate.gui.GuiService
 import so.alaz.slate.key.KeyService
@@ -24,6 +25,7 @@ object SlateAPI {
     private var plugin: SlatePlugin? = null
     private var configManager: ConfigManager? = null
     private var crateManager: CrateManager? = null
+    private var crateWriter: CrateWriter? = null
     private var crateEligibilityService: CrateEligibilityService? = null
     private var keyService: KeyService? = null
     private var openService: OpenService? = null
@@ -41,6 +43,7 @@ object SlateAPI {
         plugin: SlatePlugin,
         configManager: ConfigManager,
         crateManager: CrateManager,
+        crateWriter: CrateWriter,
         crateEligibilityService: CrateEligibilityService,
         keyService: KeyService,
         openService: OpenService,
@@ -57,6 +60,7 @@ object SlateAPI {
         this.plugin = plugin
         this.configManager = configManager
         this.crateManager = crateManager
+        this.crateWriter = crateWriter
         this.crateEligibilityService = crateEligibilityService
         this.keyService = keyService
         this.openService = openService
@@ -77,6 +81,9 @@ object SlateAPI {
 
     fun configManager(): ConfigManager? = configManager
     fun crateManager(): CrateManager? = crateManager
+
+    /** The writer every change Slate makes to a crate file goes through. */
+    fun crateWriter(): CrateWriter? = crateWriter
     fun crateEligibilityService(): CrateEligibilityService? = crateEligibilityService
     fun keyService(): KeyService? = keyService
     fun openService(): OpenService? = openService

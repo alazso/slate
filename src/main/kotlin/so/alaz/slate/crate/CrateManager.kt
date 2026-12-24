@@ -2,8 +2,14 @@ package so.alaz.slate.crate
 
 import java.io.File
 import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.toKotlinDuration
 import org.bukkit.Material
@@ -27,8 +33,10 @@ import so.alaz.slate.probability.SelectionDefinition
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.config.AtomicWriter
 import so.alaz.taffy.config.ConfigLoadException
 import so.alaz.taffy.config.ConfigProblem
+import so.alaz.taffy.config.StrictYaml
 import so.alaz.taffy.config.YamlFolder
 import so.alaz.taffy.hooks.CustomItemPlugin
 import so.alaz.taffy.hooks.CustomItems
@@ -40,30 +48,47 @@ private const val CRATE_FILE_SUFFIX = ".yml"
  * The crates of the crates folder. Each load converts the currency amounts of a crate file older than
  * [CrateFileUpgrades.CURRENT_VERSION] as [amountUnits] says, and then lets [amountUnits] end the conversion through
  * [CrateAmountUnits.finishWhenDone].
+ *
+ * The crates in effect are replaced in one step, so a reader on any thread sees the crates before a reload or after
+ * it, never a part of them. Each crate file that loads is kept as `backups/crates/last-good/<id>.yml` when its bytes
+ * differ from that copy. [copies] runs those writes, which block on file I/O, and must run them one at a time in the
+ * order it is given them.
  */
 class CrateManager(
     private val plugin: JavaPlugin,
     private val validator: ConfigValidator,
     private val amountUnits: CrateAmountUnits = CrateAmountUnits.none(),
+    private val copies: Executor = Executor(Runnable::run),
     private val pluginConfigProvider: () -> PluginConfig,
 ) {
-    private val crates = ConcurrentHashMap<String, CrateDefinition>()
-    private val lastKnownGoodByFile = ConcurrentHashMap<String, CrateDefinition>()
-    private val filePaths = ConcurrentHashMap<String, String>()
+    private val inEffect = AtomicReference(InEffect.of(emptyMap()))
+    private val lastKnownGoodByFile = ConcurrentHashMap<String, LoadedCrate>()
     private val itemProblems = ConcurrentHashMap<String, List<CrateItemProblem>>()
 
-    fun byId(id: String): CrateDefinition? = crates[id]
+    fun byId(id: String): CrateDefinition? = inEffect.get().crates[id]
 
     /** The path of the file the crate [id] in effect was loaded from, as `File(cratesFolder, name).path` writes it. */
-    fun filePath(id: String): String? = filePaths[id]
+    fun filePath(id: String): String? = inEffect.get().paths[id]
 
-    fun all(): Collection<CrateDefinition> = crates.values
+    fun all(): Collection<CrateDefinition> = inEffect.get().crates.values
 
     /** The custom items of the crate [crateId] that were not built when its items were last checked. */
     @VisibleForTesting
     internal fun itemProblems(crateId: String): List<CrateItemProblem> = itemProblems[crateId].orEmpty()
 
-    fun load(): ReloadSummary = reload()
+    /** The crates folder, `crates` in the data folder. */
+    fun cratesFolder(): File = File(plugin.dataFolder, CRATES_FOLDER)
+
+    /** The copy [reload] keeps of the crate file of [crateId] once it has loaded, and serves at startup in its place. */
+    fun lastGoodCopy(crateId: String): Path =
+        plugin.dataFolder.toPath().resolve(LAST_GOOD_FOLDER).resolve(crateId + CRATE_FILE_SUFFIX)
+
+    /**
+     * Reads every crate file as [reload] does, at startup: a file that fails and has no crate loaded before is served
+     * from its [lastGoodCopy] when that copy loads, as [ReloadFileStatus.RETAINED_LAST_GOOD] with
+     * [ReloadFileOutcome.lastGoodCopy] naming the copy.
+     */
+    fun load(): ReloadSummary = reloadAll(fromCopies = true)
 
     /**
      * Reads every crate file of the crates folder through [CrateFileUpgrades.folder], which upgrades a file older than
@@ -81,10 +106,13 @@ class CrateManager(
      * plugin names the crates [recheckItems] checks once it has loaded them. The items whose plugin failed to build
      * them are given to [ItemFactory.failedAtLastCheck], so menus show their placeholder without building them again.
      */
-    fun reload(): ReloadSummary {
-        val cratesDir = File(plugin.dataFolder, "crates").apply { mkdirs() }
+    fun reload(): ReloadSummary = reloadAll(fromCopies = false)
+
+    @Synchronized
+    private fun reloadAll(fromCopies: Boolean): ReloadSummary {
+        val cratesDir = cratesFolder().apply { mkdirs() }
         val results = mutableMapOf<String, ValidationResult>()
-        val parsed = sortedMapOf<String, CrateDefinition>()
+        val parsed = sortedMapOf<String, LoadedCrate>()
         val recursive = pluginConfigProvider().crateScanRecursive
         val notes = mutableListOf<String>()
         val report = try {
@@ -98,12 +126,10 @@ class CrateManager(
             )
                 .loadReport { _, fileName, yaml ->
                     val file = File(cratesDir, fileName)
-                    notes.forEach { LogUtil.warn("${file.path}: $it") }
-                    notes.clear()
-                    val crate = parseFile(file, crateIdOf(fileName), yaml, results)
-                        .copy(contentHash = contentHash(file))
-                    parsed[fileName] = crate
-                    YamlFolder.Parsed(crate, emptyList())
+                    logNotes(file, notes)
+                    val loaded = parseLoaded(file, file, crateIdOf(fileName), yaml, results)
+                    parsed[fileName] = loaded
+                    YamlFolder.Parsed(loaded.crate, emptyList())
                 }
         } catch (failure: ConfigLoadException) {
             return folderUnreadable(cratesDir, failure.message.orEmpty())
@@ -115,18 +141,18 @@ class CrateManager(
             .filter { it.severity() == ConfigProblem.Severity.ERROR }
             .forEach { problem ->
                 val name = problem.file() ?: return@forEach
-                val message = problem.message().removePrefix("$name: ").removePrefix(CrateFileUpgrades.UNKNOWN_UNIT_PREFIX)
-                failures.merge(name, message) { first, next -> "$first; $next" }
+                failures.merge(name, failureMessage(name, problem.message())) { first, next -> "$first; $next" }
             }
         val fileNames = (parsed.keys + failures.keys).toSortedSet()
+        val duplicates = mutableSetOf<String>()
         fileNames.filter { it.endsWith(CRATE_FILE_SUFFIX, ignoreCase = true) }
             .groupBy(::crateIdOf)
             .filterValues { it.size > 1 }
             .forEach { (id, names) ->
-                val line = "the crate id $id comes from more than one file (${names.joinToString(", ")}); " +
-                    "give each crate file its own name"
+                val line = duplicateLine(id, names)
                 names.forEach { name ->
                     parsed.remove(name)
+                    duplicates += name
                     failures.merge(name, line) { own, duplicate -> "$own; $duplicate" }
                 }
             }
@@ -136,32 +162,53 @@ class CrateManager(
         var filesFailed = 0
         val fileOutcomes = mutableMapOf<String, ReloadFileOutcome>()
         val seenPaths = mutableSetOf<String>()
-        val activeByFile = mutableMapOf<String, CrateDefinition>()
+        val activeByFile = linkedMapOf<String, LoadedCrate>()
+        val updated = mutableListOf<LoadedCrate>()
 
         for (fileName in fileNames) {
             val filePath = File(cratesDir, fileName).path
             seenPaths += filePath
-            val crate = parsed[fileName]
-            if (crate != null) {
-                lastKnownGoodByFile[filePath] = crate
-                activeByFile[filePath] = crate
+            val loaded = parsed[fileName]
+            if (loaded != null) {
+                lastKnownGoodByFile[filePath] = loaded
+                activeByFile[filePath] = loaded
+                updated += loaded
                 filesUpdated++
-                fileOutcomes[filePath] = ReloadFileOutcome(status = ReloadFileStatus.UPDATED, crateId = crate.id)
+                fileOutcomes[filePath] = ReloadFileOutcome(status = ReloadFileStatus.UPDATED, crateId = loaded.crate.id)
                 continue
             }
             val details = failures[fileName]
             val retained = lastKnownGoodByFile[filePath]
-            if (retained != null) {
-                activeByFile[filePath] = retained
-                filesRetained++
-                fileOutcomes[filePath] = ReloadFileOutcome(
-                    status = ReloadFileStatus.RETAINED_LAST_GOOD,
-                    crateId = retained.id,
-                    details = details,
-                )
+            val copy = if (retained == null && fromCopies && fileName !in duplicates) {
+                fromLastGoodCopy(File(cratesDir, fileName), crateIdOf(fileName), notes)
             } else {
-                filesFailed++
-                fileOutcomes[filePath] = ReloadFileOutcome(status = ReloadFileStatus.FAILED, details = details)
+                null
+            }
+            when {
+                retained != null -> {
+                    activeByFile[filePath] = retained
+                    filesRetained++
+                    fileOutcomes[filePath] = ReloadFileOutcome(
+                        status = ReloadFileStatus.RETAINED_LAST_GOOD,
+                        crateId = retained.crate.id,
+                        details = details,
+                    )
+                }
+                copy != null -> {
+                    lastKnownGoodByFile[filePath] = copy
+                    activeByFile[filePath] = copy
+                    filesRetained++
+                    fileOutcomes[filePath] = ReloadFileOutcome(
+                        status = ReloadFileStatus.RETAINED_LAST_GOOD,
+                        crateId = copy.crate.id,
+                        details = details,
+                        lastGoodCopy = lastGoodCopyName(copy.crate.id),
+                    )
+                }
+                else -> {
+                    filesFailed++
+                    fileOutcomes[filePath] = ReloadFileOutcome(status = ReloadFileStatus.FAILED, details = details)
+                }
             }
         }
 
@@ -173,21 +220,11 @@ class CrateManager(
             )
         }
 
-        crates.clear()
-        activeByFile.values.forEach { crates[it.id] = it }
-        filePaths.clear()
-        activeByFile.forEach { (path, crate) -> filePaths[crate.id] = path }
-        checkItems(activeByFile, results)
-        val cratesFailed = filesFailed
-
-        fileOutcomes.forEach { (path, outcome) ->
-            when (outcome.status) {
-                ReloadFileStatus.FAILED -> LogUtil.warn("Reload failed for $path :: ${outcome.details ?: "unknown error"}")
-                ReloadFileStatus.RETAINED_LAST_GOOD -> LogUtil.warn("Reload retained last-known-good for $path :: ${outcome.details ?: "validation/parse failure"}")
-                ReloadFileStatus.REMOVED -> LogUtil.info("Removed crate file from runtime: $path")
-                ReloadFileStatus.UPDATED -> LogUtil.debug("Reload updated $path -> ${outcome.crateId}")
-            }
-        }
+        inEffect.set(InEffect.of(activeByFile))
+        itemProblems.clear()
+        checkItems(activeByFile.mapValues { it.value.crate }, results)
+        keepLastGood(updated)
+        fileOutcomes.forEach(::logOutcome)
 
         return ReloadSummary(
             filesTotal = fileNames.size,
@@ -195,11 +232,179 @@ class CrateManager(
             filesRetained = filesRetained,
             filesFailed = filesFailed,
             filesRemoved = removedPaths.size,
-            cratesLoaded = crates.size,
-            cratesFailed = cratesFailed,
+            cratesLoaded = inEffect.get().crates.size,
+            cratesFailed = filesFailed,
             cratePerFileResults = results,
             fileOutcomes = fileOutcomes,
         )
+    }
+
+    /**
+     * Reads the crate [files] of the crates folder, each through [YamlFolder.loadOne] as [reload] reads a file, for
+     * [applyReads]. A file that does not exist is read as removed. The reads block on file I/O and change nothing in
+     * effect, so call off the server threads. A file outside the crates folder, or one [YamlFolder.loadOne] does not
+     * read, makes [applyReads] run a whole [reload].
+     */
+    fun readFiles(files: Collection<File>): FileReads {
+        val cratesDir = cratesFolder()
+        val folderPath = cratesDir.toPath().toAbsolutePath().normalize()
+        val recursive = pluginConfigProvider().crateScanRecursive
+        val notes = mutableListOf<String>()
+        val folder = CrateFileUpgrades.folder(
+            cratesDir.toPath(),
+            plugin.logger,
+            recursive,
+            amountUnits.conversion(),
+            notes::add,
+            LogUtil::warn,
+        )
+        val reads = files.map { given ->
+            val path = given.toPath().toAbsolutePath().normalize()
+            if (!path.startsWith(folderPath) || path == folderPath) return@map FileRead.Unread(given.path)
+            val fileName = folderPath.relativize(path).joinToString("/")
+            val file = File(cratesDir, fileName)
+            if (!file.isFile) return@map FileRead.Missing(file.path)
+            if (!fileName.endsWith(CRATE_FILE_SUFFIX)) return@map FileRead.Unread(file.path)
+            val results = mutableMapOf<String, ValidationResult>()
+            val loaded = folder.loadOne(fileName.dropLast(CRATE_FILE_SUFFIX.length)) { _, name, yaml ->
+                logNotes(File(cratesDir, name), notes)
+                parseLoaded(File(cratesDir, name), File(cratesDir, name), crateIdOf(name), yaml, results)
+            } ?: return@map FileRead.Unread(file.path)
+            val crate = loaded.entries().values.firstOrNull()
+            if (crate != null) {
+                FileRead.Parsed(file.path, crate, results[file.path])
+            } else {
+                val details = loaded.errors().joinToString("; ") { failureMessage(fileName, it) }
+                FileRead.Failed(file.path, details, results[file.path])
+            }
+        }
+        return FileReads(reads)
+    }
+
+    /**
+     * Puts the crates [reads] read in effect in place of those of the same files, in one step, as [reload] puts the
+     * crates of every file: a file that failed keeps the crate it last loaded, a file that is gone takes its crate out
+     * of effect, and a file whose crate id another file in effect gives fails. The custom items of each crate read are
+     * then checked as [reload] checks them. A read [readFiles] could not make through [YamlFolder.loadOne], such as of
+     * a file whose suffix is not `.yml` in lower case, is made by a whole [reload] instead.
+     *
+     * The outcomes are keyed by the path of each file, as `File(cratesFolder, name).path` writes it. Call on a thread
+     * that may build items.
+     */
+    @Synchronized
+    fun applyReads(reads: FileReads): ReloadSummary {
+        if (reads.entries.any { it is FileRead.Unread }) return reload()
+        val active = LinkedHashMap(inEffect.get().byPath)
+        val results = mutableMapOf<String, ValidationResult>()
+        val fileOutcomes = mutableMapOf<String, ReloadFileOutcome>()
+        val checked = linkedMapOf<String, CrateDefinition>()
+        val updated = mutableListOf<LoadedCrate>()
+        var filesUpdated = 0
+        var filesRetained = 0
+        var filesFailed = 0
+        var filesRemoved = 0
+        for (read in reads.entries) {
+            read.result?.let { results[read.path] = it }
+            val previous = active[read.path]?.crate?.id
+            val failure = when (read) {
+                is FileRead.Missing -> {
+                    lastKnownGoodByFile.remove(read.path)
+                    active.remove(read.path)
+                    previous?.let(itemProblems::remove)
+                    filesRemoved++
+                    fileOutcomes[read.path] = ReloadFileOutcome(status = ReloadFileStatus.REMOVED)
+                    continue
+                }
+                is FileRead.Parsed -> {
+                    val id = read.loaded.crate.id
+                    val other = active.entries.firstOrNull { it.key != read.path && it.value.crate.id == id }?.key
+                    if (other == null) {
+                        lastKnownGoodByFile[read.path] = read.loaded
+                        active[read.path] = read.loaded
+                        checked[read.path] = read.loaded.crate
+                        updated += read.loaded
+                        filesUpdated++
+                        fileOutcomes[read.path] = ReloadFileOutcome(status = ReloadFileStatus.UPDATED, crateId = id)
+                        continue
+                    }
+                    duplicateLine(id, listOf(other, read.path).map { nameOf(it) }.sorted())
+                }
+                is FileRead.Failed -> read.details
+                is FileRead.Unread -> continue
+            }
+            val retained = lastKnownGoodByFile[read.path]
+            if (retained != null) {
+                active[read.path] = retained
+                filesRetained++
+                fileOutcomes[read.path] = ReloadFileOutcome(
+                    status = ReloadFileStatus.RETAINED_LAST_GOOD,
+                    crateId = retained.crate.id,
+                    details = failure,
+                )
+            } else {
+                active.remove(read.path)
+                previous?.let(itemProblems::remove)
+                filesFailed++
+                fileOutcomes[read.path] = ReloadFileOutcome(status = ReloadFileStatus.FAILED, details = failure)
+            }
+        }
+        inEffect.set(InEffect.of(active))
+        checkItems(checked, results)
+        keepLastGood(updated)
+        fileOutcomes.forEach(::logOutcome)
+        return ReloadSummary(
+            filesTotal = reads.entries.size,
+            filesUpdated = filesUpdated,
+            filesRetained = filesRetained,
+            filesFailed = filesFailed,
+            filesRemoved = filesRemoved,
+            cratesLoaded = inEffect.get().crates.size,
+            cratesFailed = filesFailed,
+            cratePerFileResults = results,
+            fileOutcomes = fileOutcomes,
+        )
+    }
+
+    /**
+     * An edit of the crate [crateId] in effect, which holds the bytes that crate was loaded from, or null when no
+     * such crate is in effect. The edit is written against [baseRevision], the revision of the bytes it started from,
+     * which is that of those bytes unless given: an editor that shows an earlier crate of the id passes the
+     * [CrateDefinition.contentHash] of that crate.
+     */
+    fun edit(crateId: String, baseRevision: String? = null): CrateEdit? {
+        val state = inEffect.get()
+        val loaded = state.loadedById[crateId] ?: return null
+        val file = File(state.paths[crateId] ?: return null)
+        val yaml = try {
+            StrictYaml.parse(String(loaded.bytes, StandardCharsets.UTF_8), file.name)
+        } catch (_: ConfigLoadException) {
+            return null
+        }
+        return CrateEdit(loaded.crate, file, yaml, baseRevision ?: AtomicWriter.revision(loaded.bytes))
+    }
+
+    /**
+     * Why [text] cannot be the crate file [file], or null when it loads as a crate: it must be YAML, hold
+     * [CrateFileUpgrades.VERSION_KEY] as [CrateFileUpgrades.CURRENT_VERSION] and pass the checks a reload makes of the
+     * file. Nothing is read from the disk or written.
+     */
+    fun problems(file: File, text: String): String? {
+        val yaml = try {
+            StrictYaml.parse(text, file.name)
+        } catch (failure: ConfigLoadException) {
+            return failure.message.orEmpty()
+        }
+        val version = yaml.get(CrateFileUpgrades.VERSION_KEY)
+        if (CrateFileUpgrades.version(version) != CrateFileUpgrades.CURRENT_VERSION) {
+            return "${CrateFileUpgrades.VERSION_KEY} is ${version ?: "missing"}; Slate writes crate files of version " +
+                "${CrateFileUpgrades.CURRENT_VERSION}"
+        }
+        return try {
+            parseFile(file, crateIdOf(file.name), yaml, mutableMapOf())
+            null
+        } catch (failure: ConfigLoadException) {
+            failure.message.orEmpty()
+        }
     }
 
     /**
@@ -210,11 +415,12 @@ class CrateManager(
      */
     fun recheckItems(plugin: CustomItemPlugin): Set<String> {
         val checked = sortedSetOf<String>()
-        crates.values.filter { CrateItemChecks.usesPlugin(it, plugin) }.forEach { crate ->
+        val state = inEffect.get()
+        state.crates.values.filter { CrateItemChecks.usesPlugin(it, plugin) }.forEach { crate ->
             val previous = itemProblems[crate.id].orEmpty()
             val problems = CrateItemChecks.check(crate)
             if (problems.isEmpty()) itemProblems.remove(crate.id) else itemProblems[crate.id] = problems
-            val path = filePaths[crate.id] ?: crate.id
+            val path = state.paths[crate.id] ?: crate.id
             problems.filterNot { it.waiting || it in previous }
                 .forEach { LogUtil.validationWarning(itemWarning(path, it)) }
             checked += crate.id
@@ -223,12 +429,15 @@ class CrateManager(
         return checked
     }
 
-    private fun checkItems(activeByFile: Map<String, CrateDefinition>, results: MutableMap<String, ValidationResult>) {
-        itemProblems.clear()
+    /** Checks the custom items of the crates [checked], keyed by the path of their file, and records their problems. */
+    private fun checkItems(checked: Map<String, CrateDefinition>, results: MutableMap<String, ValidationResult>) {
         val waiting = sortedMapOf<String, MutableSet<String>>()
-        activeByFile.forEach { (path, crate) ->
+        checked.forEach { (path, crate) ->
             val problems = CrateItemChecks.check(crate)
-            if (problems.isEmpty()) return@forEach
+            if (problems.isEmpty()) {
+                itemProblems.remove(crate.id)
+                return@forEach
+            }
             itemProblems[crate.id] = problems
             val warnings = problems.filterNot { it.waiting }.map { itemWarning(path, it) }
             warnings.forEach(LogUtil::validationWarning)
@@ -259,6 +468,100 @@ class CrateManager(
     private fun itemWarning(path: String, problem: CrateItemProblem): ValidationWarning =
         ValidationWarning(path, problem.setting, "${problem.describe()}; menus show a placeholder in its place")
 
+    private fun logOutcome(path: String, outcome: ReloadFileOutcome) {
+        when (outcome.status) {
+            ReloadFileStatus.FAILED -> LogUtil.warn("Reload failed for $path :: ${outcome.details ?: "unknown error"}")
+            ReloadFileStatus.RETAINED_LAST_GOOD -> if (outcome.lastGoodCopy != null) {
+                LogUtil.warn(
+                    "$path did not load, so crate ${outcome.crateId} is loaded from its last good copy " +
+                        "${outcome.lastGoodCopy} :: ${outcome.details ?: "validation/parse failure"}",
+                )
+            } else {
+                LogUtil.warn("Reload retained last-known-good for $path :: ${outcome.details ?: "validation/parse failure"}")
+            }
+            ReloadFileStatus.REMOVED -> LogUtil.info("Removed crate file from runtime: $path")
+            ReloadFileStatus.UPDATED -> LogUtil.debug("Reload updated $path -> ${outcome.crateId}")
+        }
+    }
+
+    private fun logNotes(file: File, notes: MutableList<String>) {
+        notes.forEach { LogUtil.warn("${file.path}: $it") }
+        notes.clear()
+    }
+
+    /** The message of a failure line of the file [name], without the file name and the step prefix before it. */
+    private fun failureMessage(name: String, line: String): String =
+        line.removePrefix("$name: ").removePrefix(CrateFileUpgrades.UNKNOWN_UNIT_PREFIX)
+
+    private fun duplicateLine(id: String, names: List<String>): String =
+        "the crate id $id comes from more than one file (${names.joinToString(", ")}); give each crate file its own name"
+
+    /** The name of the crate file at [path] as the crates folder lists it, with `/` between the parts. */
+    private fun nameOf(path: String): String {
+        val folder = cratesFolder().toPath().toAbsolutePath().normalize()
+        return folder.relativize(File(path).toPath().toAbsolutePath().normalize()).joinToString("/")
+    }
+
+    private fun lastGoodCopyName(crateId: String): String = "$LAST_GOOD_FOLDER/$crateId$CRATE_FILE_SUFFIX"
+
+    /**
+     * The crate of the [lastGoodCopy] of [crateId], checked as the crate file [file], or null when there is no copy or
+     * it does not load, which is logged.
+     */
+    private fun fromLastGoodCopy(file: File, crateId: String, notes: MutableList<String>): LoadedCrate? {
+        val folder = plugin.dataFolder.toPath().resolve(LAST_GOOD_FOLDER)
+        if (!Files.isRegularFile(folder.resolve(crateId + CRATE_FILE_SUFFIX))) return null
+        val loaded = CrateFileUpgrades.folder(folder, plugin.logger, false, amountUnits.conversion(), notes::add, LogUtil::warn)
+            .loadOne(crateId) { _, name, yaml ->
+                logNotes(folder.resolve(name).toFile(), notes)
+                parseLoaded(file, folder.resolve(name).toFile(), crateId, yaml, mutableMapOf())
+            } ?: return null
+        loaded.errors().forEach { LogUtil.warn("The last good copy ${lastGoodCopyName(crateId)} does not load either: $it") }
+        return loaded.entries().values.firstOrNull()
+    }
+
+    /**
+     * Deletes the [lastGoodCopy] of [crateId] through [copies], after the copies asked for before, when no crate of
+     * that id is in effect by then.
+     */
+    fun forgetLastGood(crateId: String) {
+        copies.execute {
+            if (byId(crateId) != null) return@execute
+            try {
+                Files.deleteIfExists(lastGoodCopy(crateId))
+            } catch (failure: IOException) {
+                LogUtil.warn(
+                    "Could not delete the last good copy ${lastGoodCopyName(crateId)} of crate $crateId: " +
+                        (failure.message ?: failure.javaClass.simpleName),
+                )
+            }
+        }
+    }
+
+    /** Writes each of [loaded] to its [lastGoodCopy] through [copies] when the copy holds other bytes. */
+    private fun keepLastGood(loaded: List<LoadedCrate>) {
+        if (loaded.isEmpty()) return
+        val wanted = loaded.map { it.crate.id to it.bytes }
+        copies.execute {
+            wanted.forEach { (crateId, bytes) ->
+                val copy = lastGoodCopy(crateId)
+                try {
+                    val existing = try {
+                        Files.readAllBytes(copy)
+                    } catch (_: NoSuchFileException) {
+                        null
+                    }
+                    if (!bytes.contentEquals(existing)) AtomicWriter.write(copy, String(bytes, StandardCharsets.UTF_8))
+                } catch (failure: IOException) {
+                    LogUtil.warn(
+                        "Could not keep the last good copy of crate $crateId as ${lastGoodCopyName(crateId)}: " +
+                            (failure.message ?: failure.javaClass.simpleName),
+                    )
+                }
+            }
+        }
+    }
+
     private fun folderUnreadable(cratesDir: File, reason: String): ReloadSummary {
         LogUtil.warn("Reload failed for ${cratesDir.path} :: $reason; the loaded crates stay in effect")
         return ReloadSummary(
@@ -267,16 +570,16 @@ class CrateManager(
             filesRetained = 0,
             filesFailed = 1,
             filesRemoved = 0,
-            cratesLoaded = crates.size,
+            cratesLoaded = inEffect.get().crates.size,
             cratesFailed = 1,
             cratePerFileResults = emptyMap(),
             fileOutcomes = mapOf(cratesDir.path to ReloadFileOutcome(status = ReloadFileStatus.FAILED, details = reason)),
         )
     }
 
-    /** The [CrateContentHash] of [file]. Throws [ConfigLoadException] when the file cannot be read. */
-    private fun contentHash(file: File): String = try {
-        CrateContentHash.of(file.toPath())
+    /** The bytes of [file]. Throws [ConfigLoadException] when the file cannot be read. */
+    private fun bytesOf(file: File): ByteArray = try {
+        Files.readAllBytes(file.toPath())
     } catch (failure: IOException) {
         throw ConfigLoadException("could not read the file to hash its content: ${failure.message ?: failure.javaClass.simpleName}")
     }
@@ -284,6 +587,22 @@ class CrateManager(
     /** The crate id of the file [fileName], its path from the crates folder: the last part without the suffix. */
     private fun crateIdOf(fileName: String): String =
         fileName.substringAfterLast('/').dropLast(CRATE_FILE_SUFFIX.length)
+
+    /**
+     * The crate [yaml] describes, checked as the crate file [file], with the bytes of [source] it was read from and
+     * their [CrateContentHash]. Throws [ConfigLoadException] as [parseFile] does, and when [source] cannot be read.
+     */
+    private fun parseLoaded(
+        file: File,
+        source: File,
+        id: String,
+        yaml: YamlConfiguration,
+        results: MutableMap<String, ValidationResult>,
+    ): LoadedCrate {
+        val crate = parseFile(file, id, yaml, results)
+        val bytes = bytesOf(source)
+        return LoadedCrate(crate.copy(contentHash = CrateContentHash.of(bytes)), bytes)
+    }
 
     /**
      * Validates and parses one crate file. A file that fails throws [ConfigLoadException] with the reasons joined by
@@ -311,6 +630,49 @@ class CrateManager(
             LogUtil.error("reload", "Failed to load crate file ${file.path}", failure)
             throw ConfigLoadException(failure.message ?: failure.javaClass.simpleName)
         }
+    }
+
+    /** A crate and the bytes of the file it was loaded from. */
+    internal class LoadedCrate(val crate: CrateDefinition, val bytes: ByteArray)
+
+    /** The crates in effect: [byPath] keyed by the path of their file, with the lookups derived from it. */
+    private class InEffect private constructor(val byPath: Map<String, LoadedCrate>) {
+        val loadedById: Map<String, LoadedCrate> = byPath.values.associateBy { it.crate.id }
+        val crates: Map<String, CrateDefinition> = loadedById.mapValues { it.value.crate }
+        val paths: Map<String, String> = byPath.entries.associate { (path, loaded) -> loaded.crate.id to path }
+
+        companion object {
+            fun of(byPath: Map<String, LoadedCrate>): InEffect = InEffect(LinkedHashMap(byPath))
+        }
+    }
+
+    /** The crate files [readFiles] read, for [applyReads]. */
+    class FileReads internal constructor(internal val entries: List<FileRead>)
+
+    /** What [readFiles] read of the crate file at [path]. */
+    internal sealed interface FileRead {
+        val path: String
+        val result: ValidationResult?
+            get() = null
+
+        class Parsed(override val path: String, val loaded: LoadedCrate, override val result: ValidationResult?) : FileRead
+
+        class Failed(override val path: String, val details: String, override val result: ValidationResult?) : FileRead
+
+        class Missing(override val path: String) : FileRead
+
+        class Unread(override val path: String) : FileRead
+    }
+
+    companion object {
+        /** The crates folder in the data folder. */
+        const val CRATES_FOLDER = "crates"
+
+        /** The folder of the data folder that holds the earlier versions of the crate files Slate writes. */
+        const val VERSIONS_FOLDER = "backups/crates"
+
+        /** The folder of the data folder that holds the last copy of each crate file that loaded. */
+        const val LAST_GOOD_FOLDER = "backups/crates/last-good"
     }
 
     private fun parseCrate(id: String, yaml: YamlConfiguration): CrateDefinition {

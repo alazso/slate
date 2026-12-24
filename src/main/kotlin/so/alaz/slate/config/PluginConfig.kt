@@ -19,6 +19,7 @@ data class PluginConfig(
     val database: DatabaseConfig = DatabaseConfig(),
     val currency: CurrencyConfig = CurrencyConfig(),
     val keys: KeysConfig = KeysConfig(),
+    val backups: BackupsConfig = BackupsConfig(),
     /** Whether Slate starts its FastStats metrics when it enables: `metrics.enabled`. */
     val metricsEnabled: Boolean = true,
 )

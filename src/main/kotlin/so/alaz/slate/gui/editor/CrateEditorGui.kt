@@ -6,6 +6,7 @@ import org.bukkit.event.inventory.ClickType
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
+import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.crate.CrateDefinition
@@ -32,7 +33,7 @@ import so.alaz.slate.message.OwnerText
  *   - Rows 3..4 (slots 27..44): tab content (varies per tab)
  *   - Row 5 (slots 45..53): Simulate / Chances / Save / Discard / Back
  *
- * Mutations write through to the YAML and reload the crate via `CrateManager`.
+ * Mutations write the crate file through `CrateWriter`, which reloads the crate.
  */
 class CrateEditorGui(
     crate: CrateDefinition,
@@ -311,25 +312,27 @@ class CrateEditorGui(
             true
         })
         slot(48, fieldTile(Material.LIME_WOOL, "Save & Reload", "Persist & reload now") { ctx ->
-            val editable = EditorCrateAccess.loadForEdit(crateId)
+            val editable = EditorCrateAccess.edit(crateId, crate)
             if (editable == null) {
                 GuiSounds.denied(ctx.player)
                 CommandMessages.raw(ctx.player, "<red>Crate file not found.</red>", withPrefix = true)
                 return@fieldTile false
             }
-            val result = EditorCrateAccess.saveAndReload(editable.file, editable.yaml)
-            if (result.success) {
+            if (EditorCrateAccess.save(ctx.player, editable) { CrateEditorGui(it, activeTab) }) {
                 GuiSounds.success(ctx.player)
                 SlateAPI.messages()?.sendActionBar(ctx.player, MessageKeys.GUI_EDITOR_SAVE_OK, mapOf("crate" to crate.id))
-            } else {
-                GuiSounds.denied(ctx.player)
-                CommandMessages.raw(ctx.player, "<red>{error}</red>", mapOf("error" to (result.message ?: "Save failed.")), withPrefix = true)
             }
             true
         })
         slot(50, fieldTile(Material.RED_WOOL, "Discard", "Reload from disk, drop unsaved edits") { ctx ->
-            val summary = SlateAPI.crateManager()?.reload()
-            if (summary == null) {
+            val writer = SlateAPI.crateWriter()
+            val path = SlateAPI.crateManager()?.filePath(crateId)
+            if (writer == null || path == null) {
+                GuiSounds.denied(ctx.player)
+                return@fieldTile false
+            }
+            val file = java.io.File(path)
+            if (!ProbabilityCommandSupport.reportReload(ctx.player, file, writer.reload(listOf(file)))) {
                 GuiSounds.denied(ctx.player)
                 return@fieldTile false
             }

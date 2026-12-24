@@ -3,25 +3,24 @@ package so.alaz.slate.gui.editor
 import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
-import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.gui.GuiSounds
 
 /**
  * Shared utilities for crate editor mutation flows.
  *
- * Each mutation support (general/cost/eligibility/animation) calls into this object to load the
- * editable YAML, apply changes, persist, reload the crate, and surface success/failure feedback.
+ * Each mutation support (general/cost/eligibility/animation) calls into this object to start an edit of the crate in
+ * effect, apply changes, write them through [EditorCrateAccess.save], and surface success/failure feedback.
  */
 internal object EditorMutationSupport {
 
-    inline fun applyMutation(
+    suspend inline fun applyMutation(
         player: Player,
         crateId: String,
         successHotbarKey: String? = null,
         successPlaceholders: Map<String, Any?> = emptyMap(),
         block: (file: java.io.File, yaml: org.bukkit.configuration.file.YamlConfiguration) -> MutationDecision,
     ): Boolean {
-        val editable = EditorCrateAccess.loadForEdit(crateId)
+        val editable = EditorCrateAccess.edit(crateId)
         if (editable == null) {
             GuiSounds.denied(player)
             CommandMessages.raw(player, "<red>Crate file for {crate} could not be loaded.</red>", mapOf("crate" to crateId), withPrefix = true)
@@ -41,13 +40,7 @@ internal object EditorMutationSupport {
             }
             return false
         }
-        val result: ProbabilityCommandSupport.SaveReloadResult =
-            EditorCrateAccess.saveAndReload(editable.file, editable.yaml)
-        if (!result.success) {
-            GuiSounds.denied(player)
-            CommandMessages.raw(player, "<red>{error}</red>", mapOf("error" to (result.message ?: "Save failed.")), withPrefix = true)
-            return false
-        }
+        if (!EditorCrateAccess.save(player, editable) { crate -> CrateEditorGui(crate) }) return false
         GuiSounds.success(player)
         if (successHotbarKey != null) {
             SlateAPI.messages()?.sendActionBar(player, successHotbarKey, successPlaceholders)
