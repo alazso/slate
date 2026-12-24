@@ -76,13 +76,14 @@ tasks {
     }
 
     register<Test>("databaseTest") {
-        description = "Runs the storage suites on SQLite and, in Docker containers, on MySQL, MariaDB and PostgreSQL."
+        description = "Runs the storage, crash, race and overflow suites on SQLite and, in Docker containers, on MySQL, MariaDB and PostgreSQL."
         group = LifecycleBasePlugin.VERIFICATION_GROUP
         testClassesDirs = sourceSets.test.get().output.classesDirs
         classpath = sourceSets.test.get().runtimeClasspath
         useJUnitPlatform {
             includeTags("database")
         }
+        maxHeapSize = "1g"
         shouldRunAfter(test)
     }
 

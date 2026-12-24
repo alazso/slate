@@ -1,5 +1,6 @@
 package so.alaz.slate.opening
 
+import io.mockk.clearAllMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -60,12 +61,12 @@ import so.alaz.slate.storage.OpenOperation
 import so.alaz.slate.storage.OpenOperationState
 import so.alaz.slate.storage.OpenTransition
 import so.alaz.slate.storage.PrizeSnapshot
-import so.alaz.slate.storage.SQLITE_FILE
 import so.alaz.slate.storage.ServerIdentity
 import so.alaz.slate.storage.SnapshotItem
 import so.alaz.slate.storage.TaffyStorage
+import so.alaz.slate.storage.TestDatabase
+import so.alaz.slate.storage.TestDatabaseSource
 import so.alaz.slate.storage.receiptCreate
-import so.alaz.slate.storage.sqliteProperties
 import so.alaz.slate.storage.storagePlugin
 import so.alaz.slate.util.ItemUtil
 import so.alaz.slate.util.LogUtil
@@ -73,13 +74,12 @@ import so.alaz.taffy.platform.EntityUnavailableException
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.Storage
-import so.alaz.taffy.storage.StorageSettings
 import so.alaz.taffy.test.FaultyDataSource
 
 /**
- * Stops an opening and a claim at each point they can stop on SQLite, then starts again, runs startup recovery and a
- * claim, and checks that every key, cost, item, grant, message and reward command ends refunded once or given once,
- * never both, or is listed for staff.
+ * Stops an opening and a claim at each point they can stop, on a new database [databases] makes for each run, then
+ * starts again, runs startup recovery and a claim, and checks that every key, cost, item, grant, message and reward
+ * command ends refunded once or given once, never both, or is listed for staff.
  *
  * A server stop is a kill through [FaultyDataSource] after a number of statements or at a `Player#saveData` call:
  * from then on no statement runs, and no key, item, money, message or command moves, as when the server process dies.
@@ -87,9 +87,11 @@ import so.alaz.taffy.test.FaultyDataSource
  * or was not written, after which the server runs on and saves its players when it stops.
  */
 @Tag("database")
-class OpenRecoveryStageTest {
+abstract class OpenRecoveryStageSuite {
     @TempDir
     lateinit var root: Path
+
+    protected abstract fun databases(): TestDatabaseSource
 
     private val dispatcher = SplitDispatcher()
     private val runs = AtomicInteger()
@@ -121,6 +123,7 @@ class OpenRecoveryStageTest {
         unmockkObject(ItemUtil, SlateAPI)
         FakeItemCodec.uninstall()
         LogUtil.init(Logger.getLogger("Slate"), ErrorReports())
+        clearAllMocks()
     }
 
     @Test
@@ -373,23 +376,26 @@ class OpenRecoveryStageTest {
 
     /**
      * Opens the crate of [keyType] on a new database whose faults [arm] sets once storage is running, with
-     * [readsBack] for [TaffyStorage]'s read back of a commit of unknown outcome. Then starts again, runs startup
-     * recovery twice and a claim, and gives how it ended.
+     * [readsBack] for [TaffyStorage]'s read back of a commit of unknown outcome, or, when it is null, the read back
+     * [TaffyStorage] does on that database by default. Then starts again, runs startup recovery twice and a claim, and
+     * gives how it ended.
      */
     private suspend fun open(
         keyType: KeyType,
-        readsBack: Boolean = true,
+        readsBack: Boolean? = null,
         arm: (FaultyDataSource.Faults) -> Unit,
     ): Ending {
         val dir = Files.createDirectories(root.resolve("run-${runs.incrementAndGet()}"))
+        val database = databases().create(dir)
+        val readsBackCommits = readsBack ?: (database.dialect == Dialect.SQLITE)
         val crate = crate(keyType)
         world = WorldState(dir, physicalKeys = if (keyType == KeyType.Physical) 1 else 0)
         val playerId = world.player.uniqueId
-        withStorage(dir) { storage -> if (keyType == KeyType.Virtual) storage.setVirtualKeys(playerId, crate.id, 1) }
+        withStorage(dir, database) { storage -> if (keyType == KeyType.Virtual) storage.setVirtualKeys(playerId, crate.id, 1) }
 
-        val faulty = FaultyDataSource("jdbc:sqlite:${dir.resolve(SQLITE_FILE).toAbsolutePath()}", sqliteProperties())
+        val faulty = database.faultyDataSource()
         world.faulty = faulty
-        val storage = faultyStorage(dir, faulty, readsBack)
+        val storage = faultyStorage(dir, database, faulty, readsBackCommits)
         storage.initialize()
         val pipeline = OpeningPipeline(
             keyService(KeyServiceImpl(crateManager(crate), storage, dispatcher)),
@@ -412,7 +418,7 @@ class OpenRecoveryStageTest {
         val beforeStop = world.commands.toList()
         world.restart(killed)
 
-        return withStorage(dir) { restarted ->
+        return withStorage(dir, database) { restarted ->
             val recovery = OpenRecovery(restarted, dispatcher) { world.economy }
             val later = Instant.now().plusSeconds(RECOVERY_LEAD_SECONDS)
             val server = ServerIdentity(SERVER_ID)
@@ -423,7 +429,7 @@ class OpenRecoveryStageTest {
             val receipt = receipts.singleOrNull()
             Ending(
                 label = "$keyType ${result.exceptionOrNull()?.javaClass?.simpleName ?: result.getOrNull()} killed=$killed",
-                readsBack = readsBack,
+                readsBack = readsBackCommits,
                 failure = result.exceptionOrNull(),
                 receipts = receipts.size,
                 receipt = receipt,
@@ -457,10 +463,11 @@ class OpenRecoveryStageTest {
         ),
     ): ClaimEnding {
         val dir = Files.createDirectories(root.resolve("claim-${runs.incrementAndGet()}"))
+        val database = databases().create(dir)
         val crate = crate(KeyType.Virtual)
         world = WorldState(dir, physicalKeys = 0)
         val playerId = world.player.uniqueId
-        withStorage(dir) { storage ->
+        withStorage(dir, database) { storage ->
             for ((operationId, snapshot) in prizes) {
                 storage.recordOpenOperation(receiptCreate(operationId, "req-$operationId", playerId, crate.id), debitVirtualKeys = false)
                 storage.advanceOpenOperation(
@@ -471,9 +478,9 @@ class OpenRecoveryStageTest {
             }
         }
         world.slots.fill(emptySlots = 1)
-        val faulty = FaultyDataSource("jdbc:sqlite:${dir.resolve(SQLITE_FILE).toAbsolutePath()}", sqliteProperties())
+        val faulty = database.faultyDataSource()
         world.faulty = faulty
-        val storage = faultyStorage(dir, faulty, readsBack = true)
+        val storage = faultyStorage(dir, database, faulty, readsBack = database.dialect == Dialect.SQLITE)
         storage.initialize()
         val statementsBefore = faulty.faults().statements()
         killAfter?.let { faulty.faults().killAfter(it) }
@@ -482,13 +489,13 @@ class OpenRecoveryStageTest {
         val statements = faulty.faults().statements() - statementsBefore
         val killed = faulty.faults().dead()
         runCatching { storage.shutdown() }
-        val taken = killed && takenRows(dir) > 0
+        val taken = killed && takenRows(database) > 0
         val beforeStop = world.commands.toList()
         val diamondsBeforeStop = world.slots.given[Material.DIAMOND] ?: 0
         world.restart(killed)
         world.slots.clear()
 
-        return withStorage(dir) { restarted ->
+        return withStorage(dir, database) { restarted ->
             val server = ServerIdentity(SERVER_ID)
             OpenRecovery(restarted, dispatcher) { world.economy }.recover(Instant.now().plusSeconds(RECOVERY_LEAD_SECONDS), server)
             claimService(restarted, crate, server).claimPending(world.player)
@@ -513,9 +520,9 @@ class OpenRecoveryStageTest {
     private fun claimService(storage: TaffyStorage, crate: CrateDefinition, server: ServerIdentity) =
         ClaimService(storage, crateManager(crate), dispatcher, server) { _, message, _ -> world.message(message) }
 
-    /** The pending prize rows a claim holds in the database of [dir]. */
-    private fun takenRows(dir: Path): Int =
-        java.sql.DriverManager.getConnection("jdbc:sqlite:${dir.resolve(SQLITE_FILE).toAbsolutePath()}").use { connection ->
+    /** The pending prize rows a claim holds in [database]. */
+    private fun takenRows(database: TestDatabase): Int =
+        database.connect().use { connection ->
             connection.createStatement().use { statement ->
                 statement.executeQuery("SELECT COUNT(*) FROM pending_prizes WHERE claim_id IS NOT NULL").use { result ->
                     result.next()
@@ -524,16 +531,16 @@ class OpenRecoveryStageTest {
             }
         }
 
-    private fun faultyStorage(dir: Path, faulty: FaultyDataSource, readsBack: Boolean) = TaffyStorage(
+    private fun faultyStorage(dir: Path, database: TestDatabase, faulty: FaultyDataSource, readsBack: Boolean) = TaffyStorage(
         storagePlugin(dir),
         ErrorReports(),
-        StorageSettings.sqlite(SQLITE_FILE),
+        database.settings,
         readsBackUnknownCommits = readsBack,
-        open = { plugin, errors, _, clock -> CompletableFuture.completedFuture(Storage.over(plugin, errors, Dialect.SQLITE, faulty, "", clock)) },
+        open = { plugin, errors, _, clock -> CompletableFuture.completedFuture(Storage.over(plugin, errors, database.dialect, faulty, "", clock)) },
     )
 
-    private suspend fun <T> withStorage(dir: Path, block: suspend (TaffyStorage) -> T): T {
-        val storage = TaffyStorage(storagePlugin(dir), ErrorReports(), StorageSettings.sqlite(SQLITE_FILE))
+    private suspend fun <T> withStorage(dir: Path, database: TestDatabase, block: suspend (TaffyStorage) -> T): T {
+        val storage = TaffyStorage(storagePlugin(dir), ErrorReports(), database.settings)
         storage.initialize()
         try {
             return block(storage)

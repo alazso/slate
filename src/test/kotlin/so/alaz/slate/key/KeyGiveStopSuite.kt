@@ -1,5 +1,6 @@
 package so.alaz.slate.key
 
+import io.mockk.clearAllMocks
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -29,30 +30,31 @@ import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.storage.KeyDelivery
 import so.alaz.slate.storage.KeyGiveSource
 import so.alaz.slate.storage.ReceiptFilter
-import so.alaz.slate.storage.SQLITE_FILE
 import so.alaz.slate.storage.ServerIdentity
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.storage.TaffyStorage
-import so.alaz.slate.storage.sqliteProperties
+import so.alaz.slate.storage.TestDatabase
+import so.alaz.slate.storage.TestDatabaseSource
 import so.alaz.slate.storage.storagePlugin
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.EntityUnavailableException
 import so.alaz.taffy.platform.ErrorReports
-import so.alaz.taffy.storage.Dialect
 import so.alaz.taffy.storage.Storage
-import so.alaz.taffy.storage.StorageSettings
 import so.alaz.taffy.test.FaultyDataSource
 
 /**
- * Stops a physical key give with a store transaction to an online player after each statement it runs on SQLite, then
- * starts again, lets the player join, and runs the store's give again with the same transaction id. A stop is a kill
- * through [FaultyDataSource]: from then on no statement runs and no key moves, as when the server process dies. The
- * player ends with the keys of the give exactly once, given before the stop, on the join, or by the store's retry.
+ * Stops a physical key give with a store transaction to an online player after each statement it runs, on a new
+ * database [databases] makes for each run, then starts again, lets the player join, and runs the store's give again
+ * with the same transaction id. A stop is a kill through [FaultyDataSource]: from then on no statement runs and no key
+ * moves, as when the server process dies. The player ends with the keys of the give exactly once, given before the
+ * stop, on the join, or by the store's retry.
  */
 @Tag("database")
-class KeyGiveStopTest {
+abstract class KeyGiveStopSuite {
     @TempDir
     lateinit var root: Path
+
+    protected abstract fun databases(): TestDatabaseSource
 
     private val runs = AtomicInteger()
     private val crate = mockk<CrateDefinition> {
@@ -68,6 +70,7 @@ class KeyGiveStopTest {
     @AfterEach
     fun restoreLog() {
         LogUtil.init(Logger.getLogger("Slate"), ErrorReports())
+        clearAllMocks()
     }
 
     @Test
@@ -118,16 +121,17 @@ class KeyGiveStopTest {
      */
     private suspend fun give(scenario: Scenario, killAfter: Int?): Ending {
         val dir = Files.createDirectories(root.resolve("run-${runs.incrementAndGet()}"))
-        withStorage(dir) { }
+        val database = databases().create(dir)
+        withStorage(dir, database) { }
         val world = World()
-        val faulty = FaultyDataSource("jdbc:sqlite:${dir.resolve(SQLITE_FILE).toAbsolutePath()}", sqliteProperties())
+        val faulty = database.faultyDataSource()
         world.faulty = faulty
         val storage = TaffyStorage(
             storagePlugin(dir),
             ErrorReports(),
-            StorageSettings.sqlite(SQLITE_FILE),
+            database.settings,
             open = { plugin, errors, _, clock ->
-                CompletableFuture.completedFuture(Storage.over(plugin, errors, Dialect.SQLITE, faulty, "", clock))
+                CompletableFuture.completedFuture(Storage.over(plugin, errors, database.dialect, faulty, "", clock))
             },
         )
         storage.initialize()
@@ -143,7 +147,7 @@ class KeyGiveStopTest {
 
         world.scenario = Scenario.ONLINE
         world.faulty = null
-        return withStorage(dir) { restarted ->
+        return withStorage(dir, database) { restarted ->
             val again = keyGives(restarted, world)
             again.deliverQueued(world.player)
             assertEquals(0, again.close(WAIT))
@@ -178,8 +182,8 @@ class KeyGiveStopTest {
         notify = { _, _, _ -> },
     )
 
-    private suspend fun <T> withStorage(dir: Path, block: suspend (TaffyStorage) -> T): T {
-        val storage = TaffyStorage(storagePlugin(dir), ErrorReports(), StorageSettings.sqlite(SQLITE_FILE))
+    private suspend fun <T> withStorage(dir: Path, database: TestDatabase, block: suspend (TaffyStorage) -> T): T {
+        val storage = TaffyStorage(storagePlugin(dir), ErrorReports(), database.settings)
         storage.initialize()
         try {
             return block(storage)

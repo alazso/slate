@@ -1,12 +1,12 @@
 package so.alaz.slate.opening
 
+import io.mockk.clearAllMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import java.math.BigDecimal
 import java.nio.file.Path
-import java.sql.DriverManager
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
@@ -57,24 +57,27 @@ import so.alaz.slate.storage.DeliveryStepStatus
 import so.alaz.slate.storage.LimitReservation
 import so.alaz.slate.storage.OpenOperation
 import so.alaz.slate.storage.OpenOperationState
-import so.alaz.slate.storage.SQLITE_FILE
 import so.alaz.slate.storage.TaffyStorage
+import so.alaz.slate.storage.TestDatabase
+import so.alaz.slate.storage.TestDatabaseSource
 import so.alaz.slate.storage.storagePlugin
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.ErrorReports
-import so.alaz.taffy.storage.StorageSettings
 
 /**
- * The receipt each entry point of an opening writes, on SQLite. `/slate open` and the open button of the crate menu
- * both call [OpenService.openById] with the amount 1, so one test of that call covers both. A bulk open, from the
- * command or the bulk confirm menu, calls it with a larger amount. A click on an anchor without a key and a click with
- * a held key open through [OpenService.openFromInteraction].
+ * The receipt each entry point of an opening writes, on a new database [databases] makes for each test. `/slate open`
+ * and the open button of the crate menu both call [OpenService.openById] with the amount 1, so one test of that call
+ * covers both. A bulk open, from the command or the bulk confirm menu, calls it with a larger amount. A click on an
+ * anchor without a key and a click with a held key open through [OpenService.openFromInteraction].
  */
 @Tag("database")
-class OpenReceiptEntryPointTest {
+abstract class OpenReceiptEntryPointSuite {
     @TempDir
     lateinit var dataPath: Path
 
+    protected abstract fun databases(): TestDatabaseSource
+
+    private lateinit var database: TestDatabase
     private lateinit var storage: TaffyStorage
     private lateinit var openService: OpenService
     private lateinit var player: Player
@@ -99,7 +102,8 @@ class OpenReceiptEntryPointTest {
         every { Bukkit.getConsoleSender() } returns mockk<ConsoleCommandSender>(relaxed = true)
         every { Bukkit.dispatchCommand(any(), any()) } returns true
 
-        storage = TaffyStorage(storagePlugin(dataPath), ErrorReports(), StorageSettings.sqlite(SQLITE_FILE))
+        database = databases().create(dataPath)
+        storage = TaffyStorage(storagePlugin(dataPath), ErrorReports(), database.settings)
         storage.initialize()
         val crateManager = mockk<CrateManager>()
         every { crateManager.byId(crate.id) } returns crate
@@ -121,6 +125,7 @@ class OpenReceiptEntryPointTest {
         storage.shutdown()
         unmockkStatic(Bukkit::class)
         LogUtil.init(Logger.getLogger("Slate"), ErrorReports())
+        clearAllMocks()
     }
 
     @Test
@@ -225,7 +230,7 @@ class OpenReceiptEntryPointTest {
 
     /** The steps of the receipt [operationId], oldest first, each as its state and message. */
     private fun steps(operationId: String): List<String> =
-        DriverManager.getConnection("jdbc:sqlite:${dataPath.resolve(SQLITE_FILE).toAbsolutePath()}").use { connection ->
+        database.connect().use { connection ->
             connection.prepareStatement("SELECT state, message FROM open_operation_steps WHERE operation_id = ? ORDER BY id")
                 .use { statement ->
                     statement.setString(1, operationId)
