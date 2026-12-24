@@ -89,8 +89,10 @@ Aggregate access accepted by this namespace:
 | Command | Direct Permission | Notes |
 |---|---|---|
 | `/sla reward weight <crate> <reward> <weight>` | `slate.reward.weight` | Weighted mode only; clears `chance` field for reward. |
-| `/sla reward chance <crate> <reward> <chance>` | `slate.reward.chance` | Flat percent mode only; clears `weight` field for reward. |
+| `/sla reward chance <crate> <reward> <chance>` | `slate.reward.chance` | Flat percent mode only; writes the `chance` with no `weight`. Without `selection.allow-empty: true` the chances of the crate must total 100, so a change that leaves another total is not written, by this command or by the reward editor, which edits one reward at a time: change the chances in the crate file and run `/sla reload`. With `allow-empty: true` the chances may total less than 100, and the rest is the chance of no reward. |
 | `/sla reward tier <crate> <reward> <tier>` | `slate.reward.tier` | Tiered structure only; tier must exist in crate. |
+
+The reward commands and the Save button of the reward editor write only the settings they change. The other settings of each reward, such as its currency `grants`, and its comments stay as they are written in the file, and so do the rewards left unchanged. A reward of a percent crate is written with its `chance` and no `weight`, and one of a weighted crate with its `weight` and no `chance`.
 
 ### Probability: Tier Commands
 

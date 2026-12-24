@@ -530,6 +530,8 @@ object MessageKeys {
     const val GUI_REWARD_EDITOR_MESSAGE_LORE = "messages.gui.reward_editor.message.lore"
     const val GUI_REWARD_EDITOR_GRANT_NAME = "messages.gui.reward_editor.grant.name"
     const val GUI_REWARD_EDITOR_GRANT_LORE = "messages.gui.reward_editor.grant.lore"
+    const val GUI_REWARD_EDITOR_EDIT_COMMAND_PROMPT = "messages.gui.reward_editor.edit_command_prompt"
+    const val GUI_REWARD_EDITOR_EDIT_MESSAGE_PROMPT = "messages.gui.reward_editor.edit_message_prompt"
     const val GUI_REWARD_EDITOR_SAVE_OK = "messages.gui.reward_editor.save_ok"
 
     // ---- GUI: opening animation ------------------------------------------------------------

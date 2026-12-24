@@ -723,16 +723,18 @@ messages:
       action:
         name: "<yellow>{label}</yellow>"
       item:
-        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
+        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Left-click to replace with your held item</dark_gray>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
       command:
         name: "<aqua>/{command}</aqua>"
-        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
+        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Left-click to edit</dark_gray>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
       message:
         name: "<gray>{message}</gray>"
-        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
+        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Left-click to edit</dark_gray>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
       grant:
-        name: "<gold>Currency Grants</gold>"
-        lore: "<gray>Use the YAML <yellow>prizes.{id}.grants:</yellow> list for currency grants.</gray>"
+        name: "<gold>Currency Grant</gold> <yellow>{amount}</yellow>"
+        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<gray>Kept when the reward is saved.</gray>\n<gray>Edit it in the crate file under <yellow>prizes.{id}.grants</yellow>.</gray>"
+      edit_command_prompt: "Type the new command (no leading slash), or cancel."
+      edit_message_prompt: "Type the new message line, or cancel."
       add_item_lore: "<gray>Adds your held item to this reward.</gray>"
       add_command_lore: "<gray>Click then type a command (no slash).</gray>"
       add_message_lore: "<gray>Click then type a message line.</gray>"

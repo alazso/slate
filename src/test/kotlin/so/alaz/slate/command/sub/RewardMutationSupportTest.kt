@@ -4,6 +4,7 @@ import org.bukkit.Material
 import org.bukkit.configuration.file.YamlConfiguration
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -98,6 +99,223 @@ class RewardMutationSupportTest {
         assertEquals("nexo:ruby", items[2]["itemId"])
         assertEquals(state.rewards, RewardMutationSupport.fromYaml(written).rewards)
     }
+
+    @Test
+    fun `a percent crate prize is written with its chance and without a weight, and keeps its grants`() {
+        val yaml = yaml(
+            """
+            selection:
+              mode: percent
+            prizes:
+              coins:
+                chance: 40
+                # Paid through Vault.
+                grants:
+                  - type: currency
+                    provider: vault
+                    amount: 250.5
+              gem:
+                chance: 60
+                items:
+                  - DIAMOND
+            """,
+        )
+        val grants = yaml.getMapList("prizes.coins.grants")
+        val crate = percentCrate()
+        val state = RewardMutationSupport.fromYaml(yaml)
+        assertTrue(RewardMutationSupport.setRewardChance(state, crate, "coins", 30.0).success)
+        assertTrue(RewardMutationSupport.setRewardChance(state, crate, "gem", 70.0).success)
+
+        RewardMutationSupport.writeToYaml(state, yaml)
+
+        assertFalse(yaml.contains("prizes.coins.weight"))
+        assertFalse(yaml.contains("prizes.gem.weight"))
+        assertEquals(30.0, yaml.getDouble("prizes.coins.chance"))
+        assertEquals(70.0, yaml.getDouble("prizes.gem.chance"))
+        assertEquals(grants, yaml.getMapList("prizes.coins.grants"))
+        assertEquals(listOf("Paid through Vault."), yaml.getComments("prizes.coins.grants").map { it.trim() })
+        assertEquals(setOf("chance", "grants"), yaml.getConfigurationSection("prizes.coins")?.getKeys(false))
+    }
+
+    @Test
+    fun `a weighted crate prize is written with its weight and without a chance`() {
+        val yaml = yaml(
+            """
+            prizes:
+              reward-a:
+                weight: 2
+                chance: 10
+                items:
+                  - STONE
+            """,
+        )
+        val state = RewardMutationSupport.fromYaml(yaml)
+        assertTrue(RewardMutationSupport.setRewardWeight(state, weightedCrate(), "reward-a", 5).success)
+
+        RewardMutationSupport.writeToYaml(state, yaml)
+
+        assertEquals(5, yaml.getInt("prizes.reward-a.weight"))
+        assertFalse(yaml.contains("prizes.reward-a.chance"))
+    }
+
+    @Test
+    fun `writeToYaml leaves the prizes it does not change as they are written`() {
+        val text = """
+            prizes:
+              coins:
+                weight: 1
+                grants:
+                  - type: currency
+                    amount: 100
+              gem:
+                # The rare one.
+                weight: 3
+                items:
+                  - adapter: vanilla
+                    material: EMERALD
+                    itemId: nexo:ruby
+                    glint: true
+        """
+        val yaml = yaml(text)
+        val state = RewardMutationSupport.fromYaml(yaml)
+        assertTrue(RewardMutationSupport.setRewardWeight(state, weightedCrate(), "coins", 4).success)
+
+        RewardMutationSupport.writeToYaml(state, yaml)
+
+        val original = yaml(text)
+        assertEquals(4, yaml.getInt("prizes.coins.weight"))
+        assertEquals(original.getMapList("prizes.coins.grants"), yaml.getMapList("prizes.coins.grants"))
+        assertEquals(original.getMapList("prizes.gem.items"), yaml.getMapList("prizes.gem.items"))
+        assertEquals(setOf("weight", "items"), yaml.getConfigurationSection("prizes.gem")?.getKeys(false))
+        assertEquals(listOf("The rare one."), yaml.getComments("prizes.gem.weight").map { it.trim() })
+    }
+
+    @Test
+    fun `a renamed reward keeps its grants and comments under its new id`() {
+        val yaml = yaml(
+            """
+            prizes:
+              # Money.
+              coins:
+                weight: 1
+                grants:
+                  - type: currency
+                    amount: 100
+            """,
+        )
+        val grants = yaml.getMapList("prizes.coins.grants")
+        val state = RewardMutationSupport.fromYaml(yaml)
+        assertTrue(RewardMutationSupport.renameReward(state, "coins", "money").success)
+
+        RewardMutationSupport.writeToYaml(state, yaml)
+
+        assertNull(yaml.getConfigurationSection("prizes.coins"))
+        assertEquals(grants, yaml.getMapList("prizes.money.grants"))
+        assertEquals("coins", yaml.getString("prizes.money.name"))
+        assertEquals(listOf("Money."), yaml.getComments("prizes.money").map { it.trim() })
+    }
+
+    @Test
+    fun `two rewards that swap ids each keep their own grants`() {
+        val yaml = yaml(
+            """
+            prizes:
+              a:
+                weight: 1
+                grants:
+                  - type: currency
+                    amount: 1
+              b:
+                weight: 2
+                grants:
+                  - type: currency
+                    amount: 2
+            """,
+        )
+        val state = RewardMutationSupport.fromYaml(yaml)
+        RewardMutationSupport.renameReward(state, "a", "tmp")
+        RewardMutationSupport.renameReward(state, "b", "a")
+        RewardMutationSupport.renameReward(state, "tmp", "b")
+
+        RewardMutationSupport.writeToYaml(state, yaml)
+
+        assertEquals(2, yaml.getInt("prizes.a.weight"))
+        assertEquals(2, yaml.getMapList("prizes.a.grants").single()["amount"])
+        assertEquals(1, yaml.getInt("prizes.b.weight"))
+        assertEquals(1, yaml.getMapList("prizes.b.grants").single()["amount"])
+    }
+
+    @Test
+    fun `a deleted reward is removed, and one created under its id has none of its settings`() {
+        val yaml = yaml(
+            """
+            prizes:
+              coins:
+                weight: 1
+                grants:
+                  - type: currency
+                    amount: 100
+              gem:
+                weight: 1
+                items:
+                  - DIAMOND
+            """,
+        )
+        val crate = weightedCrate()
+        val state = RewardMutationSupport.fromYaml(yaml)
+        assertTrue(RewardMutationSupport.deleteReward(state, "gem").success)
+        assertTrue(RewardMutationSupport.deleteReward(state, "coins").success)
+        assertTrue(RewardMutationSupport.createReward(state, crate, "coins").success)
+
+        RewardMutationSupport.writeToYaml(state, yaml)
+
+        assertEquals(setOf("coins"), yaml.getConfigurationSection("prizes")?.getKeys(false))
+        assertFalse(yaml.contains("prizes.coins.grants"))
+        assertEquals(1, yaml.getInt("prizes.coins.weight"))
+        assertEquals(listOf("CHEST"), yaml.getList("prizes.coins.items"))
+    }
+
+    @Test
+    fun `removing the last item of a reward with a message removes its items list`() {
+        val yaml = yaml(
+            """
+            prizes:
+              gem:
+                weight: 1
+                items:
+                  - DIAMOND
+                messages:
+                  - won
+            """,
+        )
+        val state = RewardMutationSupport.fromYaml(yaml)
+        assertTrue(RewardMutationSupport.setItems(state, "gem", emptyList()).success)
+
+        RewardMutationSupport.writeToYaml(state, yaml)
+
+        assertFalse(yaml.contains("prizes.gem.items"))
+        assertEquals(listOf("won"), yaml.getStringList("prizes.gem.messages"))
+    }
+
+    @Test
+    fun `an empty items list is refused for a reward with nothing else unless it has grants`() {
+        val state = RewardMutationSupport.fromCrate(weightedCrate())
+
+        assertEquals(
+            RewardMutationSupport.Error.ITEMS_REQUIRED,
+            RewardMutationSupport.setItems(state, "reward-a", emptyList()).error,
+        )
+        assertEquals(listOf(PrizeItem(material = "STONE")), state.rewards.getValue("reward-a").items)
+        assertTrue(RewardMutationSupport.setItems(state, "reward-a", emptyList(), hasGrants = true).success)
+    }
+
+    private fun yaml(text: String): YamlConfiguration =
+        YamlConfiguration().apply { loadFromString(text.trimIndent()) }
+
+    private fun percentCrate(): CrateDefinition =
+        weightedCrate().copy(
+            selection = SelectionDefinition(mode = SelectionMode.PERCENT, structure = SelectionStructure.FLAT),
+        )
 
     private fun weightedCrate(): CrateDefinition =
         CrateDefinition(

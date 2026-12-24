@@ -1,6 +1,8 @@
 package so.alaz.slate.command.sub
 
 import java.util.LinkedHashMap
+import org.bukkit.configuration.ConfigurationSection
+import org.bukkit.configuration.MemoryConfiguration
 import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.Prize
@@ -12,8 +14,14 @@ import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 
 internal object RewardMutationSupport {
+    /**
+     * A prize of a crate file. [sourceId] is the id the prize has in the file it was read from, or null for a prize
+     * the state created; [writeToYaml] keeps the settings of the prize at [sourceId] that the entry does not hold,
+     * such as its `grants`.
+     */
     data class RewardEntry(
         var id: String,
+        val sourceId: String?,
         var name: String,
         var tier: String?,
         var weight: Int,
@@ -71,6 +79,7 @@ internal object RewardMutationSupport {
             ?.forEach { rewardId ->
                 rewards[rewardId] = RewardEntry(
                     id = rewardId,
+                    sourceId = rewardId,
                     name = yaml.getString("prizes.$rewardId.name", rewardId).orEmpty(),
                     tier = yaml.getString("prizes.$rewardId.tier"),
                     weight = yaml.getInt("prizes.$rewardId.weight", 0),
@@ -94,6 +103,7 @@ internal object RewardMutationSupport {
         if (state.rewards.containsKey(rewardId)) return MutationResult(false, Error.REWARD_ALREADY_EXISTS)
         state.rewards[rewardId] = RewardEntry(
             id = rewardId,
+            sourceId = null,
             name = rewardId,
             tier = crate.tiers.keys.firstOrNull().takeIf { crate.selection.structure == SelectionStructure.TIERS },
             weight = if (crate.selection.mode == SelectionMode.WEIGHTED) 1 else 0,
@@ -201,13 +211,20 @@ internal object RewardMutationSupport {
         return MutationResult(true)
     }
 
+    /**
+     * Puts [items] in place of the items of the reward. An empty [items] is refused with [Error.ITEMS_REQUIRED] when
+     * the reward has no command or message and [hasGrants] is false.
+     */
     fun setItems(
         state: RewardState,
         rewardId: String,
         items: List<PrizeItem>,
+        hasGrants: Boolean = false,
     ): MutationResult {
-        if (items.isEmpty()) return MutationResult(false, Error.ITEMS_REQUIRED)
         val entry = state.rewards[rewardId] ?: return MutationResult(false, Error.UNKNOWN_REWARD)
+        if (items.isEmpty() && entry.commands.isEmpty() && entry.messages.isEmpty() && !hasGrants) {
+            return MutationResult(false, Error.ITEMS_REQUIRED)
+        }
         entry.items.clear()
         entry.items.addAll(items)
         return MutationResult(true)
@@ -235,19 +252,89 @@ internal object RewardMutationSupport {
         return MutationResult(true)
     }
 
+    /**
+     * Writes the prizes of [state] to the `prizes` section of [yaml], the crate file the state was read from.
+     *
+     * A prize of the file that no entry has as its [RewardEntry.sourceId] is removed, and an entry whose id differs
+     * from its source id takes the prize of the file at the source id, comments included, under its new id. Of a
+     * prize the file has, only the settings whose value differs from the entry are written, so every other setting,
+     * `grants` included, and its comments stay as they are. A prize the file does not have is written in full.
+     *
+     * With `selection.mode: percent` in [yaml] a prize is written with its `chance` and without a `weight`, and
+     * otherwise with its `weight` and without a `chance`.
+     */
     fun writeToYaml(state: RewardState, yaml: YamlConfiguration) {
-        yaml.set("prizes", null)
-        state.rewards.values.sortedBy { it.id }.forEach { entry ->
-            val path = "prizes.${entry.id}"
-            yaml.set("$path.name", entry.name)
-            yaml.set("$path.tier", entry.tier)
-            yaml.set("$path.weight", entry.weight)
-            yaml.set("$path.chance", entry.chance)
-            yaml.set("$path.broadcast", entry.broadcast)
-            yaml.set("$path.broadcastMessage", entry.broadcastMessage)
-            yaml.set("$path.items", entry.items.map { serializePrizeItem(it) })
-            yaml.set("$path.commands", entry.commands)
-            yaml.set("$path.messages", entry.messages)
+        val percent = SelectionMode.parse(yaml.getString("selection.mode")) == SelectionMode.PERCENT
+        val prizes = yaml.getConfigurationSection("prizes") ?: yaml.createSection("prizes")
+        val entries = state.rewards.values.sortedBy { it.id }
+        val moved = entries.mapNotNull { entry ->
+            val sourceId = entry.sourceId?.takeIf { it != entry.id } ?: return@mapNotNull null
+            val source = prizes.getConfigurationSection(sourceId) ?: return@mapNotNull null
+            val copy = MemoryConfiguration()
+            copyInto(source, copy)
+            entry.id to Moved(copy, prizes.getComments(sourceId), prizes.getInlineComments(sourceId))
+        }.toMap()
+        val inPlace = entries.filter { it.sourceId == it.id }.mapTo(HashSet()) { it.id }
+        prizes.getKeys(false).filterNot { it in inPlace }.forEach { prizes.set(it, null) }
+        entries.forEach { entry ->
+            moved[entry.id]?.let { from ->
+                copyInto(from.section, prizes.createSection(entry.id))
+                prizes.setComments(entry.id, from.comments)
+                prizes.setInlineComments(entry.id, from.inlineComments)
+            }
+            val existing = prizes.getConfigurationSection(entry.id)
+            writeEntry(existing ?: prizes.createSection(entry.id), entry, percent, full = existing == null)
+        }
+    }
+
+    /** The prize at a source id, taken out of the file before its new id is written. */
+    private class Moved(
+        val section: ConfigurationSection,
+        val comments: List<String>,
+        val inlineComments: List<String>,
+    )
+
+    /**
+     * Writes to [section] each setting of [entry] whose value differs from what [section] gives for it, or each
+     * setting when [full].
+     */
+    private fun writeEntry(section: ConfigurationSection, entry: RewardEntry, percent: Boolean, full: Boolean) {
+        fun write(key: String, value: Any?, current: Any?) {
+            if (full || value != current) section.set(key, value)
+        }
+        write("name", entry.name, section.getString("name", entry.id))
+        write("tier", entry.tier, section.getString("tier"))
+        if (percent) {
+            section.set("weight", null)
+            write("chance", entry.chance, (section.get("chance") as? Number)?.toDouble())
+        } else {
+            section.set("chance", null)
+            write("weight", entry.weight, section.getInt("weight", 0))
+        }
+        write("broadcast", entry.broadcast, section.getBoolean("broadcast", false))
+        write("broadcastMessage", entry.broadcastMessage, section.getString("broadcastMessage", "").orEmpty())
+        if (full || entry.items != currentItems(section)) {
+            section.set("items", entry.items.takeIf { it.isNotEmpty() }?.map { serializePrizeItem(it) })
+        }
+        write("commands", entry.commands, section.getStringList("commands"))
+        write("messages", entry.messages, section.getStringList("messages"))
+    }
+
+    /** The items [section] gives, or null when it names a custom item that is refused. */
+    private fun currentItems(section: ConfigurationSection): List<PrizeItem>? =
+        try {
+            PrizeItems.parse(section.getList("items"))
+        } catch (_: InvalidItemReferenceException) {
+            null
+        }
+
+    /** Copies every setting of [from] into [to], with the comments of each key. */
+    private fun copyInto(from: ConfigurationSection, to: ConfigurationSection) {
+        from.getKeys(false).forEach { key ->
+            val value = from.get(key)
+            if (value is ConfigurationSection) copyInto(value, to.createSection(key)) else to.set(key, value)
+            to.setComments(key, from.getComments(key))
+            to.setInlineComments(key, from.getInlineComments(key))
         }
     }
 
@@ -261,6 +348,7 @@ internal object RewardMutationSupport {
     private fun Prize.toEntry(): RewardEntry =
         RewardEntry(
             id = id,
+            sourceId = id,
             name = name,
             tier = tier,
             weight = weight,
