@@ -1,13 +1,13 @@
 package so.alaz.slate.command.sub
 
 import com.mojang.brigadier.Command
-import com.mojang.brigadier.StringReader
 import java.io.File
 import java.nio.file.Files
 import java.time.Instant
 import kotlinx.coroutines.launch
 import org.bukkit.command.CommandSender
 import org.bukkit.configuration.file.YamlConfiguration
+import so.alaz.slate.admin.CrateAdminOperations
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateEdit
@@ -20,9 +20,10 @@ import so.alaz.slate.message.MessageKeys
 internal object ProbabilityCommandSupport {
     private const val CRATE_FILE_SUFFIX = ".yml"
 
-    /** The refusal of a crate id that [isAllowedCrateId] rejects, a MiniMessage template with the id as `{crate}`. */
-    const val DISALLOWED_CRATE_ID_MESSAGE =
-        "<red>'{crate}' can't be a crate id: Slate skips crate files whose names start with a dot.</red>"
+    /** The most characters a new crate id may have. */
+    const val MAX_CRATE_ID_LENGTH = 64
+
+    private val CRATE_ID = Regex("[A-Za-z0-9][A-Za-z0-9_.+-]{0,${MAX_CRATE_ID_LENGTH - 1}}")
 
     data class MutabilityDecision(
         val allowed: Boolean,
@@ -34,35 +35,82 @@ internal object ProbabilityCommandSupport {
      * subfolders the crate loader reads are searched: a name that starts with a dot is skipped, and with
      * `crateScanRecursive` a subfolder reached through a symbolic link is not entered.
      */
-    fun findCrateFile(crateId: String): File? {
-        val plugin = SlateAPI.plugin() ?: return null
+    fun findCrateFile(crateId: String): File? =
+        crateFiles().firstOrNull { it.nameWithoutExtension.equals(crateId, ignoreCase = true) }
+
+    /**
+     * Whether a crate file of the crate id [crateId], its file name without the suffix equal to [crateId] in the same
+     * letter case, is in the files and subfolders of the crates folder that [findCrateFile] searches.
+     */
+    fun hasCrateFileOf(crateId: String): Boolean = crateFiles().any { it.nameWithoutExtension == crateId }
+
+    /** The crate files [findCrateFile] searches, or none when Slate is not enabled or the crates folder is missing. */
+    private fun crateFiles(): Sequence<File> {
+        val plugin = SlateAPI.plugin() ?: return emptySequence()
         val recursive = SlateAPI.configManager()?.current?.crateScanRecursive == true
         val cratesDir = File(plugin.dataFolder, "crates")
-        if (!cratesDir.exists()) return null
-        val candidates = if (recursive) {
+        if (!cratesDir.exists()) return emptySequence()
+        return if (recursive) {
             cratesDir.walkTopDown()
                 .onEnter { it == cratesDir || (!it.name.startsWith(".") && !Files.isSymbolicLink(it.toPath())) }
                 .filter { it.isFile && isCrateFileName(it.name) }
         } else {
             cratesDir.listFiles { file -> file.isFile && isCrateFileName(file.name) }?.asSequence().orEmpty()
         }
-        return candidates.firstOrNull { it.nameWithoutExtension.equals(crateId, ignoreCase = true) }
     }
 
     /**
-     * Whether a new crate file may take the id [crateId]. The id must be one or more of the characters Brigadier's
-     * `word()` argument accepts (ASCII letters, digits, `_`, `-`, `.` and `+`), so it holds no path separator, and must
-     * not start with a dot, as the crate loader and [findCrateFile] skip a file whose name starts with one. When
-     * [cratesDir] is given, the crate file of [crateId] in [folder], [cratesDir] itself by default, must also sit inside
-     * [cratesDir] once both paths are made absolute and normalized.
+     * Whether a new crate file may take the id [crateId]. The id must be 1 to [MAX_CRATE_ID_LENGTH] of the characters
+     * Brigadier's `word()` argument accepts (ASCII letters, digits, `_`, `-`, `.` and `+`), so it holds no path
+     * separator, and must start with a letter or a digit, so it does not start with a dot, as the crate loader and
+     * [findCrateFile] skip a file whose name starts with one. When [cratesDir] is given, the crate file of [crateId] in
+     * [folder], [cratesDir] itself by default, must also sit inside [cratesDir] once both paths are made absolute and
+     * normalized.
      */
     fun isAllowedCrateId(crateId: String, cratesDir: File? = null, folder: File? = cratesDir): Boolean {
-        if (crateId.isEmpty() || crateId.startsWith(".")) return false
-        if (!crateId.all(StringReader::isAllowedInUnquotedString)) return false
+        if (!CRATE_ID.matches(crateId)) return false
         if (cratesDir == null) return true
         val root = cratesDir.toPath().toAbsolutePath().normalize()
         val file = File(folder ?: cratesDir, crateId + CRATE_FILE_SUFFIX).toPath().toAbsolutePath().normalize()
         return file.startsWith(root)
+    }
+
+    /**
+     * Tells [sender] how many anchors the delete that gave [deleted] removed with their holograms, when it removed any,
+     * and which anchors of the crate it kept because their world is not loaded on this server, when it kept any.
+     */
+    fun reportDeletedAnchors(sender: CommandSender, deleted: CrateAdminOperations.Result.Ok) {
+        if (deleted.anchorsRemoved > 0) {
+            CommandMessages.chat(sender, MessageKeys.CRATE_DELETED_ANCHORS, mapOf("count" to deleted.anchorsRemoved))
+        }
+        val kept = deleted.anchorsInUnloadedWorlds
+        if (kept.isEmpty()) return
+        CommandMessages.chat(
+            sender,
+            MessageKeys.CRATE_DELETED_ANCHORS_UNLOADED_WORLDS,
+            mapOf("count" to kept.size, "worlds" to kept.map { it.worldKey }.distinct().sorted().joinToString(", ")),
+        )
+    }
+
+    /**
+     * Tells [sender] that the crate file of [crateId] was deleted and the anchors of its crate could not be removed,
+     * for [cause].
+     */
+    fun reportAnchorsKept(sender: CommandSender, crateId: String, cause: Throwable) {
+        CommandMessages.chat(
+            sender,
+            MessageKeys.CRATE_DELETED_ANCHORS_KEPT,
+            mapOf("crate" to crateId, "reason" to (cause.message ?: cause.javaClass.simpleName)),
+        )
+    }
+
+    /** Tells [sender] that [crateId] can't be a crate id, and which ids can, as [isAllowedCrateId] decides. */
+    fun refuseCrateId(sender: CommandSender, crateId: String) {
+        CommandMessages.chat(
+            sender,
+            MessageKeys.CRATE_INVALID_ID,
+            mapOf("crate" to crateId, "max" to MAX_CRATE_ID_LENGTH),
+        )
     }
 
     private fun isCrateFileName(name: String): Boolean =

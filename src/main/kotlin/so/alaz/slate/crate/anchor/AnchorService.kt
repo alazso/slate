@@ -43,6 +43,17 @@ class AnchorService(
         return removed
     }
 
+    /**
+     * Removes every anchor of the crate [crateId] in a world whose key is in [worldKeys] from storage, then every
+     * cached anchor of [crateId] in those worlds, and gives the anchors of [crateId] removed from storage and those
+     * kept there in other worlds.
+     */
+    suspend fun removeAnchors(crateId: String, worldKeys: Set<String>): CrateAnchorRemoval {
+        val removal = storageService.removeCrateAnchors(crateId, worldKeys)
+        anchorCache.entries.removeIf { (key, id) -> id == crateId && key.worldKey in worldKeys }
+        return removal
+    }
+
     fun crateIdAtCached(location: Location): String? {
         val world = requireNotNull(location.world) { "Anchor location world is null" }
         return anchorCache[AnchorKey(world.key.asString(), location.blockX, location.blockY, location.blockZ)]

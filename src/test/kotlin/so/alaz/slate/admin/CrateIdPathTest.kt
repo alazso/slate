@@ -34,6 +34,7 @@ import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.editor.CrateManagerGui
 import so.alaz.slate.gui.editor.EditorPromptSupport
+import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
 
 /**
@@ -172,7 +173,7 @@ class CrateIdPathTest {
 
     private fun verifyRefused(target: CommandSender, crateId: String, times: Int) {
         verify(exactly = times) {
-            messages.sendTemplate(target, ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE, mapOf("crate" to crateId), true)
+            messages.send(target, MessageKeys.CRATE_INVALID_ID, mapOf("crate" to crateId, "max" to 64))
         }
     }
 

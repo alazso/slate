@@ -67,10 +67,10 @@ Aggregate access accepted by this namespace:
 | `/sla crate simulate <crate> <rolls>` | `slate.crate.simulate` | Async simulation; capped to 250,000 rolls. |
 | `/sla crate list` | `slate.crate.list` | Lists loaded crates for admins. |
 | `/sla crate info <crate>` | `slate.crate.info` | Shows crate mode/structure and reward counts. |
-| `/sla crate create <crate>` | `slate.crate.create` | Creates a minimal valid crate file and loads it. |
-| `/sla crate clone <source> <target>` | `slate.crate.clone` | Writes the text of a crate file as a new crate file under a new id, beside it, and loads it. Refused when the text does not load. |
-| `/sla crate rename <old> <new>` | `slate.crate.rename` | Writes the crate file under the new id, deletes the old file once it is kept in `backups/crates`, and reloads both files. |
-| `/sla crate delete <crate> --confirm` | `slate.crate.delete` | Deletes a crate file once it is kept in `backups/crates`; `remove` alias also available. |
+| `/sla crate create <crate>` | `slate.crate.create` | Creates a minimal valid crate file and loads it. The id is 1 to 64 ASCII letters, digits, `_`, `-`, `.` or `+`, and starts with a letter or a digit. |
+| `/sla crate clone <source> <target>` | `slate.crate.clone` | Writes the text of a crate file as a new crate file under a new id, beside it, and loads it. Refused when the text does not load. The new id follows the rules of `create`. |
+| `/sla crate rename <old> <new>` | `slate.crate.rename` | Writes the crate file under the new id, deletes the old file once it is kept in `backups/crates`, and reloads both files. The new id follows the rules of `create`. Key items, virtual keys and anchors follow the crate id, so those of the old id stay with it and do not open the renamed crate; the reply warns of this. |
+| `/sla crate delete <crate> --confirm` | `slate.crate.delete` | Deletes a crate file once it is kept in `backups/crates`, then removes the crate's anchors in the worlds loaded on this server from the database, with the holograms and displays Slate drew for them, and tells how many anchors it removed; `remove` alias also available. The crate's anchors in worlds not loaded on this server stay, and the reply names those worlds. Anchors are stored by world key, so servers sharing a MySQL, MariaDB or PostgreSQL database that have a world of the same key share its anchors, and keep the removed ones in effect until `/sla anchor refresh` or a restart. |
 | `/sla crate get <crate> <path>` | `slate.crate.get` | Reads a YAML field by path from crate file. |
 | `/sla crate set <crate> <path> <value>` | `slate.crate.set` | Writes a YAML field by path and reloads the crate. Refused when the crate would not load, or when its file changed on disk since Slate loaded it. |
 | `/sla crate unset <crate> <path>` | `slate.crate.unset` | Removes a YAML field by path and reloads the crate, refused as `set` is. |

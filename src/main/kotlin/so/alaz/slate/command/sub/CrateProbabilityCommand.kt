@@ -197,11 +197,9 @@ object CrateProbabilityCommand {
                                 val newId = StringArgumentType.getString(context, "new")
                                 if (refuseDisallowedId(sender, newId)) return@executes 0
                                 admin(sender, { CrateAdminOperations.rename(oldId, newId) }) {
-                                    CommandMessages.chat(
-                                        sender,
-                                        MessageKeys.CRATE_RENAMED,
-                                        mapOf("old" to oldId, "new" to newId),
-                                    )
+                                    val ids = mapOf("old" to oldId, "new" to newId)
+                                    CommandMessages.chat(sender, MessageKeys.CRATE_RENAMED, ids)
+                                    CommandMessages.chat(sender, MessageKeys.CRATE_RENAME_KEYS_STAY, ids)
                                 }
                             },
                     ),
@@ -229,8 +227,9 @@ object CrateProbabilityCommand {
                                 }
                                 val sender = context.source.sender
                                 val crateId = StringArgumentType.getString(context, "crate")
-                                admin(sender, { CrateAdminOperations.delete(crateId) }) {
+                                admin(sender, { CrateAdminOperations.delete(crateId) }) { deleted ->
                                     CommandMessages.chat(sender, MessageKeys.CRATE_DELETED, mapOf("crate" to crateId))
+                                    ProbabilityCommandSupport.reportDeletedAnchors(sender, deleted)
                                 }
                             },
                     ),
@@ -912,7 +911,7 @@ object CrateProbabilityCommand {
      */
     private fun refuseDisallowedId(sender: CommandSender, crateId: String): Boolean {
         if (ProbabilityCommandSupport.isAllowedCrateId(crateId)) return false
-        CommandMessages.raw(sender, ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE, mapOf("crate" to crateId))
+        ProbabilityCommandSupport.refuseCrateId(sender, crateId)
         return true
     }
 
@@ -944,14 +943,14 @@ object CrateProbabilityCommand {
     }
 
     /**
-     * Runs [operation] on the plugin scope and runs [ok] when it gives [CrateAdminOperations.Result.Ok], or tells
-     * [sender] why it did not. Returns [Command.SINGLE_SUCCESS] once the operation is started, or 0 with a message to
-     * [sender] when Slate is not enabled.
+     * Runs [operation] on the plugin scope and runs [ok] with its result when it gives [CrateAdminOperations.Result.Ok],
+     * or tells [sender] why it did not. Returns [Command.SINGLE_SUCCESS] once the operation is started, or 0 with a
+     * message to [sender] when Slate is not enabled.
      */
     private fun admin(
         sender: CommandSender,
         operation: suspend () -> CrateAdminOperations.Result,
-        ok: () -> Unit,
+        ok: (CrateAdminOperations.Result.Ok) -> Unit,
     ): Int {
         val scope = SlateAPI.pluginScope()
         if (scope == null) {
@@ -960,11 +959,10 @@ object CrateProbabilityCommand {
         }
         scope.launch {
             when (val result = operation()) {
-                is CrateAdminOperations.Result.Ok -> ok()
+                is CrateAdminOperations.Result.Ok -> ok(result)
                 is CrateAdminOperations.Result.AlreadyExists ->
                     CommandMessages.raw(sender, "<red>Crate '{crate}' already exists.</red>", mapOf("crate" to result.id))
-                is CrateAdminOperations.Result.DisallowedId ->
-                    CommandMessages.raw(sender, ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE, mapOf("crate" to result.id))
+                is CrateAdminOperations.Result.DisallowedId -> ProbabilityCommandSupport.refuseCrateId(sender, result.id)
                 is CrateAdminOperations.Result.Missing ->
                     CommandMessages.chat(sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to result.id))
                 is CrateAdminOperations.Result.NotWritten ->
@@ -975,6 +973,7 @@ object CrateProbabilityCommand {
                         "<red>{error}</red>",
                         mapOf("error" to (result.cause.message ?: result.cause.javaClass.simpleName)),
                     )
+                is CrateAdminOperations.Result.AnchorsKept -> ProbabilityCommandSupport.reportAnchorsKept(sender, result.id, result.cause)
             }
         }
         return Command.SINGLE_SUCCESS

@@ -151,7 +151,8 @@ open class CrateManagerGui(
     internal suspend fun promptCreate(context: GuiClickContext) {
         val raw = EditorPromptSupport.prompt(
             context,
-            "Enter the id for the new crate (letters, numbers, _, -).",
+            "Enter the id for the new crate: 1 to ${ProbabilityCommandSupport.MAX_CRATE_ID_LENGTH} letters, digits, _, -, . or +, " +
+                "starting with a letter or a digit.",
         ) ?: return
         handleResult(context, CrateAdminOperations.createDefault(raw.trim()), "Create")
     }
@@ -241,6 +242,7 @@ open class CrateManagerGui(
             is CrateAdminOperations.Result.Ok -> {
                 GuiSounds.success(context.player)
                 CommandMessages.raw(context.player, "<green>{action} ok:</green> <gray>{id}</gray>", mapOf("id" to result.id, "action" to action), withPrefix = true)
+                ProbabilityCommandSupport.reportDeletedAnchors(context.player, result)
             }
             is CrateAdminOperations.Result.AlreadyExists -> {
                 GuiSounds.denied(context.player)
@@ -248,12 +250,7 @@ open class CrateManagerGui(
             }
             is CrateAdminOperations.Result.DisallowedId -> {
                 GuiSounds.denied(context.player)
-                CommandMessages.raw(
-                    context.player,
-                    ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE,
-                    mapOf("crate" to result.id),
-                    withPrefix = true,
-                )
+                ProbabilityCommandSupport.refuseCrateId(context.player, result.id)
             }
             is CrateAdminOperations.Result.Missing -> {
                 GuiSounds.denied(context.player)
@@ -266,6 +263,10 @@ open class CrateManagerGui(
             is CrateAdminOperations.Result.IoFailed -> {
                 GuiSounds.denied(context.player)
                 CommandMessages.raw(context.player, "<red>{action} failed for '{id}': {error}</red>", mapOf("id" to result.id, "error" to (result.cause.message ?: result.cause.javaClass.simpleName), "action" to action), withPrefix = true)
+            }
+            is CrateAdminOperations.Result.AnchorsKept -> {
+                GuiSounds.denied(context.player)
+                ProbabilityCommandSupport.reportAnchorsKept(context.player, result.id, result.cause)
             }
         }
     }

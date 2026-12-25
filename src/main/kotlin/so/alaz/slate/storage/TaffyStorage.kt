@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.bukkit.plugin.Plugin
 import so.alaz.slate.crate.anchor.CrateAnchor
+import so.alaz.slate.crate.anchor.CrateAnchorRemoval
 import so.alaz.slate.key.KeyDropLocation
 import so.alaz.slate.key.KeyType
 import so.alaz.taffy.platform.DiagnosticReport
@@ -1162,6 +1163,24 @@ class TaffyStorage(
         tx.update("DELETE FROM crate_anchors WHERE world_key = ? AND x = ? AND y = ? AND z = ?") {
             it.text(worldKey).intValue(x).intValue(y).intValue(z)
         } > 0
+    }
+
+    override suspend fun removeCrateAnchors(crateId: String, worldKeys: Set<String>): CrateAnchorRemoval = write { tx ->
+        // The crate id and the world key are compared here as well, so the result is exact whatever the collation
+        // of the columns.
+        val (inWorlds, kept) = tx.query(
+            "SELECT $ANCHOR_COLUMNS FROM crate_anchors WHERE crate_id = ? ORDER BY created_at, id",
+            { it.text(crateId) },
+            { it.toCrateAnchor() },
+        )
+            .filter { it.crateId == crateId }
+            .partition { it.worldKey in worldKeys }
+        val removed = inWorlds.filter { anchor ->
+            tx.update("DELETE FROM crate_anchors WHERE world_key = ? AND x = ? AND y = ? AND z = ? AND crate_id = ?") {
+                it.text(anchor.worldKey).intValue(anchor.x).intValue(anchor.y).intValue(anchor.z).text(crateId)
+            } > 0
+        }
+        CrateAnchorRemoval(removed = removed, kept = kept)
     }
 
     override suspend fun listCrateAnchors(): List<CrateAnchor> = read { tx ->

@@ -101,7 +101,7 @@ class DisplayService(
                     entity.remove()
                 }
             }
-            removeNearbyOwnedDisplays(group.baseLocation, 4.0)
+            removeNearbyOwnedDisplays(group.baseLocation, OWNED_DISPLAY_RADIUS)
         }
     }
 
@@ -117,7 +117,26 @@ class DisplayService(
             .filter { it.ownerType == ownerType && it.ownerId == ownerId && it.baseLocation.sameBlock(location) }
             .map { it.id }
             .forEach(::removeDisplayGroup)
-        cleanupStaleDisplaysNear(location, 4.0, ownerType, ownerId)
+        cleanupStaleDisplaysNear(location, OWNED_DISPLAY_RADIUS, ownerType, ownerId)
+    }
+
+    /**
+     * Removes the displays of the crate [crateId]: every display group it owns, and each display Slate drew for it near
+     * one of [anchors], on the region thread owning that anchor's block. The worlds of [anchors] are looked up on the
+     * global region thread, and an anchor whose world is not loaded is skipped.
+     */
+    fun removeCrateDisplays(crateId: String, anchors: Collection<CrateAnchor>) {
+        removeDisplayGroups(CRATE_OWNER, crateId)
+        if (anchors.isEmpty()) return
+        scheduler.global {
+            anchors.forEach { anchor ->
+                val world = NamespacedKey.fromString(anchor.worldKey)?.let(Bukkit::getWorld) ?: return@forEach
+                val center = Location(world, anchor.x + 0.5, anchor.y + 0.5, anchor.z + 0.5)
+                runAt(center) {
+                    removeNearbyOwnedDisplays(center, OWNED_DISPLAY_RADIUS, CRATE_OWNER, crateId)
+                }
+            }
+        }
     }
 
     fun removeAllOwnedDisplays() {
@@ -245,7 +264,7 @@ class DisplayService(
                 entity.remove()
             }
         }
-        removeNearbyOwnedDisplays(group.baseLocation, 4.0)
+        removeNearbyOwnedDisplays(group.baseLocation, OWNED_DISPLAY_RADIUS)
     }
 
     private fun updateDisplayGroupLines(groupId: UUID, lines: List<String>) {
@@ -371,7 +390,7 @@ class DisplayService(
             .any(::isOwnedDisplay)
 
     private fun anchorKeyForGroup(group: DisplayGroup): AnchorDisplayKey? {
-        if (group.ownerType != "crate") return null
+        if (group.ownerType != CRATE_OWNER) return null
         val worldKey = group.baseLocation.world?.key?.asString() ?: return null
         return AnchorDisplayKey(
             crateId = group.ownerId,
@@ -393,4 +412,12 @@ class DisplayService(
         val y: Int,
         val z: Int,
     )
+
+    private companion object {
+        /** The owner type of the displays of a crate anchor. */
+        const val CRATE_OWNER = "crate"
+
+        /** How far from the base location of a display group, or the center of an anchor's block, its displays are looked for. */
+        const val OWNED_DISPLAY_RADIUS = 4.0
+    }
 }

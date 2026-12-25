@@ -3,6 +3,7 @@ package so.alaz.slate.storage
 import java.time.Instant
 import java.util.UUID
 import so.alaz.slate.crate.anchor.CrateAnchor
+import so.alaz.slate.crate.anchor.CrateAnchorRemoval
 import so.alaz.slate.key.KeyType
 
 interface StorageService {
@@ -320,6 +321,13 @@ interface StorageService {
     suspend fun upsertCrateAnchor(crateId: String, worldKey: String, x: Int, y: Int, z: Int)
     suspend fun getCrateAnchor(worldKey: String, x: Int, y: Int, z: Int): CrateAnchor?
     suspend fun removeCrateAnchor(worldKey: String, x: Int, y: Int, z: Int): Boolean
+
+    /**
+     * Removes, in one transaction, every anchor of the crate [crateId] whose world key is in [worldKeys], the crate id
+     * and the world key each matched letter for letter whatever the collation of the database. Gives the anchors of
+     * [crateId] it removed, and those of [crateId] it kept because their world key is not in [worldKeys].
+     */
+    suspend fun removeCrateAnchors(crateId: String, worldKeys: Set<String>): CrateAnchorRemoval
     suspend fun listCrateAnchors(): List<CrateAnchor>
     suspend fun initialize()
     suspend fun shutdown()

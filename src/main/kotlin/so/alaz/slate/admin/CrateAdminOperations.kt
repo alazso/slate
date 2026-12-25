@@ -1,12 +1,20 @@
 package so.alaz.slate.admin
 
 import java.io.File
+import java.util.function.Supplier
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.future.await
+import org.bukkit.Bukkit
 import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.crate.CrateFileUpgrades
 import so.alaz.slate.crate.CrateWriter
 import so.alaz.slate.crate.ReloadFileStatus
+import so.alaz.slate.crate.anchor.CrateAnchor
+import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.platform.Dispatcher
+import so.alaz.taffy.platform.ThreadTag
 
 /**
  * Reusable crate management primitives shared by `/sla crate ...` and the admin GUI Crate Manager.
@@ -17,7 +25,15 @@ import so.alaz.slate.crate.ReloadFileStatus
  */
 object CrateAdminOperations {
     sealed class Result {
-        data class Ok(val id: String) : Result()
+        /**
+         * The operation on [id] is done. A [delete] removed [anchorsRemoved] anchors with it, and kept
+         * [anchorsInUnloadedWorlds], the anchors of the deleted crate in worlds not loaded on this server.
+         */
+        data class Ok(
+            val id: String,
+            val anchorsRemoved: Int = 0,
+            val anchorsInUnloadedWorlds: List<CrateAnchor> = emptyList(),
+        ) : Result()
         data class AlreadyExists(val id: String) : Result()
 
         /** [id] is not one a new crate file may take, as [ProbabilityCommandSupport.isAllowedCrateId] decides. */
@@ -30,6 +46,9 @@ object CrateAdminOperations {
          */
         data class NotWritten(val id: String, val result: CrateWriter.Result, val deletes: Boolean = false) : Result()
         data class IoFailed(val id: String, val cause: Throwable) : Result()
+
+        /** The crate file of [id] was deleted, and the anchors of its crate could not be removed, for [cause]. */
+        data class AnchorsKept(val id: String, val cause: Throwable) : Result()
     }
 
     data class ValidationSummary(
@@ -90,12 +109,49 @@ object CrateAdminOperations {
         return outcome(newId, writer.rename(source, File(source.parentFile, "${newId}.yml")))
     }
 
-    /** Deletes the crate file of [crateId]. */
+    /**
+     * Deletes the crate file of [crateId] once its text is kept in the versions folder. When no crate of the file's id
+     * is in effect on this server afterwards and no other crate file of that id is in the crates folder, the anchors of
+     * that id in the worlds loaded on this server are removed from storage, for every server sharing it, with the
+     * displays Slate drew for them on this server. [Result.Ok] gives how many anchors were removed, and the anchors of
+     * that id kept in worlds not loaded on this server.
+     */
     suspend fun delete(crateId: String): Result {
         val file = ProbabilityCommandSupport.findCrateFile(crateId) ?: return Result.Missing(crateId)
         val writer = SlateAPI.crateWriter() ?: return notInitialized(crateId)
-        return outcome(crateId, writer.delete(file), deletes = true)
+        val deleted = outcome(crateId, writer.delete(file), deletes = true)
+        if (deleted !is Result.Ok) return deleted
+        return removeAnchors(crateId, file.nameWithoutExtension)
     }
+
+    /**
+     * Removes the anchors of the crate [deletedId], whose file the delete of [crateId] removed, in the worlds loaded on
+     * this server, with their displays, unless a crate of that id is still in effect or a crate file of that id is
+     * still in the crates folder.
+     */
+    private suspend fun removeAnchors(crateId: String, deletedId: String): Result {
+        if (SlateAPI.crateManager()?.byId(deletedId) != null) return Result.Ok(crateId)
+        if (ProbabilityCommandSupport.hasCrateFileOf(deletedId)) return Result.Ok(crateId)
+        val anchors = SlateAPI.anchorService() ?: return Result.Ok(crateId)
+        val scheduler = SlateAPI.scheduler() ?: return Result.Ok(crateId)
+        val removal = try {
+            anchors.removeAnchors(deletedId, loadedWorldKeys(scheduler))
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            LogUtil.error("anchor.remove", "Could not remove the anchors of the deleted crate $deletedId", failure)
+            return Result.AnchorsKept(crateId, failure)
+        }
+        SlateAPI.displayService()?.removeCrateDisplays(deletedId, removal.removed)
+        return Result.Ok(crateId, removal.removed.size, removal.kept)
+    }
+
+    /** The keys of the worlds loaded on this server, read on the global region thread of [dispatcher]. */
+    private suspend fun loadedWorldKeys(dispatcher: Dispatcher): Set<String> =
+        dispatcher.dispatch(
+            ThreadTag.GLOBAL,
+            Supplier { Bukkit.getWorlds().mapTo(HashSet()) { it.key.asString() } },
+        ).await()
 
     private fun outcome(crateId: String, result: CrateWriter.Result, deletes: Boolean = false): Result {
         val expected = if (deletes) ReloadFileStatus.REMOVED else ReloadFileStatus.UPDATED

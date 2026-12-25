@@ -32,6 +32,7 @@ import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.editor.CrateManagerGui
 import so.alaz.slate.gui.editor.EditorPromptSupport
+import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
 
 class DisallowedCrateIdTest {
@@ -68,13 +69,46 @@ class DisallowedCrateIdTest {
     }
 
     @Test
+    fun `an id must start with a letter or a digit`() {
+        for (id in listOf("-gold", "_gold", "+gold", "--confirm")) {
+            assertFalse(ProbabilityCommandSupport.isAllowedCrateId(id), id)
+        }
+        for (id in listOf("Gold", "9lives", "g", "gold_-.+v2")) {
+            assertTrue(ProbabilityCommandSupport.isAllowedCrateId(id), id)
+        }
+    }
+
+    @Test
+    fun `an id may have up to the most characters and no more`() {
+        val longest = "g".repeat(ProbabilityCommandSupport.MAX_CRATE_ID_LENGTH)
+
+        assertEquals(64, ProbabilityCommandSupport.MAX_CRATE_ID_LENGTH)
+        assertTrue(ProbabilityCommandSupport.isAllowedCrateId(longest))
+        assertFalse(ProbabilityCommandSupport.isAllowedCrateId(longest + "g"))
+        assertFalse(ProbabilityCommandSupport.isAllowedCrateId(""))
+    }
+
+    @Test
+    fun `crate create refuses an id that is too long or starts with a dash and writes no file`() {
+        crateManager()
+        val tooLong = "g".repeat(ProbabilityCommandSupport.MAX_CRATE_ID_LENGTH + 1)
+
+        assertEquals(0, execute("crate create $tooLong"))
+        assertEquals(0, execute("crate create -gold"))
+
+        assertEquals(setOf("gold.yml"), crateFileNames())
+        verifyRefused(sender, tooLong)
+        verifyRefused(sender, "-gold")
+    }
+
+    @Test
     fun `crate create refuses an id that starts with a dot and writes no file`() {
         crateManager()
 
         assertEquals(0, execute("crate create .gold"))
 
         assertEquals(setOf("gold.yml"), crateFileNames())
-        verifyRefused(sender, ".gold", withPrefix = false)
+        verifyRefused(sender, ".gold")
     }
 
     @Test
@@ -85,7 +119,7 @@ class DisallowedCrateIdTest {
 
         assertEquals(setOf("gold.yml"), crateFileNames())
         assertNotNull(manager.byId("gold"))
-        verifyRefused(sender, ".gold", withPrefix = false)
+        verifyRefused(sender, ".gold")
     }
 
     @Test
@@ -98,7 +132,7 @@ class DisallowedCrateIdTest {
         assertEquals(setOf("gold.yml"), crateFileNames())
         assertEquals(before, Files.readString(cratesDir.resolve("gold.yml")))
         assertNotNull(manager.byId("gold"))
-        verifyRefused(sender, ".gold", withPrefix = false)
+        verifyRefused(sender, ".gold")
     }
 
     @Test
@@ -134,12 +168,12 @@ class DisallowedCrateIdTest {
 
         assertEquals(setOf("gold.yml"), crateFileNames())
         verify { GuiSounds.denied(player) }
-        verifyRefused(player, ".gold", withPrefix = true)
+        verifyRefused(player, ".gold")
     }
 
-    private fun verifyRefused(target: CommandSender, crateId: String, withPrefix: Boolean) {
+    private fun verifyRefused(target: CommandSender, crateId: String) {
         verify(exactly = 1) {
-            messages.sendTemplate(target, ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE, mapOf("crate" to crateId), withPrefix)
+            messages.send(target, MessageKeys.CRATE_INVALID_ID, mapOf("crate" to crateId, "max" to 64))
         }
     }
 
