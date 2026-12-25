@@ -25,6 +25,7 @@ import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
 import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.taffy.platform.EntityUnavailableException
+import so.alaz.taffy.platform.ItemBuilder
 
 /**
  * Reward Editor.
@@ -190,12 +191,12 @@ class RewardEditorGui(
         } catch (_: EntityUnavailableException) {
             return null
         }
-        if (held.type == Material.AIR) {
+        if (held.isEmpty) {
             GuiSounds.denied(context.player)
             CommandMessages.raw(context.player, "<red>Hold an item in your main hand first.</red>", withPrefix = true)
             return null
         }
-        return PrizeItem(serialized = serializeItemStack(held))
+        return PrizeItem(serialized = ItemBuilder.serialize(held))
     }
 
     private suspend fun addCommand(context: GuiClickContext) {
@@ -435,11 +436,6 @@ class RewardEditorGui(
             null -> "Reward edit failed."
         }
         CommandMessages.raw(context.player, "<red>{error}</red>", mapOf("error" to message), withPrefix = true)
-    }
-
-    private fun serializeItemStack(stack: ItemStack): String {
-        val bytes = stack.serializeAsBytes()
-        return java.util.Base64.getEncoder().encodeToString(bytes)
     }
 
     private companion object {

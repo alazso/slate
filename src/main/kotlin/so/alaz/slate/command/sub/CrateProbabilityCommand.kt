@@ -24,15 +24,16 @@ import so.alaz.slate.crate.CrateFileUpgrades
 import so.alaz.slate.gui.editor.CrateEditorGui
 import so.alaz.slate.gui.editor.CrateListGui
 import so.alaz.slate.gui.editor.EditorCrateAccess
-import so.alaz.slate.item.ItemStackCodec
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
 import so.alaz.slate.probability.ChanceFormatter
 import so.alaz.slate.probability.ProbabilityEngine
+import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.CommandHelpers
 import so.alaz.taffy.platform.Durations
+import so.alaz.taffy.platform.ItemBuilder
 
 object CrateProbabilityCommand {
     private const val MAX_SIMULATION_ROLLS = 250_000
@@ -712,8 +713,10 @@ object CrateProbabilityCommand {
                 yaml.set("prizes.${rewardId}.weight", null)
             }
         }
-        val serialized = ItemStackCodec.serialize(stack)
-        if (serialized == null) {
+        val serialized = try {
+            ItemBuilder.serialize(stack)
+        } catch (failure: RuntimeException) {
+            LogUtil.error("item", "Failed to serialize the item of reward '$rewardId'", failure)
             return false
         }
         yaml.set("prizes.${rewardId}.name", rewardId)

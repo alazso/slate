@@ -37,11 +37,11 @@ import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeItem
-import so.alaz.slate.item.ItemStackCodec
 import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.opening.FakeItemCodec
 import so.alaz.slate.opening.InventorySlots
 import so.alaz.slate.opening.RewardWinner
+import so.alaz.slate.opening.SnapshotStacks
 import so.alaz.slate.storage.ClaimPart
 import so.alaz.slate.storage.ClosedOperation
 import so.alaz.slate.storage.PendingParts
@@ -462,7 +462,7 @@ class ClaimServiceTest {
         val storage = mockk<StorageService>(relaxed = true)
         val messages = placeholderApi(mapOf("%player_ip%" to "127.0.0.1"))
         val meta = loreMeta("Typed %player_ip% in chat", "Signed <player_uuid>")
-        every { ItemStackCodec.decode(FILLED_LORE) } answers { loreStack(Material.DIAMOND, 1, meta) }
+        every { SnapshotStacks.decode(FILLED_LORE) } answers { loreStack(Material.DIAMOND, 1, meta) }
         val leftover = SnapshotItem.Stack(FILLED_LORE, 100, filled = true)
         val entry = pendingSnapshot(PrizeSnapshot(items = listOf(leftover)))
         coEvery { storage.getPendingPrizes(playerId) } returns listOf(entry)
@@ -498,7 +498,7 @@ class ClaimServiceTest {
         val meta = loreMeta("Won by <player>", "Rank %vault_rank%")
         val lore = mutableListOf<List<Component>>()
         every { meta.lore(capture(lore)) } returns Unit
-        every { ItemStackCodec.decode(FILLED_LORE) } answers { loreStack(Material.DIAMOND, 1, meta) }
+        every { SnapshotStacks.decode(FILLED_LORE) } answers { loreStack(Material.DIAMOND, 1, meta) }
         coEvery { storage.getPendingPrizes(playerId) } returns
             listOf(pendingSnapshot(PrizeSnapshot(items = listOf(SnapshotItem.Stack(FILLED_LORE, 1)))))
 

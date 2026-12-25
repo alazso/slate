@@ -5,10 +5,24 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
+import io.mockk.slot
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import io.mockk.verify
+import java.util.Base64
+import java.util.function.Consumer
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.TextComponent
+import net.kyori.adventure.text.format.TextDecoration
+import org.bukkit.Bukkit
 import org.bukkit.Material
+import org.bukkit.NamespacedKey
+import org.bukkit.UnsafeValues
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.meta.ItemMeta
+import org.bukkit.persistence.PersistentDataContainer
+import org.bukkit.persistence.PersistentDataType
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -28,7 +42,8 @@ class ItemFactoryTest {
     fun releaseCustomItems() {
         SlateCustomItems.hold(null)
         ItemFactory.failedAtLastCheck(emptySet())
-        unmockkObject(ItemStackCodec, MissingItemPlaceholder)
+        unmockkObject(MissingItemPlaceholder)
+        unmockkStatic(Bukkit::class)
     }
 
     @Test
@@ -102,34 +117,187 @@ class ItemFactoryTest {
     }
 
     @Test
-    fun `a serialized stack that does not decode falls back to the custom item of the same request`() {
-        mockkObject(ItemStackCodec)
-        every { ItemStackCodec.deserialize("stale") } returns null
+    fun `a serialized stack that does not decode falls back to the custom item of the same request and says why`() {
         val stack = mockk<ItemStack>(relaxed = true)
         every { items.build("nexo:ruby") } returns CustomItems.Built(stack, null)
         SlateCustomItems.hold(items)
 
         val outcome = ItemFactory.buildOutcome(
-            ItemBuildRequest(serialized = "stale", customItem = CustomItemReference.parse("nexo:ruby"), amount = 2),
+            ItemBuildRequest(
+                serialized = "serialized:not base64",
+                customItem = CustomItemReference.parse("nexo:ruby"),
+                amount = 2,
+            ),
         )
 
         assertSame(stack, outcome.item)
         verify { stack.amount = 2 }
+        val undecodable = checkNotNull(outcome.undecodable)
+        assertTrue(undecodable.startsWith("Item reference holds invalid base64 after 'serialized:'"), undecodable)
     }
 
     @Test
-    fun `a serialized stack that decodes is used before the custom item`() {
-        val decoded = mockk<ItemStack>(relaxed = true)
-        mockkObject(ItemStackCodec)
-        every { ItemStackCodec.deserialize("good") } returns decoded
+    fun `a serialized stack that does not decode and has nothing to fall back to builds nothing and says why`() {
+        val unsafe = serverUnsafe()
+        every { unsafe.deserializeItem(any()) } throws IllegalArgumentException("Unexpected end of ZLIB input stream")
+
+        val outcome = ItemFactory.buildOutcome(ItemBuildRequest(serialized = "serialized:AQID"))
+
+        assertNull(outcome.item)
+        assertNull(outcome.customItemMiss)
+        assertEquals(
+            "The server refused the bytes of the item reference, which are corrupt or were written by a newer data " +
+                "version: Unexpected end of ZLIB input stream",
+            outcome.undecodable,
+        )
+    }
+
+    @Test
+    fun `a serialized stack decodes from a serialized reference and from bare base64, before the custom item`() {
+        val bytes = byteArrayOf(31, -117, 8, 0)
+        val encoded = Base64.getEncoder().encodeToString(bytes)
+        val unsafe = serverUnsafe()
+        SlateCustomItems.hold(items)
+
+        for (stored in listOf("serialized:$encoded", encoded)) {
+            val decoded = mockk<ItemStack>()
+            every { decoded.amount } returns 4
+            every { decoded.amount = 4 } just Runs
+            every { unsafe.deserializeItem(match { it.contentEquals(bytes) }) } returns decoded
+
+            val outcome = ItemFactory.buildOutcome(
+                ItemBuildRequest(serialized = stored, customItem = CustomItemReference.parse("nexo:ruby"), amount = 2),
+            )
+
+            assertSame(decoded, outcome.item, stored)
+            assertNull(outcome.undecodable, stored)
+        }
+        verify(exactly = 0) { items.build(any()) }
+    }
+
+    @Test
+    fun `the overlay is applied to a copy through ItemBuilder, with name and lore not italic and pdc values as strings`() {
+        val built = mockk<ItemStack>()
+        val copy = mockk<ItemStack>()
+        val meta = mockk<ItemMeta>(relaxed = true)
+        val pdc = mockk<PersistentDataContainer>(relaxed = true)
+        every { built.amount } returns 1
+        every { built.amount = 1 } just Runs
+        every { built.clone() } returns copy
+        every { copy.editMeta(any<Consumer<ItemMeta>>()) } answers {
+            firstArg<Consumer<ItemMeta>>().accept(meta)
+            true
+        }
+        every { meta.persistentDataContainer } returns pdc
+        val name = slot<Component>()
+        val lore = slot<List<Component>>()
+        every { meta.displayName(capture(name)) } just Runs
+        every { meta.lore(capture(lore)) } just Runs
+        every { items.build("nexo:ruby") } returns CustomItems.Built(built, null)
         SlateCustomItems.hold(items)
 
         val outcome = ItemFactory.buildOutcome(
-            ItemBuildRequest(serialized = "good", customItem = CustomItemReference.parse("nexo:ruby")),
+            ItemBuildRequest(
+                customItem = CustomItemReference.parse("nexo:ruby"),
+                overlay = ItemOverlay(
+                    name = "<gold>Ruby</gold>",
+                    lore = listOf("<gray>Shiny</gray>"),
+                    glint = true,
+                    pdc = mapOf("slate:reward_id" to "rare", "not a key" to "skipped"),
+                ),
+            ),
         )
 
-        assertSame(decoded, outcome.item)
-        verify(exactly = 0) { items.build(any()) }
+        assertSame(copy, outcome.item)
+        assertEquals(TextDecoration.State.FALSE, name.captured.decoration(TextDecoration.ITALIC))
+        assertEquals(listOf(TextDecoration.State.FALSE), lore.captured.map { it.decoration(TextDecoration.ITALIC) })
+        verify { meta.setEnchantmentGlintOverride(true) }
+        verify(exactly = 1) { pdc.set(any<NamespacedKey>(), any<PersistentDataType<String, String>>(), any<String>()) }
+        verify { pdc.set(NamespacedKey("slate", "reward_id"), PersistentDataType.STRING, "rare") }
+        verify(exactly = 0) { built.editMeta(any<Consumer<ItemMeta>>()) }
+    }
+
+    @Test
+    fun `a name or lore line that is italic as a whole stays italic, and text without italic is not italic`() {
+        val built = mockk<ItemStack>()
+        val copy = mockk<ItemStack>()
+        val meta = mockk<ItemMeta>(relaxed = true)
+        every { built.amount } returns 1
+        every { built.amount = 1 } just Runs
+        every { built.clone() } returns copy
+        every { copy.editMeta(any<Consumer<ItemMeta>>()) } answers {
+            firstArg<Consumer<ItemMeta>>().accept(meta)
+            true
+        }
+        val name = slot<Component>()
+        val lore = slot<List<Component>>()
+        every { meta.displayName(capture(name)) } just Runs
+        every { meta.lore(capture(lore)) } just Runs
+        every { items.build("nexo:ruby") } returns CustomItems.Built(built, null)
+        SlateCustomItems.hold(items)
+
+        ItemFactory.buildOutcome(
+            ItemBuildRequest(
+                customItem = CustomItemReference.parse("nexo:ruby"),
+                overlay = ItemOverlay(
+                    name = "<italic>Ruby</italic>",
+                    lore = listOf("<i>Shiny", "<gold><italic>Rare</italic></gold>", "<gray>Plain</gray>", "Cut <i>gem"),
+                ),
+            ),
+        )
+
+        assertEquals(true, effectiveItalic(name.captured, "Ruby"))
+        assertEquals(
+            listOf(true, true, false, false, true),
+            listOf(
+                effectiveItalic(lore.captured[0], "Shiny"),
+                effectiveItalic(lore.captured[1], "Rare"),
+                effectiveItalic(lore.captured[2], "Plain"),
+                effectiveItalic(lore.captured[3], "Cut "),
+                effectiveItalic(lore.captured[3], "gem"),
+            ),
+        )
+    }
+
+    /**
+     * Whether the text component of [component] whose content is [content] shows italic, starting from the italic the
+     * client shows a custom name or lore line in and applying the italic of each parent to the children that do not
+     * set their own, or null when no text component holds [content].
+     */
+    private fun effectiveItalic(component: Component, content: String, inherited: Boolean = true): Boolean? {
+        val italic = when (component.decoration(TextDecoration.ITALIC)) {
+            TextDecoration.State.TRUE -> true
+            TextDecoration.State.FALSE -> false
+            else -> inherited
+        }
+        if (component is TextComponent && component.content() == content) return italic
+        return component.children().firstNotNullOfOrNull { effectiveItalic(it, content, italic) }
+    }
+
+    @Test
+    fun `an overlay that sets nothing leaves the built item as it is, and glint false takes no glint off`() {
+        val built = mockk<ItemStack>()
+        every { built.amount } returns 1
+        every { built.amount = 1 } just Runs
+        every { items.build("nexo:ruby") } returns CustomItems.Built(built, null)
+        SlateCustomItems.hold(items)
+
+        val outcome = ItemFactory.buildOutcome(
+            ItemBuildRequest(
+                customItem = CustomItemReference.parse("nexo:ruby"),
+                overlay = ItemOverlay(lore = emptyList(), glint = false, itemModel = " ", customModelData = emptyList()),
+            ),
+        )
+
+        assertSame(built, outcome.item)
+    }
+
+    /** The [UnsafeValues] that `Bukkit.getUnsafe()` gives for the rest of the test. */
+    private fun serverUnsafe(): UnsafeValues {
+        val unsafe = mockk<UnsafeValues>()
+        mockkStatic(Bukkit::class)
+        every { Bukkit.getUnsafe() } returns unsafe
+        return unsafe
     }
 
     @Test

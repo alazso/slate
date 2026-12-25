@@ -7,6 +7,7 @@ import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.toItemBuildRequest
 import so.alaz.taffy.hooks.CustomItemPlugin
 import so.alaz.taffy.hooks.CustomItems
+import so.alaz.taffy.platform.ItemBuilder
 
 /**
  * A custom item of a crate that was not built when the crate was checked: the [setting] of the crate file that names
@@ -26,8 +27,27 @@ data class CrateItemProblem(
 }
 
 /**
- * Checks that the custom items a crate names are built: its key item and each reward item. The item plugins run on
- * the calling thread, so call on a thread that may build items.
+ * A reward item of a crate whose `serialized` stack does not decode: the [setting] of the crate file that holds the
+ * stack, the [reason] it does not decode, and whether the item map also names a custom item or a material, which is
+ * then built in its place ([fallback]).
+ */
+data class UndecodableItem(
+    val setting: String,
+    val reason: String,
+    val fallback: Boolean,
+) {
+    /** Why the item does not decode and what is given in its place, as one clause for a log line. */
+    fun describe(): String =
+        if (fallback) {
+            "serialized item does not decode, so the itemId or material of the item is given in its place: $reason"
+        } else {
+            "serialized item does not decode, so it is not given: $reason"
+        }
+}
+
+/**
+ * Checks that the custom items a crate names are built, its key item and each reward item, and that its serialized
+ * reward items decode. The item plugins run on the calling thread, so call on a thread that may build items.
  */
 object CrateItemChecks {
     /** The setting of the crate file that names the custom key item. */
@@ -41,6 +61,27 @@ object CrateItemChecks {
     fun check(crate: CrateDefinition): List<CrateItemProblem> =
         namedItems(crate).mapNotNull { named ->
             miss(named.request)?.let { reason -> CrateItemProblem(named.setting, named.item, reason) }
+        }
+
+    /**
+     * Decodes the `serialized` stack of each reward item of [crate] through [ItemBuilder.deserializeAnyOrThrow] and
+     * gives those that do not decode, in the order of the file.
+     */
+    fun undecodable(crate: CrateDefinition): List<UndecodableItem> =
+        crate.prizes.flatMap { prize ->
+            prize.items.mapIndexedNotNull { index, item ->
+                val serialized = item.serialized?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+                try {
+                    ItemBuilder.deserializeAnyOrThrow(serialized)
+                    null
+                } catch (failure: IllegalArgumentException) {
+                    UndecodableItem(
+                        setting = "prizes.${prize.id}.items[$index].serialized",
+                        reason = failure.message ?: failure.javaClass.simpleName,
+                        fallback = item.customItem != null || item.material.isNotBlank(),
+                    )
+                }
+            }
         }
 
     /**

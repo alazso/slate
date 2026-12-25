@@ -1,6 +1,7 @@
 package so.alaz.slate.gui.editor
 
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import org.bukkit.Bukkit
@@ -22,6 +23,7 @@ import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.storage.KeyGiveSource
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.CommandHelpers
+import so.alaz.taffy.platform.SkullBuilder
 
 /**
  * Admin Key Manager.
@@ -32,14 +34,19 @@ import so.alaz.taffy.platform.CommandHelpers
  *   - Slot 31: live balance for the selected player+crate
  *   - Slot 40: back
  *
- * All mutations go through `keyService` directly, so the GUI shares the same code path as `/sla key`.
+ * All mutations go through `keyService` directly, so the GUI shares the same code path as `/sla key`. The player
+ * selector shows the selected player's head once [head] has looked up its skin, and is drawn again then.
  */
-class KeyManagerGui(
-    private val backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() },
+class KeyManagerGui internal constructor(
+    private val backFactory: ((Player) -> SlateGui)?,
+    private val head: ManagedPlayerHead,
 ) : SlateGui(
     title = GuiTitle.message(MessageKeys.GUI_KEY_MANAGER_TITLE),
     rows = 5,
 ) {
+    constructor(backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() }) :
+        this(backFactory, ManagedPlayerHead { SlateAPI.plugin()?.skulls })
+
     private var selectedPlayerId: UUID? = null
     private var selectedPlayerName: String? = null
     private var crateIndex: Int = 0
@@ -94,15 +101,11 @@ class KeyManagerGui(
     }
 
     private fun playerTile(): StaticSlot {
-        val item = ItemStack(Material.PLAYER_HEAD)
+        val item = selectedPlayerId?.let(head::of) ?: ItemStack(Material.PLAYER_HEAD)
         val name = selectedPlayerName ?: "—"
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_KEY_MANAGER_PLAYER_NAME, mapOf("player" to name)))
             meta.lore(GuiText.lore(MessageKeys.GUI_KEY_MANAGER_PLAYER_LORE))
-            if (meta is org.bukkit.inventory.meta.SkullMeta && selectedPlayerId != null) {
-                val offline = Bukkit.getOfflinePlayer(selectedPlayerId!!)
-                meta.owningPlayer = offline
-            }
         }
         return StaticSlot(item) { context ->
             val raw = EditorPromptSupport.prompt(context, "Enter player name to manage.")
@@ -114,9 +117,16 @@ class KeyManagerGui(
             } else {
                 selectedPlayerId = target.uniqueId
                 selectedPlayerName = target.name ?: raw.trim()
+                head.lookUp(target.uniqueId) { redraw(context) }
                 GuiSounds.click(context.player)
             }
         }
+    }
+
+    /** Draws the menu again for the player of [context], in the inventory of its session. */
+    private fun redraw(context: GuiClickContext) {
+        val scope = SlateAPI.pluginScope() ?: return
+        scope.launch { rebuildAndRefresh(context.player, context.session.inventory) }
     }
 
     private fun crateTile(crateId: String): StaticSlot {
@@ -260,5 +270,38 @@ class KeyManagerGui(
         TAKE("Take"),
         SET("Set"),
         CLEAR("Clear"),
+    }
+}
+
+/**
+ * The head of the player a [KeyManagerGui] manages, built by [SkullBuilder.fromUuid] with the player's skin. The
+ * lookup runs on the executor of the [SkullBuilder] [skulls] gives, or not at all when it gives none. Thread-safe.
+ */
+internal class ManagedPlayerHead(private val skulls: () -> SkullBuilder?) {
+    @Volatile
+    private var wanted: UUID? = null
+
+    @Volatile
+    private var looked: Pair<UUID, ItemStack>? = null
+
+    /** A copy of the head of [playerId], or null until its lookup has completed. */
+    fun of(playerId: UUID): ItemStack? = looked?.takeIf { it.first == playerId }?.second?.clone()
+
+    /**
+     * Starts the lookup of the head of [playerId] in place of any lookup before. When it completes, unless another
+     * lookup started since, [of] gives the head, and [redraw] runs on the thread that completed it if this call has
+     * returned by then. A lookup that completes within this call, as one of a cached skin does, runs no [redraw], so
+     * the caller draws the head. A lookup that completes exceptionally leaves no head.
+     */
+    fun lookUp(playerId: UUID, redraw: () -> Unit) {
+        wanted = playerId
+        val builder = skulls() ?: return
+        val settled = AtomicBoolean()
+        builder.fromUuid(playerId).thenAccept { built ->
+            if (wanted != playerId) return@thenAccept
+            looked = playerId to built
+            if (!settled.compareAndSet(false, true)) redraw()
+        }
+        settled.compareAndSet(false, true)
     }
 }

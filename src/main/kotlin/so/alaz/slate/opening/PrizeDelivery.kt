@@ -5,7 +5,6 @@ import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.crate.Prize
 import so.alaz.slate.crate.PrizeItem
-import so.alaz.slate.item.ItemStackCodec
 import so.alaz.slate.storage.PrizeSnapshot
 import so.alaz.slate.storage.SnapshotItem
 import so.alaz.slate.util.ItemUtil
@@ -14,7 +13,7 @@ import so.alaz.slate.util.ItemUtil
 internal sealed interface ItemOutcome {
     /**
      * [given] of the item went into the inventory and [left] did not fit. [leftover] is one unit of what did not fit,
-     * with the placeholders of its name and lore filled in, encoded by [ItemStackCodec.encodeOne], or null when all of
+     * with the placeholders of its name and lore filled in, encoded by [SnapshotStacks.encode], or null when all of
      * it fit or it could not be encoded.
      */
     data class Placed(val given: Int, val left: Int, val leftover: String? = null) : ItemOutcome
@@ -87,7 +86,7 @@ internal object PrizeDelivery {
     fun stacksOf(item: SnapshotItem, prizeId: String): List<ItemStack> = when (item) {
         is SnapshotItem.Stack -> {
             val unit = try {
-                ItemStackCodec.decode(item.stack)
+                SnapshotStacks.decode(item.stack)
             } catch (failure: Exception) {
                 throw IllegalStateException("A stored item of prize '$prizeId' could not be decoded", failure)
             }
@@ -111,7 +110,7 @@ internal object PrizeDelivery {
             val item = prize.items.getOrNull(index) ?: return@mapNotNull null
             val snapshot = try {
                 val stacks = ItemUtil.expandPrizeItem(item, prize.id)
-                SnapshotItem.Stack(ItemStackCodec.encodeOne(stacks.first()), amount ?: stacks.sumOf { it.amount })
+                SnapshotItem.Stack(SnapshotStacks.encode(stacks.first()), amount ?: stacks.sumOf { it.amount })
             } catch (_: Exception) {
                 SnapshotItem.Unbuilt(item, amount)
             }
@@ -202,9 +201,9 @@ internal object PrizeDelivery {
     fun describe(item: PrizeItem): String =
         item.customItem?.let { "${it.plugin.key()}:${it.id}" } ?: item.material.ifBlank { "serialized item" }
 
-    /** One unit of [stack] encoded by [ItemStackCodec.encodeOne], or null when it cannot be encoded. */
+    /** One unit of [stack] encoded by [SnapshotStacks.encode], or null when it cannot be encoded. */
     private fun encode(stack: ItemStack): String? = try {
-        ItemStackCodec.encodeOne(stack)
+        SnapshotStacks.encode(stack)
     } catch (_: Exception) {
         null
     }

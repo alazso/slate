@@ -1,0 +1,40 @@
+# Rewards in the two forms Slate 0.6.0 wrote for an item taken from the hand: the reward editor's
+# (material '', amount 1, serialized) and /slate crate addreward's (serialized, amount).
+# Each serialized value is the bare base64 of a gzip NBT item stack in the form ItemStack.serializeAsBytes
+# writes, built for this test rather than taken from a server.
+id: relic_cache
+crate-version: 1
+state: active
+name: <gold>Relic Cache</gold>
+requiredKeys: 1
+cooldown: 0s
+
+key:
+  provider: vanilla
+  name: <gold>Relic Key</gold>
+  lore: []
+  material: TRIPWIRE_HOOK
+  glowing: false
+
+selection:
+  mode: weighted
+  structure: flat
+  allow-empty: false
+  empty-weight: 0
+
+prizes:
+  relic_blade:
+    name: <gold>Relic Blade</gold>
+    weight: 1
+    broadcast: false
+    broadcastMessage: ''
+    items:
+      - material: ''
+        amount: 1
+        serialized: H4sIAAAAAAAAAEWNMQrCQBBFvyaBsKlE1NZzWIonsBC7MOyOZiE7E3Yn6PGNVdr/eO87oMU2BpxSFPaZXnYJkZJK6MtHc6jQeJ3FAGwcnNc0qbBYcTisip+LaeqFEreojb+G7s5j9OfrSGHZlsioGfVbxwCH46qy+IHE0r9ZYb+CMlCehEtZrhugQncjowfnElWA3RM/2rmpx70AAAA=
+  golden_apples:
+    name: golden_apples
+    weight: 3
+    items:
+      - serialized: H4sIAAAAAAAAAONiYOBgYMpMYRDLzcxLTS5KTCuxSs/PSUnNi08sKMhJZWZgTc4vzSthYGBgZmbgdkksSQxLLSrOzM9jYBCMYAAAs8E9FT8AAAA=
+        amount: 3

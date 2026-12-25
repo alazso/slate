@@ -8,6 +8,7 @@ import java.time.Instant
 import so.alaz.slate.crate.PrizeItem
 import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.item.InvalidItemReferenceException
+import so.alaz.taffy.platform.ItemBuilder
 
 /**
  * A prize [prizeId] of [crateId] won and not fully delivered, which the player claims.
@@ -97,7 +98,7 @@ data class PrizeSnapshot(
 /** One item a [PrizeSnapshot] gives. */
 sealed interface SnapshotItem {
     /**
-     * [amount] units of the item whose single unit [ItemStackCodec][so.alaz.slate.item.ItemStackCodec] encoded as
+     * [amount] units of the item whose single unit [SnapshotStacks][so.alaz.slate.opening.SnapshotStacks] encoded as
      * [stack]: the Base64 text of the bytes `ItemStack.serializeAsBytes` wrote, which keep every data component and
      * the custom data of item plugins. [filled] is true when the placeholders of its name and lore were filled in
      * before it was stored, so a claim gives it as stored and never fills them in again; when false, a claim fills
@@ -174,7 +175,8 @@ internal object PendingJson {
  * `messages` and `broadcast` are left out when there is none. An item is either a `stack` with its `amount`, and
  * `"filled":true` when its placeholders were filled in before it was stored, or an `item` definition with an optional
  * `amount`, owed in full without one. A definition holds `material`, `amount`, and
- * when set `customItem`, `ignoredItemId`, `serialized`, `customModelData` and `pdc`.
+ * when set `customItem`, `ignoredItemId`, `serialized`, `customModelData` and `pdc`, where `serialized` holds a
+ * `serialized:<base64>` reference of the crate file as its bare base64.
  */
 internal object SnapshotJson {
     fun write(snapshot: PrizeSnapshot?): String? = snapshot?.let {
@@ -226,7 +228,7 @@ internal object SnapshotJson {
         addProperty("amount", item.amount)
         item.customItem?.let { addProperty("customItem", it.text) }
         item.ignoredItemId?.let { addProperty("ignoredItemId", it) }
-        item.serialized?.let { addProperty("serialized", it) }
+        item.serialized?.let { addProperty("serialized", storedSerialized(it)) }
         if (item.customModelData.isNotEmpty()) {
             add("customModelData", JsonArray().apply { item.customModelData.forEach(::add) })
         }
@@ -234,6 +236,14 @@ internal object SnapshotJson {
             add("pdc", JsonObject().apply { item.pdc.forEach { (key, value) -> addProperty(key, value) } })
         }
     }
+
+    /**
+     * [serialized] as a definition stores it: a `serialized:<base64>` reference as its bare base64, the form Slate
+     * 0.8.0 reads, since servers of both versions may share one database. Any other value, and a reference with
+     * nothing after the prefix, is stored as it is.
+     */
+    private fun storedSerialized(serialized: String): String =
+        serialized.removePrefix(ItemBuilder.SERIALIZED_PREFIX).ifBlank { serialized }
 
     /**
      * Reads a definition. `ignoredItemId` is kept as text and never built, and so is a `customItem` that names no item

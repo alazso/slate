@@ -99,4 +99,14 @@ class SnapshotJsonTest {
         assertEquals(snapshot, read)
         assertNull((read!!.items.single() as SnapshotItem.Unbuilt).item.customItem)
     }
+
+    @Test
+    fun `a definition stores a serialized reference as its bare base64 and any other value as it is`() {
+        val stored = listOf("serialized:c3dvcmQ=", "c3dvcmQ=", "serialized:", "serialized: ").map { serialized ->
+            val snapshot = PrizeSnapshot(items = listOf(SnapshotItem.Unbuilt(PrizeItem(serialized = serialized))))
+            (SnapshotJson.read(SnapshotJson.write(snapshot))!!.items.single() as SnapshotItem.Unbuilt).item.serialized
+        }
+
+        assertEquals(listOf("c3dvcmQ=", "c3dvcmQ=", "serialized:", "serialized: "), stored)
+    }
 }

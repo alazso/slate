@@ -105,6 +105,8 @@ class CrateManager(
      * [ReloadSummary.cratePerFileResults], except an item whose plugin is still loading its items: one line per such
      * plugin names the crates [recheckItems] checks once it has loaded them. The items whose plugin failed to build
      * them are given to [ItemFactory.failedAtLastCheck], so menus show their placeholder without building them again.
+     * Each reward item whose `serialized` stack does not decode, as [CrateItemChecks.undecodable] finds it, also leaves
+     * its crate loaded and is logged and added to the warnings of its file, naming the file, the setting and why.
      */
     fun reload(): ReloadSummary = reloadAll(fromCopies = false)
 
@@ -429,17 +431,17 @@ class CrateManager(
         return checked
     }
 
-    /** Checks the custom items of the crates [checked], keyed by the path of their file, and records their problems. */
+    /**
+     * Checks the custom items and the serialized reward items of the crates [checked], keyed by the path of their file,
+     * and records their problems.
+     */
     private fun checkItems(checked: Map<String, CrateDefinition>, results: MutableMap<String, ValidationResult>) {
         val waiting = sortedMapOf<String, MutableSet<String>>()
         checked.forEach { (path, crate) ->
+            val undecodable = CrateItemChecks.undecodable(crate).map { ValidationWarning(path, it.setting, it.describe()) }
             val problems = CrateItemChecks.check(crate)
-            if (problems.isEmpty()) {
-                itemProblems.remove(crate.id)
-                return@forEach
-            }
-            itemProblems[crate.id] = problems
-            val warnings = problems.filterNot { it.waiting }.map { itemWarning(path, it) }
+            if (problems.isEmpty()) itemProblems.remove(crate.id) else itemProblems[crate.id] = problems
+            val warnings = undecodable + problems.filterNot { it.waiting }.map { itemWarning(path, it) }
             warnings.forEach(LogUtil::validationWarning)
             if (warnings.isNotEmpty()) {
                 val result = results[path] ?: ValidationResult(emptyList(), emptyList())

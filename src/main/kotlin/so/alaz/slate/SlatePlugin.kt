@@ -65,6 +65,7 @@ import so.alaz.taffy.hooks.VaultWatch
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.RecentLog
 import so.alaz.taffy.platform.Scheduler
+import so.alaz.taffy.platform.SkullBuilder
 import so.alaz.taffy.platform.Text
 
 class SlatePlugin : JavaPlugin() {
@@ -75,6 +76,10 @@ class SlatePlugin : JavaPlugin() {
     lateinit var scheduler: Scheduler
         private set
     lateinit var globalDispatcher: GlobalDispatcher
+        private set
+
+    /** Builds player heads, with the skin lookups of [SkullBuilder.fromUuid] on [Scheduler.asyncExecutor]. */
+    internal lateinit var skulls: SkullBuilder
         private set
 
     lateinit var configManager: ConfigManager
@@ -136,6 +141,7 @@ class SlatePlugin : JavaPlugin() {
         errorReports = ErrorReports()
         scheduler = Scheduler(this, errorReports)
         globalDispatcher = GlobalDispatcher(scheduler)
+        skulls = SkullBuilder(scheduler.asyncExecutor())
         configManager = ConfigManager(this, ConfigValidator())
 
         LogUtil.init(logger, errorReports) { configManager.current.debug }

@@ -62,7 +62,7 @@ class RewardEditorHandTest {
     fun `the item to add is read from the player's hand on the player's thread`() = runTest {
         val hand = mockk<ItemStack>()
         every { hand.clone() } returns hand
-        every { hand.type } returns Material.AIR
+        every { hand.isEmpty } returns true
         every { player.inventory.itemInMainHand } returns hand
         val gui = RewardEditorGui(crate())
         val context = GuiClickContext(player, mockk(relaxed = true), 36, ClickType.LEFT)
