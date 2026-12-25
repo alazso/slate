@@ -1,9 +1,9 @@
-config-version: 4
+config-version: 5
 debug: false
 language: en
-broadcastPrefix: "<gold>[Slate]</gold> "
-crateScanRecursive: false
-maxBulkOpenAmount: 10
+broadcast-prefix: "<gold>[Slate]</gold> "
+crate-scan-recursive: false
+max-bulk-open-amount: 10
 locales:
   # When Slate starts, every message locales/en.yml lacks is added at the end of the file with its
   # shipped text, so each message can be edited there while language is en. The files of other
@@ -57,10 +57,10 @@ database:
   # checks that the certificate is trusted by Java and names the host.
   ssl-mode: prefer
   # The most connections Slate keeps open to the server.
-  poolSize: 10
+  pool-size: 10
   # How long database work waits for a free connection before it fails, in milliseconds (250 or more).
-  connectionTimeoutMs: 30000
-  # The threads that run database work, 1 to poolSize. Each holds one connection while it runs.
+  connection-timeout-ms: 30000
+  # The threads that run database work, 1 to pool-size. Each holds one connection while it runs.
   async-threads: 2
 
 currency:

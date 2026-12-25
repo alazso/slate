@@ -28,7 +28,7 @@ fun DatabaseConfig.toStorageSettings(): StorageSettings {
         DatabaseType.POSTGRES -> Dialect.POSTGRES
     }
     require(asyncThreads <= poolSize) {
-        "database.async-threads is $asyncThreads; expected no more than database.poolSize, $poolSize"
+        "database.async-threads is $asyncThreads; expected no more than database.pool-size, $poolSize"
     }
     val server = StorageSettings.Server.of(host, serverPort, name, user, password, sslMode.toTaffy())
     return StorageSettings.server(dialect, server)

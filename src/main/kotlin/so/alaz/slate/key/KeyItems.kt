@@ -40,7 +40,7 @@ internal object KeyItems {
         val customItem = try {
             key.customItem()
         } catch (invalid: InvalidItemReferenceException) {
-            throw CrateConfigException("key.providerItemId of crate '${crate.id}': ${invalid.message}")
+            throw CrateConfigException("key.item-id of crate '${crate.id}': ${invalid.message}")
         }
         val name = CratePlaceholderResolver.render(key.name, crate)
         val lore = CratePlaceholderResolver.renderLore(key.lore, crate)
@@ -67,7 +67,7 @@ internal object KeyItems {
         outcome: ItemBuildOutcome,
     ): String =
         if (customItem != null) {
-            "key.providerItemId of crate '${crate.id}': ${ItemFactory.describeMiss(customItem, outcome.customItemMiss)}"
+            "key.item-id of crate '${crate.id}': ${ItemFactory.describeMiss(customItem, outcome.customItemMiss)}"
         } else {
             "key.material of crate '${crate.id}': ${crate.keyDefinition.material} was not built"
         }

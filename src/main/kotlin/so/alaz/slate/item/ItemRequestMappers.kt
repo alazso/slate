@@ -13,6 +13,7 @@ fun PrizeItem.toItemBuildRequest(): ItemBuildRequest =
         amount = amount,
         overlay = ItemOverlay(
             customModelData = customModelData,
+            itemModel = itemModel,
             pdc = pdc,
         ),
     )

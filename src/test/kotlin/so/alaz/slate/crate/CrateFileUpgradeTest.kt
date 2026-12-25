@@ -57,15 +57,19 @@ class CrateFileUpgradeTest {
         assertEquals(0, summary.filesFailed)
         before.forEach { (name, bytes) ->
             assertArrayEquals(bytes, Files.readAllBytes(cratesDir.resolve("$name.v0.bak")), name)
+            assertFalse(Files.exists(cratesDir.resolve("$name.v1.bak")), name)
             val original = yaml(bytes)
-            val upgraded = yaml(Files.readAllBytes(cratesDir.resolve(name)))
-            assertEquals(1, upgraded.get("config-version"), name)
+            val upgradedText = String(Files.readAllBytes(cratesDir.resolve(name)), Charsets.UTF_8)
+            val upgraded = yaml(upgradedText.toByteArray(Charsets.UTF_8))
+            assertEquals(2, upgraded.get("config-version"), name)
             assertFalse(upgraded.contains("crate-version"), name)
+            assertNull(OLD_NAME.find(upgradedText), name)
             val values = original.getKeys(true).filterNot { original.isConfigurationSection(it) || it == "crate-version" }
             for (path in values) {
-                assertEquals(original.get(path), upgraded.get(path), "$name $path")
+                val current = CrateFileUpgrades.currentName(path)
+                assertEquals(withItemKeysRenamed(original.get(path)), upgraded.get(current), "$name $path")
             }
-            assertEquals(1, manager.byId(name.removeSuffix(".yml"))?.crateVersion, name)
+            assertEquals(2, manager.byId(name.removeSuffix(".yml"))?.crateVersion, name)
         }
 
         val upgradedFiles = shippedCrates.associateWith { Files.readAllBytes(cratesDir.resolve(it)) }
@@ -90,7 +94,7 @@ class CrateFileUpgradeTest {
         val upgradedText = String(Files.readAllBytes(file), Charsets.UTF_8)
         assertTrue(upgradedText.contains(comment), upgradedText)
         val upgraded = yaml(Files.readAllBytes(file))
-        assertEquals(1, upgraded.get("config-version"))
+        assertEquals(2, upgraded.get("config-version"))
         assertEquals(displayName, upgraded.getString("name"))
         assertEquals(displayName, manager.byId("alpha")?.name)
     }
@@ -98,7 +102,7 @@ class CrateFileUpgradeTest {
     @Test
     fun `a crate file newer than this build is refused with its version and the supported one and left as it is`() {
         val file = cratesDir.resolve("alpha.yml")
-        val newer = (crateYaml() + "\nconfig-version: 2\n").toByteArray(Charsets.UTF_8)
+        val newer = (crateYaml() + "\nconfig-version: 3\n").toByteArray(Charsets.UTF_8)
         Files.write(file, newer)
 
         val manager = manager()
@@ -106,7 +110,7 @@ class CrateFileUpgradeTest {
 
         assertEquals(1, summary.filesFailed)
         assertEquals(
-            "config-version is 2, newer than the version 1 this build knows, so the file is not read",
+            "config-version is 3, newer than the version 2 this build knows, so the file is not read",
             summary.fileOutcomes[file.toFile().path]?.details,
         )
         assertNull(manager.byId("alpha"))
@@ -124,7 +128,7 @@ class CrateFileUpgradeTest {
 
         assertEquals(0, summary.filesFailed, summary.fileOutcomes.toString())
         val upgraded = YamlConfiguration.loadConfiguration(file.toFile())
-        assertEquals(1, upgraded.get("config-version"), Files.readString(file))
+        assertEquals(2, upgraded.get("config-version"), Files.readString(file))
         assertEquals(10.5, upgraded.getMapList("costs")[0]["amount"])
         assertEquals(15, upgraded.getMapList("costs")[1]["amount"])
         assertEquals(2.5, upgraded.getMapList("prizes.p1.grants").single()["amount"])
@@ -190,13 +194,249 @@ class CrateFileUpgradeTest {
     @Test
     fun `a current crate file is not converted`() {
         val file = cratesDir.resolve("alpha.yml")
-        Files.writeString(file, "config-version: 1\n" + currencyCrate(cost = "1050", grant = "250"))
+        for (version in listOf(1, 2)) {
+            Files.writeString(file, "config-version: $version\n" + currencyCrate(cost = "1050", grant = "250"))
 
-        val manager = manager(minorUnitDecimals = 2)
-        manager.reload()
+            val manager = manager(minorUnitDecimals = 2)
+            manager.reload()
+
+            val crate = checkNotNull(manager.byId("alpha"))
+            assertEquals(0, BigDecimal("1050").compareTo((crate.costs.single() as CrateCost.CurrencyCost).amount), "$version")
+            assertFalse(Files.exists(cratesDir.resolve("alpha.yml.v0.bak")), "$version")
+        }
+    }
+
+    @Test
+    fun `a version 1 crate file is renamed to kebab-case with its values and comments and the previous file kept`() {
+        val file = cratesDir.resolve("alpha.yml")
+        val before = """
+            config-version: 1
+            name: Alpha
+            # Keys taken per open
+            requiredKeys: 2 # two keys
+            maxPulls: 40
+            allowedWorlds:
+              - world
+            cooldown: 0s
+            requirements:
+              regions:
+                requireWorldGuard: false
+            pity:
+              enabled: false
+              opensRequired: 10
+              guaranteedTier: rare
+            key:
+              material: TRIPWIRE_HOOK
+              # The model of the key
+              customItemId: minecraft:ominous_trial_key
+              customModelData:
+                - 7.0
+            prizes:
+              p1:
+                weight: 1
+                broadcast: true
+                broadcastMessage: <gold>%player% won
+                items:
+                  - material: DIAMOND
+                    adapter: vanilla
+                    itemId: shiny
+                    customModelData:
+                      - 3.0
+                    amount: 2
+        """.trimIndent() + "\n"
+        Files.writeString(file, before)
+
+        val manager = manager()
+        val summary = manager.reload()
+
+        assertEquals(0, summary.filesFailed, summary.fileOutcomes.toString())
+        assertEquals(before, Files.readString(cratesDir.resolve("alpha.yml.v1.bak")))
+        assertFalse(Files.exists(cratesDir.resolve("alpha.yml.v0.bak")))
+        val text = Files.readString(file)
+        assertNull(OLD_NAME.find(text), text)
+        val upgraded = yaml(text.toByteArray(Charsets.UTF_8))
+        assertEquals(2, upgraded.get("config-version"))
+        assertEquals(2, upgraded.get("required-keys"))
+        assertEquals(listOf("Keys taken per open"), upgraded.getComments("required-keys").map { it?.trim() })
+        assertEquals(listOf("two keys"), upgraded.getInlineComments("required-keys").map { it?.trim() })
+        assertEquals(40, upgraded.get("max-pulls"))
+        assertEquals(listOf("world"), upgraded.getStringList("allowed-worlds"))
+        assertEquals(false, upgraded.get("requirements.regions.require-worldguard"))
+        assertEquals(10, upgraded.get("pity.opens-required"))
+        assertEquals("rare", upgraded.get("pity.guaranteed-tier"))
+        assertEquals("minecraft:ominous_trial_key", upgraded.get("key.item-model"))
+        assertEquals(listOf("The model of the key"), upgraded.getComments("key.item-model").map { it?.trim() })
+        assertEquals(listOf(7.0), upgraded.getList("key.custom-model-data"))
+        assertEquals("<gold>%player% won", upgraded.get("prizes.p1.broadcast-message"))
+        val item = upgraded.getMapList("prizes.p1.items").single()
+        assertEquals(listOf("material", "provider", "item-id", "custom-model-data", "amount"), item.keys.toList())
+        assertEquals("vanilla", item["provider"])
+        assertEquals("shiny", item["item-id"])
 
         val crate = checkNotNull(manager.byId("alpha"))
-        assertEquals(0, BigDecimal("1050").compareTo((crate.costs.single() as CrateCost.CurrencyCost).amount))
+        assertEquals(2, crate.crateVersion)
+        assertEquals(2, crate.requiredKeys)
+        assertEquals(40, crate.maxPulls)
+        assertEquals("minecraft:ominous_trial_key", crate.keyDefinition.customItemId)
+        assertEquals(listOf(7.0f), crate.keyDefinition.customModelData)
+        assertEquals("<gold>%player% won", crate.prizes.single().broadcastMessage)
+        assertEquals(listOf(3.0f), crate.prizes.single().items.single().customModelData)
+
+        val renamed = Files.readAllBytes(file)
+        manager.reload()
+        assertArrayEquals(renamed, Files.readAllBytes(file))
+    }
+
+    @Test
+    fun `a version 1 crate file that sets both names keeps the value under the old name and names both values`() {
+        val file = cratesDir.resolve("alpha.yml")
+        val before = """
+            config-version: 1
+            name: Alpha
+            requiredKeys: 1
+            required-keys: 3
+            max-pulls: 9
+            maxPulls: 5
+            allowedWorlds:
+              - world
+            allowed-worlds:
+              - world_nether
+            cooldown: 0s
+            requirements:
+              regions:
+                require-worldguard: true
+                requireWorldGuard: false
+            key:
+              material: TRIPWIRE_HOOK
+            prizes:
+              p1:
+                weight: 1
+                items:
+                  - material: DIAMOND
+                    item-id: nexo:ruby
+                    itemId: shiny
+                    amount: 2
+        """.trimIndent() + "\n"
+        Files.writeString(file, before)
+        mockkObject(LogUtil)
+        try {
+            val manager = manager()
+            val summary = manager.reload()
+            assertEquals(0, summary.filesFailed, summary.fileOutcomes.toString())
+
+            val crate = checkNotNull(manager.byId("alpha"))
+            assertEquals(1, crate.requiredKeys)
+            assertEquals(5, crate.maxPulls)
+            assertTrue("world" in crate.allowedWorlds && "world_nether" !in crate.allowedWorlds, crate.allowedWorlds.toString())
+            assertNull(crate.prizes.single().items.single().customItem)
+            verify(exactly = 1) {
+                LogUtil.warn(
+                    match {
+                        it.startsWith("${path("alpha.yml")}: has settings under old names") &&
+                            "requiredKeys to required-keys, with its value 1 in place of the 3 under required-keys" in it &&
+                            "maxPulls to max-pulls, with its value 5 in place of the 9 under max-pulls" in it &&
+                            "allowedWorlds to allowed-worlds, with its value [world] in place of the [world_nether] under allowed-worlds" in it &&
+                            "requirements.regions.requireWorldGuard to requirements.regions.require-worldguard, with its " +
+                            "value false in place of the true under requirements.regions.require-worldguard" in it &&
+                            "prizes.p1.items[0].itemId to prizes.p1.items[0].item-id, with its value shiny in place of " +
+                            "the nexo:ruby under prizes.p1.items[0].item-id" in it &&
+                            it.endsWith("the value under the old name, which the previous version of Slate read, is kept")
+                    },
+                )
+            }
+        } finally {
+            unmockkObject(LogUtil)
+        }
+        assertEquals(before, Files.readString(cratesDir.resolve("alpha.yml.v1.bak")))
+        val text = Files.readString(file)
+        assertNull(OLD_NAME.find(text), text)
+        val upgraded = yaml(text.toByteArray(Charsets.UTF_8))
+        assertEquals(2, upgraded.get("config-version"))
+        assertEquals(1, upgraded.get("required-keys"))
+        assertEquals(5, upgraded.get("max-pulls"))
+        assertEquals(listOf("world"), upgraded.getStringList("allowed-worlds"))
+        assertEquals(false, upgraded.get("requirements.regions.require-worldguard"))
+        val item = upgraded.getMapList("prizes.p1.items").single()
+        assertEquals(listOf("material", "item-id", "amount"), item.keys.toList())
+        assertEquals("shiny", item["item-id"])
+    }
+
+    @Test
+    fun `a current crate file that still uses old names loads them under the new names with a warning that names both`() {
+        val file = cratesDir.resolve("alpha.yml")
+        val text = "config-version: 2\n" + crateYaml().replace("requiredKeys: 1", "requiredKeys: 3\nmaxPulls: 5\nmax-pulls: 9")
+        Files.writeString(file, text)
+        mockkObject(LogUtil)
+        try {
+            val manager = manager()
+            assertEquals(0, manager.reload().filesFailed)
+
+            val crate = checkNotNull(manager.byId("alpha"))
+            assertEquals(3, crate.requiredKeys)
+            assertEquals(9, crate.maxPulls)
+            verify(exactly = 1) {
+                LogUtil.validationWarning(
+                    match {
+                        it.keyPath == "requiredKeys" && it.message ==
+                            "requiredKeys is the old name of required-keys and is read as required-keys; rename it to required-keys"
+                    },
+                )
+            }
+            verify(exactly = 1) {
+                LogUtil.validationWarning(
+                    match {
+                        it.keyPath == "maxPulls" && it.message ==
+                            "maxPulls is the old name of max-pulls, which is also set, so maxPulls is ignored; remove maxPulls"
+                    },
+                )
+            }
+        } finally {
+            unmockkObject(LogUtil)
+        }
+        assertEquals(text, Files.readString(file))
+        assertFalse(Files.exists(cratesDir.resolve("alpha.yml.v1.bak")))
+    }
+
+    @Test
+    fun `the key section and reward items name the item plugin source, id, model data and model the same way`() {
+        val file = cratesDir.resolve("alpha.yml")
+        Files.writeString(
+            file,
+            """
+                config-version: 2
+                name: Alpha
+                key:
+                  material: TRIPWIRE_HOOK
+                  provider: vanilla
+                  item-id: shiny
+                  custom-model-data:
+                    - 7.0
+                  item-model: minecraft:ominous_trial_key
+                prizes:
+                  p1:
+                    weight: 1
+                    items:
+                      - material: DIAMOND
+                        provider: vanilla
+                        item-id: shiny
+                        custom-model-data:
+                          - 3.0
+                        item-model: minecraft:heart_of_the_sea
+            """.trimIndent() + "\n",
+        )
+
+        val manager = manager()
+        assertEquals(0, manager.reload().filesFailed)
+
+        val yaml = YamlConfiguration.loadConfiguration(file.toFile())
+        val keyNames = yaml.getConfigurationSection("key")!!.getKeys(false) - "material"
+        val itemNames = yaml.getMapList("prizes.p1.items").single().keys.map { it.toString() }.toSet() - "material"
+        assertEquals(setOf("provider", "item-id", "custom-model-data", "item-model"), keyNames)
+        assertEquals(keyNames, itemNames)
+        val crate = checkNotNull(manager.byId("alpha"))
+        assertEquals("minecraft:ominous_trial_key", crate.keyDefinition.customItemId)
+        assertEquals("minecraft:heart_of_the_sea", crate.prizes.single().items.single().itemModel)
+        assertEquals(listOf(3.0f), crate.prizes.single().items.single().customModelData)
     }
 
     @Test
@@ -213,10 +453,20 @@ class CrateFileUpgradeTest {
         assertFalse(CrateFileUpgrades.anyOlder(cratesDir, recursive = false))
         assertTrue(CrateFileUpgrades.anyOlder(cratesDir, recursive = true))
 
-        Files.writeString(cratesDir.resolve("broken.YML"), "config-version: 1\nname: [unclosed\n")
+        Files.writeString(cratesDir.resolve("broken.YML"), "config-version: 2\nname: [unclosed\n")
         assertTrue(CrateFileUpgrades.anyOlder(cratesDir, recursive = false))
         assertEquals(listOf("broken.YML"), CrateFileUpgrades.olderFiles(cratesDir, recursive = false))
         assertEquals(listOf("broken.YML", "rare/old.yml"), CrateFileUpgrades.olderFiles(cratesDir, recursive = true))
+
+        Files.writeString(cratesDir.resolve("beta.yml"), "config-version: 1\n" + crateYaml())
+        assertEquals(
+            listOf("beta.yml", "broken.YML", "rare/old.yml"),
+            CrateFileUpgrades.olderFiles(cratesDir, recursive = true),
+        )
+        assertEquals(
+            listOf("broken.YML", "rare/old.yml"),
+            CrateFileUpgrades.olderFiles(cratesDir, recursive = true, CrateFileUpgrades.MAJOR_UNITS_VERSION),
+        )
     }
 
     @Test
@@ -313,7 +563,8 @@ class CrateFileUpgradeTest {
 
         assertEquals(shippedCrates.size, summary.cratesLoaded)
         bundled.forEach { (name, bytes) ->
-            assertEquals(1, yaml(bytes).get("config-version"), name)
+            assertEquals(2, yaml(bytes).get("config-version"), name)
+            assertNull(OLD_NAME.find(String(bytes, Charsets.UTF_8)), name)
             assertArrayEquals(bytes, Files.readAllBytes(cratesDir.resolve(name)), name)
         }
         Files.list(cratesDir).use { files -> assertTrue(files.noneMatch { it.fileName.toString().endsWith(".bak") }) }
@@ -344,7 +595,9 @@ class CrateFileUpgradeTest {
 
         for (id in listOf("beta", "gamma")) {
             val created = YamlConfiguration.loadConfiguration(cratesDir.resolve("$id.yml").toFile())
-            assertEquals(1, created.get("config-version"), id)
+            assertEquals(2, created.get("config-version"), id)
+            assertEquals(1, created.get("required-keys"), id)
+            assertNull(OLD_NAME.find(Files.readString(cratesDir.resolve("$id.yml"))), id)
             assertFalse(created.contains("crate-version"), id)
             assertFalse(Files.exists(cratesDir.resolve("$id.yml.v0.bak")), id)
             assertNotNull(manager.byId(id), id)
@@ -369,7 +622,19 @@ class CrateFileUpgradeTest {
     private fun writeCurrent(fileName: String, displayName: String = "Alpha") {
         val file = cratesDir.resolve(fileName)
         Files.createDirectories(file.parent)
-        Files.writeString(file, "config-version: 1\n" + crateYaml().replace("name: Alpha", "name: $displayName"))
+        Files.writeString(
+            file,
+            "config-version: 2\n" + crateYaml().replace("requiredKeys:", "required-keys:").replace("name: Alpha", "name: $displayName"),
+        )
+    }
+
+    /** [value] with each key of an item map in a list renamed to its kebab-case name. */
+    private fun withItemKeysRenamed(value: Any?): Any? {
+        if (value !is List<*>) return value
+        return value.map { item ->
+            if (item !is Map<*, *>) return@map item
+            item.entries.associate { (key, entry) -> (ITEM_KEYS[key] ?: key) to entry }
+        }
     }
 
     private fun path(name: String): String = cratesDir.resolve(name).toFile().path
@@ -392,6 +657,16 @@ class CrateFileUpgradeTest {
             items:
               - DIAMOND
     """.trimIndent()
+
+    private companion object {
+        /** A setting written under a name from before crate files of version 2. */
+        val OLD_NAME = Regex(
+            "(?m)^\\s*(- )?(requiredKeys|maxPulls|allowedWorlds|requireWorldGuard|opensRequired|guaranteedTier|" +
+                "providerItemId|customModelData|customItemId|broadcastMessage|adapter|itemId):",
+        )
+
+        val ITEM_KEYS = mapOf("adapter" to "provider", "itemId" to "item-id", "customModelData" to "custom-model-data")
+    }
 
     private val shippedCrates = listOf(
         "deepsea_slots.yml",

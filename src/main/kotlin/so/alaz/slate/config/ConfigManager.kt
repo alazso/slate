@@ -72,7 +72,9 @@ class ConfigManager(
      * file loads and validates, its settings become both [current] and [startup] and [debug] is set to its `debug`
      * value; otherwise nothing changes and the result holds the errors.
      *
-     * An upgrade step that throws is also logged with its stack trace and reported under `config`.
+     * A setting the file still has under an old name, which [ConfigFileUpgrades.readOldNames] lists, is read under its
+     * new name, and a warning that names both is logged and added to the warnings of the result. The file is not
+     * changed. An upgrade step that throws is also logged with its stack trace and reported under `config`.
      */
     @Synchronized
     fun load(): ValidationResult {
@@ -117,9 +119,10 @@ class ConfigManager(
     /** Reads and validates `config.yml`, for [ConfigHolder]. Call while [load] or [reload] holds the lock. */
     private fun read(): Loaded {
         val file = File(plugin.dataFolder, ConfigLoader.FILE_NAME)
+        val notes = mutableListOf<String>()
         val yaml = try {
             ConfigLoader(plugin.dataFolder.toPath(), { plugin.getResource(ConfigLoader.FILE_NAME) }, plugin.logger)
-                .upgrades(ConfigFileUpgrades.steps)
+                .upgrades(ConfigFileUpgrades.steps(notes::add))
                 .refuseNewer()
                 .load()
         } catch (failure: ConfigLoadException) {
@@ -130,14 +133,18 @@ class ConfigManager(
             validation = ValidationResult(listOf(ValidationError(file.path, "", failure.message.orEmpty())), emptyList())
             throw failure
         }
-        val result = validator.validate(file, yaml)
+        notes.forEach { LogUtil.warn("${file.path}: $it") }
+        val oldNames = ConfigFileUpgrades.readOldNames(yaml).map { ValidationWarning(file.path, it.old, it.describe()) }
+        oldNames.forEach(LogUtil::validationWarning)
+        val validated = validator.validate(file, yaml)
+        val result = validated.copy(warnings = oldNames + validated.warnings)
         validation = result
         if (!result.isValid) throw ConfigLoadException(describe(file, result.errors))
         return Loaded(parsePluginConfig(yaml), yaml.getBoolean("debug", false), yaml)
     }
 
     /**
-     * The failure message of a file with [errors], such as `config.yml has 2 errors: maxBulkOpenAmount must be >= 1;
+     * The failure message of a file with [errors], such as `config.yml has 2 errors: max-bulk-open-amount must be >= 1;
      * gui.menu.border-material: invalid material`. Past [SHOWN_ERRORS] errors it counts the rest, which the console
      * lists.
      */
@@ -156,11 +163,11 @@ class ConfigManager(
         return PluginConfig(
             configVersion = yaml.getInt("config-version", 1),
             language = yaml.getString("language", "en").orEmpty(),
-            broadcastPrefix = yaml.getString("broadcastPrefix", "<gold>[Slate]</gold> ").orEmpty(),
+            broadcastPrefix = yaml.getString("broadcast-prefix", "<gold>[Slate]</gold> ").orEmpty(),
             addMissingLocaleKeys = yaml.getBoolean("locales.add-missing-keys", true),
             formatPlaceholderOutput = yaml.getBoolean("placeholders.formatted-output", false),
-            crateScanRecursive = yaml.getBoolean("crateScanRecursive", false),
-            maxBulkOpenAmount = yaml.getInt("maxBulkOpenAmount", 10),
+            crateScanRecursive = yaml.getBoolean("crate-scan-recursive", false),
+            maxBulkOpenAmount = yaml.getInt("max-bulk-open-amount", 10),
             gui = GuiConfig(
                 clickCooldownMs = yaml.getLong("gui.click-cooldown-ms", 100L),
                 animationTimeoutSeconds = yaml.getLong("gui.animation-timeout-seconds", 30L),
@@ -205,8 +212,8 @@ class ConfigManager(
             user = yaml.getString("database.user", "slate").orEmpty(),
             password = yaml.getString("database.password", "").orEmpty(),
             sslMode = DatabaseSslMode.parse(yaml.getString("database.ssl-mode", "").orEmpty()) ?: DatabaseSslMode.PREFER,
-            poolSize = yaml.getInt("database.poolSize", 10),
-            connectionTimeout = yaml.getLong("database.connectionTimeoutMs", 30_000L).milliseconds,
+            poolSize = yaml.getInt("database.pool-size", 10),
+            connectionTimeout = yaml.getLong("database.connection-timeout-ms", 30_000L).milliseconds,
             asyncThreads = yaml.getInt("database.async-threads", 2),
         )
     }

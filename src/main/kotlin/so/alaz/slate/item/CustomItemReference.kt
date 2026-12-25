@@ -55,9 +55,9 @@ data class CustomItemReference(val plugin: CustomItemPlugin, val id: String) {
         }
 
         /**
-         * Reads a reference whose plugin is named apart from its id, as a crate file's `adapter` and `itemId` or
-         * `key.provider` and `key.providerItemId` give it. An id that starts with the same plugin's key or alias and a
-         * colon is read without them, so `itemsadder` with `itemsadder:gems:ruby` is `itemsadder:gems:ruby`.
+         * Reads a reference whose plugin is named apart from its id, as the `provider` and `item-id` of a reward item
+         * or `key.provider` and `key.item-id` of a crate file give it. An id that starts with the same plugin's key or
+         * alias and a colon is read without them, so `itemsadder` with `itemsadder:gems:ruby` is `itemsadder:gems:ruby`.
          *
          * @throws InvalidItemReferenceException if [plugin] names no [CustomItemPlugin] or the id is refused
          */

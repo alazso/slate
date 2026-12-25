@@ -168,9 +168,9 @@ class EditorConflictTest {
     private fun clickContext() = GuiClickContext(player, mockk(relaxed = true), 27, ClickType.LEFT)
 
     private fun crateYaml(name: String): String = """
-        config-version: 1
+        config-version: 2
         name: $name
-        requiredKeys: 1
+        required-keys: 1
         cooldown: 0s
         key:
           material: TRIPWIRE_HOOK

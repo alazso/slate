@@ -1,13 +1,13 @@
 # Agency-pick demo crate — espionage / noir theme.
 id: shadow_contract
-config-version: 1
+config-version: 2
 state: active
 language: en
 name: <gradient:#1f2937:#991b1b><bold>Shadow Contract</bold></gradient>
-requiredKeys: 2
-maxPulls: 200
+required-keys: 2
+max-pulls: 200
 cooldown: 2s
-allowedWorlds:
+allowed-worlds:
   - world
   - minecraft:overworld
 
@@ -19,7 +19,7 @@ requirements:
   regions:
     allow: []
     deny: []
-    requireWorldGuard: false
+    require-worldguard: false
 
 animation:
   enabled: true
@@ -63,7 +63,7 @@ key:
     - ''
     - <dark_gray>Right-click to accept the contract.</dark_gray>
   material: PAPER
-  customModelData:
+  custom-model-data:
     - 26501
   glowing: true
 
@@ -87,8 +87,8 @@ display:
 
 pity:
   enabled: true
-  opensRequired: 32
-  guaranteedTier: epic
+  opens-required: 32
+  guaranteed-tier: epic
 
 tiers:
   common:
@@ -110,7 +110,7 @@ prizes:
     tier: common
     weight: 155
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: GUNPOWDER
         amount: 16
@@ -124,7 +124,7 @@ prizes:
     tier: common
     weight: 140
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: TRIPWIRE_HOOK
         amount: 4
@@ -138,7 +138,7 @@ prizes:
     tier: common
     weight: 125
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: PAPER
         amount: 32
@@ -152,7 +152,7 @@ prizes:
     tier: common
     weight: 110
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: SPIDER_EYE
         amount: 8
@@ -168,7 +168,7 @@ prizes:
     tier: rare
     weight: 85
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: CROSSBOW
         amount: 1
@@ -184,7 +184,7 @@ prizes:
     tier: rare
     weight: 70
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: ENDER_PEARL
         amount: 4
@@ -200,7 +200,7 @@ prizes:
     tier: rare
     weight: 55
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: POTION
         amount: 3
@@ -214,11 +214,11 @@ prizes:
     tier: epic
     weight: 28
     broadcast: true
-    broadcastMessage: <gray>%player%</gray> <dark_red>recovered an</dark_red> <light_purple>Encrypted Drive</light_purple> <gray>from the Shadow Contract.</gray>
+    broadcast-message: <gray>%player%</gray> <dark_red>recovered an</dark_red> <light_purple>Encrypted Drive</light_purple> <gray>from the Shadow Contract.</gray>
     items:
       - material: LODESTONE
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26530
         pdc:
           slate:demo_reward: encrypted_drive
@@ -234,7 +234,7 @@ prizes:
     tier: epic
     weight: 20
     broadcast: true
-    broadcastMessage: <gold>%player%</gold> <gray>secured the</gray> <yellow>Handler Briefcase</yellow><gray>.</gray>
+    broadcast-message: <gold>%player%</gold> <gray>secured the</gray> <yellow>Handler Briefcase</yellow><gray>.</gray>
     items:
       - material: CHEST
         amount: 1
@@ -250,11 +250,11 @@ prizes:
     tier: legendary
     weight: 9
     broadcast: true
-    broadcastMessage: <gold><bold>%player%</bold></gold> <dark_red>accepted the Zero Hour Badge from the Shadow Contract!</dark_red>
+    broadcast-message: <gold><bold>%player%</bold></gold> <dark_red>accepted the Zero Hour Badge from the Shadow Contract!</dark_red>
     items:
       - material: NETHER_STAR
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26560
         pdc:
           slate:demo_reward: zero_hour_badge
@@ -270,7 +270,7 @@ prizes:
     tier: legendary
     weight: 4
     broadcast: true
-    broadcastMessage: <gold>%player%</gold> <yellow>cashed the Deep Cover Payout!</yellow>
+    broadcast-message: <gold>%player%</gold> <yellow>cashed the Deep Cover Payout!</yellow>
     commands:
       - give %player% minecraft:diamond 10
       - give %player% minecraft:totem_of_undying 1

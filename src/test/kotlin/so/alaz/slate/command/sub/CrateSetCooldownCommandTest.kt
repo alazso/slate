@@ -86,8 +86,8 @@ class CrateSetCooldownCommandTest {
         crateFile.writeText(
             """
             name: Alpha
-            requiredKeys: 1
-            maxPulls: -1
+            required-keys: 1
+            max-pulls: -1
             cooldown: 0s
             key:
               material: TRIPWIRE_HOOK

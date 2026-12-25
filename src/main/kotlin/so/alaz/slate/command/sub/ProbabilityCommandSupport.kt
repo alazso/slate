@@ -11,6 +11,7 @@ import so.alaz.slate.admin.CrateAdminOperations
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateEdit
+import so.alaz.slate.crate.CrateFileUpgrades
 import so.alaz.slate.crate.CrateState
 import so.alaz.slate.crate.CrateWriter
 import so.alaz.slate.crate.ReloadFileStatus
@@ -33,7 +34,7 @@ internal object ProbabilityCommandSupport {
     /**
      * The crate file of [crateId] in the crates folder, matched by file name in any letter case. The files and
      * subfolders the crate loader reads are searched: a name that starts with a dot is skipped, and with
-     * `crateScanRecursive` a subfolder reached through a symbolic link is not entered.
+     * `crate-scan-recursive` a subfolder reached through a symbolic link is not entered.
      */
     fun findCrateFile(crateId: String): File? =
         crateFiles().firstOrNull { it.nameWithoutExtension.equals(crateId, ignoreCase = true) }
@@ -117,9 +118,15 @@ internal object ProbabilityCommandSupport {
         !name.startsWith(".") && name.length > CRATE_FILE_SUFFIX.length &&
             name.endsWith(CRATE_FILE_SUFFIX, ignoreCase = true)
 
+    /**
+     * The crate file of [crateId], as [findCrateFile] finds it, parsed from the disk, with each setting it holds under
+     * an old name moved to its new name as [CrateFileUpgrades.readOldNames] moves it, or null when there is none.
+     */
     fun loadCrateFile(crateId: String): Pair<File, YamlConfiguration>? {
         val file = findCrateFile(crateId) ?: return null
-        return file to YamlConfiguration.loadConfiguration(file)
+        val yaml = YamlConfiguration.loadConfiguration(file)
+        CrateFileUpgrades.readOldNames(yaml)
+        return file to yaml
     }
 
     /**

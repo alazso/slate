@@ -175,8 +175,8 @@ internal object PendingJson {
  * `messages` and `broadcast` are left out when there is none. An item is either a `stack` with its `amount`, and
  * `"filled":true` when its placeholders were filled in before it was stored, or an `item` definition with an optional
  * `amount`, owed in full without one. A definition holds `material`, `amount`, and
- * when set `customItem`, `ignoredItemId`, `serialized`, `customModelData` and `pdc`, where `serialized` holds a
- * `serialized:<base64>` reference of the crate file as its bare base64.
+ * when set `customItem`, `ignoredItemId`, `serialized`, `customModelData`, `itemModel` and `pdc`, where `serialized`
+ * holds a `serialized:<base64>` reference of the crate file as its bare base64.
  */
 internal object SnapshotJson {
     fun write(snapshot: PrizeSnapshot?): String? = snapshot?.let {
@@ -232,6 +232,7 @@ internal object SnapshotJson {
         if (item.customModelData.isNotEmpty()) {
             add("customModelData", JsonArray().apply { item.customModelData.forEach(::add) })
         }
+        item.itemModel?.let { addProperty("itemModel", it) }
         if (item.pdc.isNotEmpty()) {
             add("pdc", JsonObject().apply { item.pdc.forEach { (key, value) -> addProperty(key, value) } })
         }
@@ -264,6 +265,7 @@ internal object SnapshotJson {
             customItem = customItem,
             serialized = json.get("serialized")?.takeUnless(JsonElement::isJsonNull)?.asString,
             customModelData = json.getAsJsonArray("customModelData")?.map { it.asFloat }.orEmpty(),
+            itemModel = json.get("itemModel")?.takeUnless(JsonElement::isJsonNull)?.asString,
             pdc = json.getAsJsonObject("pdc")?.entrySet()?.associate { (key, value) -> key to value.asString }.orEmpty(),
             ignoredItemId = reference.takeIf { customItem == null }
                 ?: json.get("ignoredItemId")?.takeUnless(JsonElement::isJsonNull)?.asString,

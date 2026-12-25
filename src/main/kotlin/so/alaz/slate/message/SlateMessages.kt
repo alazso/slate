@@ -61,8 +61,8 @@ class SlateMessages private constructor(
 
     /**
      * Sends the message under [key] to [sender]. To a player it is sent as [Messages.send] sends it: as chat with
-     * `broadcastPrefix` in front, or as the delivery section the locale file writes for it. To a sender that is not a
-     * player, the text [template] gives for [key] is sent as chat with `broadcastPrefix` in front, rendered for no
+     * `broadcast-prefix` in front, or as the delivery section the locale file writes for it. To a sender that is not a
+     * player, the text [template] gives for [key] is sent as chat with `broadcast-prefix` in front, rendered for no
      * viewer, and no delivery section is read. An empty message sends nothing.
      */
     fun send(sender: CommandSender, key: String, values: Map<String, Any?> = emptyMap()) {
@@ -75,7 +75,7 @@ class SlateMessages private constructor(
 
     /**
      * Sends [template], MiniMessage written in Slate's code or by the owner, to [sender] as chat, with
-     * `broadcastPrefix` in front when [withPrefix] is set. An empty template sends nothing.
+     * `broadcast-prefix` in front when [withPrefix] is set. An empty template sends nothing.
      */
     fun sendTemplate(
         sender: CommandSender,
@@ -95,7 +95,7 @@ class SlateMessages private constructor(
     }
 
     /**
-     * Renders [template], a broadcast the owner wrote, with `broadcastPrefix` in front and [values] supplied as this
+     * Renders [template], a broadcast the owner wrote, with `broadcast-prefix` in front and [values] supplied as this
      * class describes, its PlaceholderAPI placeholders filled in for [winner], and sends it to every player online
      * and the console. An empty template sends nothing. Belongs on the thread that owns [winner]; the sending itself
      * is chat, which Paper and Folia take from any thread.

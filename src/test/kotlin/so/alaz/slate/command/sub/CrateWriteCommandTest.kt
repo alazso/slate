@@ -42,7 +42,7 @@ class CrateWriteCommandTest {
         val manager = crateManager()
         val before = Files.readString(crateFile)
 
-        execute("crate set alpha requiredKeys 0")
+        execute("crate set alpha required-keys 0")
 
         assertEquals(before, Files.readString(crateFile))
         assertEquals(1, manager.byId("alpha")?.requiredKeys)
@@ -50,10 +50,30 @@ class CrateWriteCommandTest {
             messages.send(
                 sender,
                 MessageKeys.CRATE_WRITE_INVALID,
-                match { it["file"] == "crates/alpha.yml" && it["reason"].toString().contains("requiredKeys must be >= 1") },
+                match { it["file"] == "crates/alpha.yml" && it["reason"].toString().contains("required-keys must be >= 1") },
             )
         }
         verify(exactly = 0) { messages.send(sender, MessageKeys.CRATE_PATH_SET, any()) }
+    }
+
+    @Test
+    fun `set, get and unset with an old name act on the setting under its kebab-case name`() {
+        val manager = crateManager()
+
+        execute("crate set alpha requiredKeys 3")
+
+        val written = Files.readString(crateFile)
+        assertTrue(written.contains("required-keys: 3"), written)
+        assertFalse(written.contains("requiredKeys"), written)
+        assertEquals(3, manager.byId("alpha")?.requiredKeys)
+        verify { messages.send(sender, MessageKeys.CRATE_PATH_SET, match { it["path"] == "required-keys" }) }
+
+        execute("crate get alpha requiredKeys")
+        verify { messages.send(sender, MessageKeys.CRATE_PATH_VALUE, match { it["path"] == "required-keys" && it["value"] == "3" }) }
+
+        execute("crate unset alpha requiredKeys")
+        assertFalse(Files.readString(crateFile).contains("required-keys"), Files.readString(crateFile))
+        assertEquals(1, manager.byId("alpha")?.requiredKeys)
     }
 
     @Test
@@ -130,9 +150,9 @@ class CrateWriteCommandTest {
     }
 
     private fun crateYaml(name: String): String = """
-        config-version: 1
+        config-version: 2
         name: $name
-        requiredKeys: 1
+        required-keys: 1
         cooldown: 0s
         key:
           material: TRIPWIRE_HOOK

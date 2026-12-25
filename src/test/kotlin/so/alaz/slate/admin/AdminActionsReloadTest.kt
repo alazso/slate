@@ -92,8 +92,8 @@ class AdminActionsReloadTest {
         }
         val configManager = mockk<ConfigManager>()
         val failure = "The reload failed, so the settings in effect stay active and no value read by this reload is " +
-            "used: config.yml has an error: maxBulkOpenAmount must be >= 1"
-        val error = ValidationError("config.yml", "maxBulkOpenAmount", "maxBulkOpenAmount must be >= 1")
+            "used: config.yml has an error: max-bulk-open-amount must be >= 1"
+        val error = ValidationError("config.yml", "max-bulk-open-amount", "max-bulk-open-amount must be >= 1")
         every { configManager.reload() } returns ConfigReloadResult(
             ValidationResult(listOf(error), emptyList()),
             failure,

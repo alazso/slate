@@ -107,15 +107,15 @@ class CrateItemChecksTest {
         assertNotNull(manager.byId("alpha"))
         assertEquals(
             listOf(
-                "[Config] ${crateFile.path} :: prizes.p1.items[0].itemId :: nexo:ruby was not built: " +
+                "[Config] ${crateFile.path} :: prizes.p1.items[0].item-id :: nexo:ruby was not built: " +
                     "Nexo has no item with that id (UNKNOWN_ID); menus show a placeholder in its place",
             ),
             warnings().map { it.message },
         )
         val warning = summary.cratePerFileResults[crateFile.path]?.warnings.orEmpty().single()
-        assertEquals("prizes.p1.items[0].itemId", warning.keyPath)
+        assertEquals("prizes.p1.items[0].item-id", warning.keyPath)
         assertEquals(
-            listOf(CrateItemProblem("prizes.p1.items[0].itemId", CustomItemReference.parse("nexo:ruby"), CustomItems.Built.Reason.UNKNOWN_ID)),
+            listOf(CrateItemProblem("prizes.p1.items[0].item-id", CustomItemReference.parse("nexo:ruby"), CustomItems.Built.Reason.UNKNOWN_ID)),
             manager.itemProblems("alpha"),
         )
     }
@@ -132,9 +132,9 @@ class CrateItemChecksTest {
         assertNotNull(manager.byId("alpha"))
         assertEquals(
             listOf(
-                "[Config] ${crateFile.path} :: key.providerItemId :: nexo:ruby_key was not built: " +
+                "[Config] ${crateFile.path} :: key.item-id :: nexo:ruby_key was not built: " +
                     "Nexo failed to build it (FAILED); menus show a placeholder in its place",
-                "[Config] ${crateFile.path} :: prizes.p1.items[0].itemId :: nexo:ruby was not built: " +
+                "[Config] ${crateFile.path} :: prizes.p1.items[0].item-id :: nexo:ruby was not built: " +
                     "Nexo failed to build it (FAILED); menus show a placeholder in its place",
             ),
             warnings().map { it.message },
@@ -222,12 +222,12 @@ class CrateItemChecksTest {
 
         assertEquals(
             listOf(
-                "[Config] ${cratesDir.resolve("hdb.yml").path} :: key.providerItemId :: headdatabase:1234 was not built: " +
+                "[Config] ${cratesDir.resolve("hdb.yml").path} :: key.item-id :: headdatabase:1234 was not built: " +
                     "HeadDatabase has no item with that id (UNKNOWN_ID); menus show a placeholder in its place",
-                "[Config] ${cratesDir.resolve("mmoitems.yml").path} :: key.providerItemId :: " +
+                "[Config] ${cratesDir.resolve("mmoitems.yml").path} :: key.item-id :: " +
                     "mmoitems:MISCELLANEOUS:CRATE_KEY was not built: " +
                     "MMOItems has no item with that id (UNKNOWN_ID); menus show a placeholder in its place",
-                "[Config] ${cratesDir.resolve("oraxen.yml").path} :: key.providerItemId :: oraxen:ruby_key was not built: " +
+                "[Config] ${cratesDir.resolve("oraxen.yml").path} :: key.item-id :: oraxen:ruby_key was not built: " +
                     "Oraxen has no item with that id (UNKNOWN_ID); menus show a placeholder in its place",
             ),
             warnings().map { it.message }.sorted(),
@@ -236,12 +236,12 @@ class CrateItemChecksTest {
     }
 
     private fun keyedCrateYaml(provider: String, providerItemId: String): String = """
-        config-version: 1
+        config-version: 2
         name: Keyed
         key:
           material: TRIPWIRE_HOOK
           provider: $provider
-          providerItemId: "$providerItemId"
+          item-id: "$providerItemId"
         prizes:
           p1:
             weight: 1
@@ -259,17 +259,17 @@ class CrateItemChecksTest {
     private fun warnings(): List<LogRecord> = records.filter { it.level == Level.WARNING }
 
     private fun nexoCrateYaml(): String = """
-        config-version: 1
+        config-version: 2
         name: Alpha
         key:
           material: TRIPWIRE_HOOK
           provider: nexo
-          providerItemId: ruby_key
+          item-id: ruby_key
         prizes:
           p1:
             weight: 1
             items:
-              - itemId: nexo:ruby
+              - item-id: nexo:ruby
                 amount: 1
     """.trimIndent() + "\n"
 }

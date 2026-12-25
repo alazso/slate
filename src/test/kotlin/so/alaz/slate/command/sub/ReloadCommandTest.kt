@@ -76,12 +76,12 @@ class ReloadCommandTest {
 
     @Test
     fun `a reload of a config yml with an error keeps the settings in effect and sends the sender the failure line`() {
-        writeConfig("maxBulkOpenAmount: 10" to "maxBulkOpenAmount: 0")
+        writeConfig("max-bulk-open-amount: 10" to "max-bulk-open-amount: 0")
 
         reload()
 
         val line = "The reload failed, so the settings in effect stay active and no value read by this reload is used: " +
-            "config.yml has an error: maxBulkOpenAmount must be >= 1"
+            "config.yml has an error: max-bulk-open-amount must be >= 1"
         verify { messages.send(sender, MessageKeys.RELOAD_CONFIG_FAILED, mapOf("line" to line)) }
         assertEquals(10, configManager.current.maxBulkOpenAmount)
         verify(exactly = 0) { messages.send(sender, MessageKeys.RELOAD_RESTART_PENDING, any()) }

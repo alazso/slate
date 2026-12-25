@@ -191,7 +191,7 @@ class KeyServiceImplTest {
     }
 
     @Test
-    fun `physical hasKey counts matching stacks against requiredKeys on the player's thread`() = runTest {
+    fun `physical hasKey counts matching stacks against required-keys on the player's thread`() = runTest {
         ensureSlateKeysInitialized()
         val crate = strictCrate(requiredKeys = 3)
         val crateManager = mockk<CrateManager>()
@@ -414,7 +414,7 @@ class KeyServiceImplTest {
         val refused = assertThrows<CrateConfigException> { KeyItems.mint(crate, 1) }
 
         assertEquals(
-            "key.providerItemId of crate '${crate.id}': itemsadder:keys/strict_key was not built: " +
+            "key.item-id of crate '${crate.id}': itemsadder:keys/strict_key was not built: " +
                 "ItemsAdder is not installed, not enabled or not visible to Slate (PLUGIN_OFF)",
             refused.message,
         )
@@ -433,7 +433,7 @@ class KeyServiceImplTest {
 
             assertEquals(CustomItemPlugin.NEXO, loading.plugin)
             assertEquals(
-                "key.providerItemId of crate '${crate.id}': nexo:slate:key was not built: " +
+                "key.item-id of crate '${crate.id}': nexo:slate:key was not built: " +
                     "Nexo is still loading its items (NOT_READY)",
                 loading.message,
             )
@@ -455,7 +455,7 @@ class KeyServiceImplTest {
 
             assertFalse(refused is ItemPluginLoadingException)
             assertEquals(
-                "key.providerItemId of crate '${crate.id}': nexo:slate:key was not built: " +
+                "key.item-id of crate '${crate.id}': nexo:slate:key was not built: " +
                     "Nexo has no item with that id (UNKNOWN_ID)",
                 refused.message,
             )
@@ -538,7 +538,7 @@ class KeyServiceImplTest {
             val refused = assertThrows<CrateConfigException> { KeyItems.mint(crate, 1) }
 
             assertEquals(
-                "key.providerItemId of crate '${crate.id}': headdatabase:1234 was not built: " +
+                "key.item-id of crate '${crate.id}': headdatabase:1234 was not built: " +
                     "HeadDatabase has no item with that id (UNKNOWN_ID)",
                 refused.message,
             )

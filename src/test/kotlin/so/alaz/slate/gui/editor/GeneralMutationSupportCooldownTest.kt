@@ -133,10 +133,10 @@ class GeneralMutationSupportCooldownTest {
 
     private fun crateYaml(): String = """
         name: Alpha
-        requiredKeys: 1
-        maxPulls: -1
+        required-keys: 1
+        max-pulls: -1
         cooldown: 0s
-        allowedWorlds:
+        allowed-worlds:
           - world
         key:
           material: TRIPWIRE_HOOK

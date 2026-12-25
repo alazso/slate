@@ -50,9 +50,9 @@ class CrateIdPathTest {
     private val slateConfig = dataFolder.resolve("config.yml")
     private val messages = mockk<SlateMessages>(relaxed = true)
     private val goldYaml = """
-        config-version: 1
+        config-version: 2
         name: Gold
-        requiredKeys: 1
+        required-keys: 1
         cooldown: 0s
         key:
           material: TRIPWIRE_HOOK

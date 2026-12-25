@@ -63,10 +63,31 @@ class RewardMutationSupportTest {
     }
 
     @Test
+    fun `an item with model data and an item model is written under the names the key section uses and reads back`() {
+        val crate = weightedCrate()
+        val state = RewardMutationSupport.fromCrate(crate)
+        val item = PrizeItem(
+            material = "DIAMOND",
+            amount = 1,
+            customModelData = listOf(4f),
+            itemModel = "minecraft:heart_of_the_sea",
+        )
+        RewardMutationSupport.setItems(state, "reward-a", listOf(item))
+
+        val yaml = YamlConfiguration()
+        RewardMutationSupport.writeToYaml(state, yaml)
+
+        val itemMap = yaml.getMapList("prizes.reward-a.items").single()
+        assertEquals(listOf("material", "amount", "custom-model-data", "item-model"), itemMap.keys.toList())
+        assertEquals("minecraft:heart_of_the_sea", itemMap["item-model"])
+        assertEquals(listOf(item), RewardMutationSupport.fromYaml(yaml).rewards.getValue("reward-a").items)
+    }
+
+    @Test
     fun `fromYaml names the items list of a prize whose custom item is refused`() {
         val yaml = YamlConfiguration()
         yaml.set("prizes.reward-a.weight", 1)
-        yaml.set("prizes.reward-a.items", listOf(mapOf("itemId" to "craftengine:topaz")))
+        yaml.set("prizes.reward-a.items", listOf(mapOf("item-id" to "craftengine:topaz")))
 
         val refused = assertThrows<RewardMutationSupport.RefusedItemsException> { RewardMutationSupport.fromYaml(yaml) }
 
@@ -75,14 +96,14 @@ class RewardMutationSupportTest {
     }
 
     @Test
-    fun `an itemId that names no custom item is written back unchanged`() {
+    fun `an item-id that names no custom item is written back unchanged`() {
         val yaml = YamlConfiguration()
         yaml.set(
             "prizes.reward-a.items",
             listOf(
-                mapOf("material" to "DIAMOND", "itemId" to "gems:ruby"),
-                mapOf("adapter" to "vanilla", "material" to "EMERALD", "itemId" to "nexo:ruby"),
-                mapOf("material" to "STONE", "itemId" to "nexo:ruby"),
+                mapOf("material" to "DIAMOND", "item-id" to "gems:ruby"),
+                mapOf("provider" to "vanilla", "material" to "EMERALD", "item-id" to "nexo:ruby"),
+                mapOf("material" to "STONE", "item-id" to "nexo:ruby"),
             ),
         )
         val state = RewardMutationSupport.fromYaml(yaml)
@@ -91,12 +112,12 @@ class RewardMutationSupportTest {
         RewardMutationSupport.writeToYaml(state, written)
 
         val items = written.getMapList("prizes.reward-a.items")
-        assertEquals("gems:ruby", items[0]["itemId"])
-        assertFalse(items[0].containsKey("adapter"))
-        assertEquals("vanilla", items[1]["adapter"])
-        assertEquals("nexo:ruby", items[1]["itemId"])
-        assertFalse(items[2].containsKey("adapter"))
-        assertEquals("nexo:ruby", items[2]["itemId"])
+        assertEquals("gems:ruby", items[0]["item-id"])
+        assertFalse(items[0].containsKey("provider"))
+        assertEquals("vanilla", items[1]["provider"])
+        assertEquals("nexo:ruby", items[1]["item-id"])
+        assertFalse(items[2].containsKey("provider"))
+        assertEquals("nexo:ruby", items[2]["item-id"])
         assertEquals(state.rewards, RewardMutationSupport.fromYaml(written).rewards)
     }
 
@@ -171,9 +192,9 @@ class RewardMutationSupportTest {
                 # The rare one.
                 weight: 3
                 items:
-                  - adapter: vanilla
+                  - provider: vanilla
                     material: EMERALD
-                    itemId: nexo:ruby
+                    item-id: nexo:ruby
                     glint: true
         """
         val yaml = yaml(text)

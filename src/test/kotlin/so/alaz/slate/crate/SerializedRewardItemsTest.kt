@@ -115,9 +115,9 @@ class SerializedRewardItemsTest {
         Files.writeString(
             file,
             """
-            config-version: 1
+            config-version: 2
             name: Alpha
-            requiredKeys: 1
+            required-keys: 1
             key:
               material: TRIPWIRE_HOOK
             prizes:
@@ -155,7 +155,7 @@ class SerializedRewardItemsTest {
                     ValidationWarning(
                         path,
                         "prizes.p2.items[1].serialized",
-                        "serialized item does not decode, so the itemId or material of the item is given in its " +
+                        "serialized item does not decode, so the item-id or material of the item is given in its " +
                             "place: $refused",
                     ),
                 ),

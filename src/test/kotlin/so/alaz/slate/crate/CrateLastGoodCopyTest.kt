@@ -63,7 +63,7 @@ class CrateLastGoodCopyTest {
     fun `a restart after a broken hand edit of a crate never saved by Slate loads its last good copy`() {
         Files.writeString(gold, goldYaml())
         manager().load()
-        val broken = goldYaml(name = "Gold").replace("requiredKeys: 1", "requiredKeys: 0")
+        val broken = goldYaml(name = "Gold").replace("required-keys: 1", "required-keys: 0")
         Files.writeString(gold, broken)
 
         val restarted = manager()
@@ -73,7 +73,7 @@ class CrateLastGoodCopyTest {
         assertEquals(ReloadFileStatus.RETAINED_LAST_GOOD, outcome?.status)
         assertEquals("gold", outcome?.crateId)
         assertEquals("backups/crates/last-good/gold.yml", outcome?.lastGoodCopy)
-        assertTrue(outcome?.details.orEmpty().contains("requiredKeys must be >= 1"), outcome?.details)
+        assertTrue(outcome?.details.orEmpty().contains("required-keys must be >= 1"), outcome?.details)
         assertEquals(1, summary.cratesLoaded)
         assertEquals(0, summary.cratesFailed)
         assertEquals("Gold", restarted.byId("gold")?.name)
@@ -117,7 +117,7 @@ class CrateLastGoodCopyTest {
     fun `a broken file with a last good copy that does not load either fails at startup`() {
         Files.writeString(gold, "name: [unclosed\n")
         Files.createDirectories(copy.parent)
-        Files.writeString(copy, goldYaml().replace("requiredKeys: 1", "requiredKeys: 0"))
+        Files.writeString(copy, goldYaml().replace("required-keys: 1", "required-keys: 0"))
 
         val summary = manager().load()
 
@@ -149,9 +149,9 @@ class CrateLastGoodCopyTest {
     }
 
     private fun goldYaml(name: String = "Gold"): String = """
-        config-version: 1
+        config-version: 2
         name: $name
-        requiredKeys: 1
+        required-keys: 1
         cooldown: 0s
         key:
           material: TRIPWIRE_HOOK

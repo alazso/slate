@@ -85,7 +85,7 @@ internal object RewardMutationSupport {
                     weight = yaml.getInt("prizes.$rewardId.weight", 0),
                     chance = (yaml.get("prizes.$rewardId.chance") as? Number)?.toDouble(),
                     broadcast = yaml.getBoolean("prizes.$rewardId.broadcast", false),
-                    broadcastMessage = yaml.getString("prizes.$rewardId.broadcastMessage", "").orEmpty(),
+                    broadcastMessage = yaml.getString("prizes.$rewardId.broadcast-message", "").orEmpty(),
                     items = readItems(yaml, "prizes.$rewardId.items"),
                     commands = yaml.getStringList("prizes.$rewardId.commands").toMutableList(),
                     messages = yaml.getStringList("prizes.$rewardId.messages").toMutableList(),
@@ -312,7 +312,7 @@ internal object RewardMutationSupport {
             write("weight", entry.weight, section.getInt("weight", 0))
         }
         write("broadcast", entry.broadcast, section.getBoolean("broadcast", false))
-        write("broadcastMessage", entry.broadcastMessage, section.getString("broadcastMessage", "").orEmpty())
+        write("broadcast-message", entry.broadcastMessage, section.getString("broadcast-message", "").orEmpty())
         if (full || entry.items != currentItems(section)) {
             section.set("items", entry.items.takeIf { it.isNotEmpty() }?.map { serializePrizeItem(it) })
         }
@@ -366,6 +366,7 @@ internal object RewardMutationSupport {
             item.ignoredItemId == null &&
             item.serialized == null &&
             item.customModelData.isEmpty() &&
+            item.itemModel == null &&
             item.pdc.isEmpty() &&
             item.amount == 1
         ) {
@@ -374,13 +375,14 @@ internal object RewardMutationSupport {
         return linkedMapOf<String, Any?>(
             "material" to item.material,
             "amount" to item.amount,
-            "adapter" to VANILLA_ADAPTER.takeIf { item.ignoredItemId?.let(CustomItemReference::namesPlugin) == true },
-            "itemId" to (item.customItem?.text ?: item.ignoredItemId),
+            "provider" to VANILLA_PROVIDER.takeIf { item.ignoredItemId?.let(CustomItemReference::namesPlugin) == true },
+            "item-id" to (item.customItem?.text ?: item.ignoredItemId),
             "serialized" to item.serialized,
-            "customModelData" to item.customModelData.takeIf { it.isNotEmpty() },
+            "custom-model-data" to item.customModelData.takeIf { it.isNotEmpty() },
+            "item-model" to item.itemModel,
             "pdc" to item.pdc.takeIf { it.isNotEmpty() },
         ).filterValues { it != null }
     }
 
-    private const val VANILLA_ADAPTER = "vanilla"
+    private const val VANILLA_PROVIDER = "vanilla"
 }

@@ -23,6 +23,7 @@ class SnapshotJsonTest {
                     ),
                     amount = 2,
                 ),
+                SnapshotItem.Unbuilt(PrizeItem(material = "DIAMOND", itemModel = "minecraft:heart_of_the_sea")),
                 SnapshotItem.Unbuilt(PrizeItem(material = "STONE")),
             ),
             commands = listOf("give %player% diamond", "say \"quoted\" \\ back"),

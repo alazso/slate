@@ -1,13 +1,13 @@
 # Slot-machine demo crate — ocean / treasure theme.
 id: deepsea_slots
-config-version: 1
+config-version: 2
 state: active
 language: en
 name: <gradient:#0284c7:#2dd4bf><bold>Deepsea Slots</bold></gradient>
-requiredKeys: 2
-maxPulls: 220
+required-keys: 2
+max-pulls: 220
 cooldown: 2s
-allowedWorlds:
+allowed-worlds:
   - world
   - minecraft:overworld
 
@@ -19,7 +19,7 @@ requirements:
   regions:
     allow: []
     deny: []
-    requireWorldGuard: false
+    require-worldguard: false
 
 animation:
   enabled: true
@@ -67,7 +67,7 @@ key:
     - ''
     - <aqua>Right-click the anchored crate to spin.</aqua>
   material: NAUTILUS_SHELL
-  customModelData:
+  custom-model-data:
     - 26401
   glowing: true
 
@@ -91,8 +91,8 @@ display:
 
 pity:
   enabled: true
-  opensRequired: 38
-  guaranteedTier: legendary
+  opens-required: 38
+  guaranteed-tier: legendary
 
 tiers:
   common:
@@ -114,7 +114,7 @@ prizes:
     tier: common
     weight: 150
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: KELP
         amount: 32
@@ -128,7 +128,7 @@ prizes:
     tier: common
     weight: 140
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: SAND
         amount: 48
@@ -142,7 +142,7 @@ prizes:
     tier: common
     weight: 125
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: PRISMARINE_SHARD
         amount: 24
@@ -156,7 +156,7 @@ prizes:
     tier: common
     weight: 110
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: COD
         amount: 16
@@ -172,7 +172,7 @@ prizes:
     tier: rare
     weight: 82
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: HEART_OF_THE_SEA
         amount: 1
@@ -186,13 +186,13 @@ prizes:
     tier: rare
     weight: 68
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: PRISMARINE_SHARD
         amount: 32
       - material: TRIDENT
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26420
         pdc:
           slate:demo_reward: rusty_trident
@@ -204,7 +204,7 @@ prizes:
     tier: rare
     weight: 52
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: SPONGE
         amount: 6
@@ -220,7 +220,7 @@ prizes:
     tier: epic
     weight: 26
     broadcast: true
-    broadcastMessage: <aqua>%player%</aqua> <gray>surfaced</gray> <dark_aqua>Drowned Treasure</dark_aqua> <gray>from the slots!</gray>
+    broadcast-message: <aqua>%player%</aqua> <gray>surfaced</gray> <dark_aqua>Drowned Treasure</dark_aqua> <gray>from the slots!</gray>
     items:
       - material: TRIDENT
         amount: 1
@@ -236,7 +236,7 @@ prizes:
     tier: epic
     weight: 18
     broadcast: true
-    broadcastMessage: <dark_aqua>%player%</dark_aqua> <gray>aligned a</gray> <aqua>Guardian Core</aqua> <gray>on Deepsea Slots!</gray>
+    broadcast-message: <dark_aqua>%player%</dark_aqua> <gray>aligned a</gray> <aqua>Guardian Core</aqua> <gray>on Deepsea Slots!</gray>
     items:
       - material: PRISMARINE
         amount: 32
@@ -252,11 +252,11 @@ prizes:
     tier: legendary
     weight: 10
     broadcast: true
-    broadcastMessage: <gold><bold>%player%</bold></gold> <aqua>won Neptune's Trident on the Deepsea Slots!</aqua>
+    broadcast-message: <gold><bold>%player%</bold></gold> <aqua>won Neptune's Trident on the Deepsea Slots!</aqua>
     items:
       - material: TRIDENT
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26460
         pdc:
           slate:demo_reward: neptune_trident
@@ -273,7 +273,7 @@ prizes:
     tier: legendary
     weight: 5
     broadcast: true
-    broadcastMessage: <gold>%player%</gold> <yellow>cashed in the Tidal Jackpot on Deepsea Slots!</yellow>
+    broadcast-message: <gold>%player%</gold> <yellow>cashed in the Tidal Jackpot on Deepsea Slots!</yellow>
     commands:
       - give %player% minecraft:heart_of_the_sea 2
       - give %player% minecraft:diamond 12

@@ -22,19 +22,19 @@ class ConfigReloadTest {
 
     @Test
     fun `a reload of a config yml with an error keeps the settings in effect and names the error`() {
-        writeConfig("maxBulkOpenAmount: 10" to "maxBulkOpenAmount: 7")
+        writeConfig("max-bulk-open-amount: 10" to "max-bulk-open-amount: 7")
         val manager = loaded()
 
-        writeConfig("maxBulkOpenAmount: 10" to "maxBulkOpenAmount: 0")
+        writeConfig("max-bulk-open-amount: 10" to "max-bulk-open-amount: 0")
         val result = manager.reload()
 
         assertFalse(result.applied)
         assertEquals(
             "The reload failed, so the settings in effect stay active and no value read by this reload is used: " +
-                "config.yml has an error: maxBulkOpenAmount must be >= 1",
+                "config.yml has an error: max-bulk-open-amount must be >= 1",
             result.failure,
         )
-        assertEquals("maxBulkOpenAmount", result.validation.errors.single().keyPath)
+        assertEquals("max-bulk-open-amount", result.validation.errors.single().keyPath)
         assertEquals(7, manager.current.maxBulkOpenAmount)
     }
 
@@ -43,7 +43,7 @@ class ConfigReloadTest {
         val manager = loaded()
         val before = manager.current
 
-        Files.writeString(configFile, "config-version: 4\nmaxBulkOpenAmount: [\n")
+        Files.writeString(configFile, "config-version: 5\nmax-bulk-open-amount: [\n")
         val result = manager.reload()
 
         val failure = checkNotNull(result.failure)
@@ -57,7 +57,7 @@ class ConfigReloadTest {
     fun `a failure message names the first three errors and counts the rest`() {
         val manager = loaded()
         writeConfig(
-            "maxBulkOpenAmount: 10" to "maxBulkOpenAmount: 0",
+            "max-bulk-open-amount: 10" to "max-bulk-open-amount: 0",
             "click-cooldown-ms: 100" to "click-cooldown-ms: -1",
             "animation-timeout-seconds: 30" to "animation-timeout-seconds: 0",
             "rows: 4" to "rows: 7",
@@ -68,7 +68,7 @@ class ConfigReloadTest {
 
         assertEquals(5, result.validation.errors.size)
         assertEquals(
-            "config.yml has 5 errors: maxBulkOpenAmount must be >= 1; gui.click-cooldown-ms must be >= 0; " +
+            "config.yml has 5 errors: max-bulk-open-amount must be >= 1; gui.click-cooldown-ms must be >= 0; " +
                 "gui.animation-timeout-seconds must be > 0; and 2 more, which the console lists",
             checkNotNull(result.failure).substringAfter("is used: "),
         )
@@ -97,7 +97,7 @@ class ConfigReloadTest {
     fun `a reload that changes no database key waits for nothing`() {
         val manager = loaded()
 
-        writeConfig("maxBulkOpenAmount: 10" to "maxBulkOpenAmount: 3")
+        writeConfig("max-bulk-open-amount: 10" to "max-bulk-open-amount: 3")
         val result = manager.reload()
 
         assertTrue(result.applied)
@@ -111,7 +111,7 @@ class ConfigReloadTest {
         writeConfig("type: sqlite" to "type: postgresql")
         manager.reload()
 
-        writeConfig("type: sqlite" to "type: postgresql", "maxBulkOpenAmount: 10" to "maxBulkOpenAmount: 0")
+        writeConfig("type: sqlite" to "type: postgresql", "max-bulk-open-amount: 10" to "max-bulk-open-amount: 0")
         val result = manager.reload()
 
         assertFalse(result.applied)
@@ -135,7 +135,7 @@ class ConfigReloadTest {
         val manager = loaded()
         manager.debug.toggle()
 
-        writeConfig("maxBulkOpenAmount: 10" to "maxBulkOpenAmount: 0")
+        writeConfig("max-bulk-open-amount: 10" to "max-bulk-open-amount: 0")
         assertFalse(manager.reload().applied)
 
         assertTrue(manager.debug.isOn)
@@ -162,7 +162,7 @@ class ConfigReloadTest {
 
     @Test
     fun `a reload before any load succeeded is refused`() {
-        Files.writeString(configFile, "config-version: 4\nmaxBulkOpenAmount: 0\n")
+        Files.writeString(configFile, "config-version: 5\nmax-bulk-open-amount: 0\n")
         val manager = ConfigManager(plugin())
         assertFalse(manager.load().isValid)
 

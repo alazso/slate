@@ -41,16 +41,16 @@ object CrateProbabilityCommand {
     private val editablePaths = listOf(
         "name",
         "state",
-        "requiredKeys",
-        "maxPulls",
+        "required-keys",
+        "max-pulls",
         "cooldown",
-        "allowedWorlds",
+        "allowed-worlds",
         "selection.mode",
         "selection.structure",
         "selection.allow-empty",
         "selection.empty-weight",
         "key.provider",
-        "key.providerItemId",
+        "key.item-id",
         "key.material",
         "key.name",
     )
@@ -146,7 +146,7 @@ object CrateProbabilityCommand {
                             set("name", crateId)
                             set("selection.mode", "weighted")
                             set("selection.structure", "flat")
-                            set("requiredKeys", 1)
+                            set("required-keys", 1)
                             set("key.material", "TRIPWIRE_HOOK")
                             set("prizes.default.name", "Default Reward")
                             set("prizes.default.weight", 1)
@@ -248,7 +248,7 @@ object CrateProbabilityCommand {
                             .suggests { _, builder -> CommandHelpers.suggest(builder, editablePaths) }
                             .executes { context ->
                                 val crateId = StringArgumentType.getString(context, "crate")
-                                val path = StringArgumentType.getString(context, "path")
+                                val path = CrateFileUpgrades.currentName(StringArgumentType.getString(context, "path"))
                                 val loaded = ProbabilityCommandSupport.loadCrateFile(crateId)
                                 if (loaded == null) {
                                     CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to crateId))
@@ -279,7 +279,7 @@ object CrateProbabilityCommand {
                                 Commands.argument("value", StringArgumentType.greedyString())
                                     .executes { context ->
                                         val crateId = StringArgumentType.getString(context, "crate")
-                                        val path = StringArgumentType.getString(context, "path")
+                                        val path = CrateFileUpgrades.currentName(StringArgumentType.getString(context, "path"))
                                         val rawValue = StringArgumentType.getString(context, "value")
                                         val crate = ProbabilityCommandSupport.requireCrate(crateId)
                                         if (crate == null) {
@@ -331,7 +331,7 @@ object CrateProbabilityCommand {
                             .suggests { _, builder -> CommandHelpers.suggest(builder, editablePaths) }
                             .executes { context ->
                                 val crateId = StringArgumentType.getString(context, "crate")
-                                val path = StringArgumentType.getString(context, "path")
+                                val path = CrateFileUpgrades.currentName(StringArgumentType.getString(context, "path"))
                                 val crate = ProbabilityCommandSupport.requireCrate(crateId)
                                 if (crate == null) {
                                     CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to crateId))

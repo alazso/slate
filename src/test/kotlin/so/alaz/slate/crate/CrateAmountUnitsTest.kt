@@ -148,7 +148,7 @@ class CrateAmountUnitsTest {
         mockkObject(LogUtil)
         try {
             load(dataFolder, CrateAmountUnits.start(dataFolder))
-            verify(exactly = 1) { LogUtil.warn(match { "crateScanRecursive" in it && "rare/beta.yml" in it }) }
+            verify(exactly = 1) { LogUtil.warn(match { "crate-scan-recursive" in it && "rare/beta.yml" in it }) }
         } finally {
             unmockkObject(LogUtil)
         }
@@ -227,7 +227,7 @@ class CrateAmountUnitsTest {
 
     private fun crateYaml(): String = """
         name: Alpha
-        requiredKeys: 1
+        required-keys: 1
         cooldown: 0s
         key:
           material: TRIPWIRE_HOOK

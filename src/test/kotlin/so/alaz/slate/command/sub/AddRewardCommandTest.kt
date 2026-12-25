@@ -127,9 +127,9 @@ class AddRewardCommandTest {
         Files.writeString(
             crateFile,
             """
-            config-version: 1
+            config-version: 2
             name: Alpha
-            requiredKeys: 1
+            required-keys: 1
             key:
               material: TRIPWIRE_HOOK
             prizes:

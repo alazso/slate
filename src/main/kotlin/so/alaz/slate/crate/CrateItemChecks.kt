@@ -39,7 +39,7 @@ data class UndecodableItem(
     /** Why the item does not decode and what is given in its place, as one clause for a log line. */
     fun describe(): String =
         if (fallback) {
-            "serialized item does not decode, so the itemId or material of the item is given in its place: $reason"
+            "serialized item does not decode, so the item-id or material of the item is given in its place: $reason"
         } else {
             "serialized item does not decode, so it is not given: $reason"
         }
@@ -51,7 +51,7 @@ data class UndecodableItem(
  */
 object CrateItemChecks {
     /** The setting of the crate file that names the custom key item. */
-    const val KEY_SETTING = "key.providerItemId"
+    const val KEY_SETTING = "key.item-id"
 
     /** Whether [crate] names a custom item of [plugin]. */
     fun usesPlugin(crate: CrateDefinition, plugin: CustomItemPlugin): Boolean =
@@ -110,7 +110,7 @@ object CrateItemChecks {
         return if (outcome.item == null) outcome.customItemMiss else null
     }
 
-    private fun rewardSetting(prize: Prize, index: Int): String = "prizes.${prize.id}.items[$index].itemId"
+    private fun rewardSetting(prize: Prize, index: Int): String = "prizes.${prize.id}.items[$index].item-id"
 
     /** A custom [item] of a crate, the [setting] that names it and the [request] that builds one of it. */
     private data class NamedItem(val setting: String, val item: CustomItemReference, val request: ItemBuildRequest)

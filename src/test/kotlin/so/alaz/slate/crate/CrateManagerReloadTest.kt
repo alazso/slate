@@ -146,7 +146,7 @@ class CrateManagerReloadTest {
                       - spawn
                     deny:
                       - no_crates
-                    requireWorldGuard: true
+                    require-worldguard: true
             """.trimIndent(),
         )
         val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
@@ -154,7 +154,7 @@ class CrateManagerReloadTest {
         val crate = manager.byId("alpha")
 
         assertEquals(1, summary.cratesLoaded)
-        assertEquals(1, crate?.crateVersion)
+        assertEquals(2, crate?.crateVersion)
         assertEquals(CrateState.HIDDEN, crate?.lifecycle?.state)
         assertEquals(setOf("slate.crate.alpha.open"), crate?.requirements?.permissions?.open)
         assertEquals(setOf("slate.crate.alpha.list"), crate?.requirements?.permissions?.list)
@@ -437,7 +437,7 @@ class CrateManagerReloadTest {
             crateFile.writeText(
                 validCrateYaml().replace(
                     "  material: TRIPWIRE_HOOK",
-                    "  material: TRIPWIRE_HOOK\n  provider: itemsadder\n  providerItemId: itemsadder:keys/alpha",
+                    "  material: TRIPWIRE_HOOK\n  provider: itemsadder\n  item-id: itemsadder:keys/alpha",
                 ),
             )
 
@@ -447,7 +447,7 @@ class CrateManagerReloadTest {
             assertEquals(0, summary.filesFailed)
             assertNotNull(manager.byId("alpha"))
             val warning = summary.cratePerFileResults[crateFile.path]?.warnings.orEmpty().single()
-            assertEquals("key.providerItemId", warning.keyPath)
+            assertEquals("key.item-id", warning.keyPath)
             assertEquals(
                 "itemsadder:keys/alpha was not built: " +
                     "ItemsAdder is not installed, not enabled or not visible to Slate (PLUGIN_OFF); " +
@@ -471,10 +471,10 @@ class CrateManagerReloadTest {
 
     private fun validCrateYaml(): String = """
         name: Alpha
-        requiredKeys: 1
-        maxPulls: -1
+        required-keys: 1
+        max-pulls: -1
         cooldown: 0s
-        allowedWorlds:
+        allowed-worlds:
           - world
         key:
           material: TRIPWIRE_HOOK
@@ -487,15 +487,15 @@ class CrateManagerReloadTest {
 
     private fun exampleAstralLikeCrateYaml(): String = """
         name: "<gold>Astral Reliquary</gold>"
-        requiredKeys: 1
+        required-keys: 1
         key:
           material: TRIPWIRE_HOOK
         selection:
           structure: tiers
         pity:
           enabled: true
-          opensRequired: 10
-          guaranteedTier: rare
+          opens-required: 10
+          guaranteed-tier: rare
         display:
           enabled: true
           item:

@@ -168,7 +168,7 @@ internal object RewardPlaceholders {
 
     /**
      * Sends [template], the rendered broadcast of a prize, to every player online and the console, with
-     * `broadcastPrefix` in front, the built-in placeholders of [winner] and its PlaceholderAPI placeholders filled in
+     * `broadcast-prefix` in front, the built-in placeholders of [winner] and its PlaceholderAPI placeholders filled in
      * for [player]. Call on the thread that owns [player].
      */
     fun broadcast(player: Player, template: String, winner: RewardWinner) {

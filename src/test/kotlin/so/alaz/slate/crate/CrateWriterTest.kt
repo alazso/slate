@@ -49,13 +49,13 @@ class CrateWriterTest {
         val before = Files.readAllBytes(gold)
         val loaded = manager.byId("gold")
         val edit = requireNotNull(manager.edit("gold"))
-        edit.yaml.set("requiredKeys", 0)
+        edit.yaml.set("required-keys", 0)
 
         val result = writer(manager).save(edit)
 
         result as CrateWriter.Result.Invalid
         assertEquals(gold.toFile(), result.file)
-        assertTrue(result.reason.contains("requiredKeys must be >= 1"), result.reason)
+        assertTrue(result.reason.contains("required-keys must be >= 1"), result.reason)
         assertArrayEquals(before, Files.readAllBytes(gold))
         assertSame(loaded, manager.byId("gold"))
         assertEquals(emptyList<String>(), versions())
@@ -70,11 +70,11 @@ class CrateWriterTest {
         val writer = writer(manager)
 
         val notYaml = writer.save(gold.toFile(), "name: [unclosed\n", revision)
-        val older = writer.save(gold.toFile(), goldYaml(name = "Older").replace("config-version: 1", "config-version: 0"), revision)
+        val older = writer.save(gold.toFile(), goldYaml(name = "Older").replace("config-version: 2", "config-version: 0"), revision)
 
         assertTrue(notYaml is CrateWriter.Result.Invalid, notYaml.toString())
         older as CrateWriter.Result.Invalid
-        assertEquals("config-version is 0; Slate writes crate files of version 1", older.reason)
+        assertEquals("config-version is 0; Slate writes crate files of version 2", older.reason)
         assertArrayEquals(before, Files.readAllBytes(gold))
     }
 
@@ -165,7 +165,7 @@ class CrateWriterTest {
 
         val created = writer.create(bronze, goldYaml(name = "Bronze"))
         val taken = writer.create(gold.toFile(), goldYaml(name = "Taken"))
-        val invalid = writer.create(cratesDir.resolve("broken.yml").toFile(), goldYaml().replace("requiredKeys: 1", "requiredKeys: 0"))
+        val invalid = writer.create(cratesDir.resolve("broken.yml").toFile(), goldYaml().replace("required-keys: 1", "required-keys: 0"))
 
         assertEquals(ReloadFileStatus.UPDATED, (created as CrateWriter.Result.Saved).outcome?.status)
         assertEquals("Bronze", manager.byId("bronze")?.name)
@@ -278,9 +278,9 @@ class CrateWriterTest {
     }
 
     private fun goldYaml(name: String = "Gold"): String = """
-        config-version: 1
+        config-version: 2
         name: $name
-        requiredKeys: 1
+        required-keys: 1
         cooldown: 0s
         key:
           material: TRIPWIRE_HOOK

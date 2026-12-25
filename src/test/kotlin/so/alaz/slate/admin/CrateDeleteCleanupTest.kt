@@ -323,9 +323,9 @@ class CrateDeleteCleanupTest {
     }
 
     private fun crateYaml(name: String): String = """
-        config-version: 1
+        config-version: 2
         name: $name
-        requiredKeys: 1
+        required-keys: 1
         cooldown: 0s
         key:
           material: TRIPWIRE_HOOK

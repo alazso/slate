@@ -46,7 +46,7 @@ private const val CRATE_FILE_SUFFIX = ".yml"
 
 /**
  * The crates of the crates folder. Each load converts the currency amounts of a crate file older than
- * [CrateFileUpgrades.CURRENT_VERSION] as [amountUnits] says, and then lets [amountUnits] end the conversion through
+ * [CrateFileUpgrades.MAJOR_UNITS_VERSION] as [amountUnits] says, and then lets [amountUnits] end the conversion through
  * [CrateAmountUnits.finishWhenDone].
  *
  * The crates in effect are replaced in one step, so a reader on any thread sees the crates before a reload or after
@@ -371,7 +371,8 @@ class CrateManager(
      * An edit of the crate [crateId] in effect, which holds the bytes that crate was loaded from, or null when no
      * such crate is in effect. The edit is written against [baseRevision], the revision of the bytes it started from,
      * which is that of those bytes unless given: an editor that shows an earlier crate of the id passes the
-     * [CrateDefinition.contentHash] of that crate.
+     * [CrateDefinition.contentHash] of that crate. A setting those bytes hold under an old name is under its new name
+     * in the edit, as [CrateFileUpgrades.readOldNames] moves it, so a save writes the new name.
      */
     fun edit(crateId: String, baseRevision: String? = null): CrateEdit? {
         val state = inEffect.get()
@@ -382,6 +383,7 @@ class CrateManager(
         } catch (_: ConfigLoadException) {
             return null
         }
+        CrateFileUpgrades.readOldNames(yaml)
         return CrateEdit(loaded.crate, file, yaml, baseRevision ?: AtomicWriter.revision(loaded.bytes))
     }
 
@@ -593,6 +595,7 @@ class CrateManager(
     /**
      * The crate [yaml] describes, checked as the crate file [file], with the bytes of [source] it was read from and
      * their [CrateContentHash]. Throws [ConfigLoadException] as [parseFile] does, and when [source] cannot be read.
+     * Each setting [yaml] holds under an old name is logged as a warning that names the old and the new name.
      */
     private fun parseLoaded(
         file: File,
@@ -601,24 +604,30 @@ class CrateManager(
         yaml: YamlConfiguration,
         results: MutableMap<String, ValidationResult>,
     ): LoadedCrate {
-        val crate = parseFile(file, id, yaml, results)
+        val crate = parseFile(file, id, yaml, results, LogUtil::validationWarning)
         val bytes = bytesOf(source)
         return LoadedCrate(crate.copy(contentHash = CrateContentHash.of(bytes)), bytes)
     }
 
     /**
-     * Validates and parses one crate file. A file that fails throws [ConfigLoadException] with the reasons joined by
-     * `; `. A [RuntimeException] other than [CrateConfigException] and [InvalidItemReferenceException] from the
-     * validator or the parser is also logged with its stack trace and reported under `reload`.
+     * Validates and parses one crate file. A setting [yaml] holds under an old name is read under its new name, as
+     * [CrateFileUpgrades.readOldNames] moves it, and gives a warning that names both, which is passed to [oldNames]
+     * and put first among the warnings of the file. A file that fails throws [ConfigLoadException] with the reasons
+     * joined by `; `. A [RuntimeException] other than [CrateConfigException] and [InvalidItemReferenceException] from
+     * the validator or the parser is also logged with its stack trace and reported under `reload`.
      */
     private fun parseFile(
         file: File,
         id: String,
         yaml: YamlConfiguration,
         results: MutableMap<String, ValidationResult>,
+        oldNames: (ValidationWarning) -> Unit = {},
     ): CrateDefinition {
         return try {
-            val result = validator.validate(file, yaml)
+            val renamed = CrateFileUpgrades.readOldNames(yaml).map { ValidationWarning(file.path, it.old, it.describe()) }
+            renamed.forEach(oldNames)
+            val validated = validator.validate(file, yaml)
+            val result = validated.copy(warnings = renamed + validated.warnings)
             results[file.path] = result
             if (!result.isValid) {
                 throw ConfigLoadException(result.errors.joinToString("; ") { it.message })
@@ -706,7 +715,7 @@ class CrateManager(
                 weight = yaml.getInt("$path.weight", 0),
                 chance = (yaml.get("$path.chance") as? Number)?.toDouble(),
                 broadcast = yaml.getBoolean("$path.broadcast", false),
-                broadcastMessage = yaml.getString("$path.broadcastMessage", "").orEmpty(),
+                broadcastMessage = yaml.getString("$path.broadcast-message", "").orEmpty(),
                 items = PrizeItems.parse(yaml.getList("$path.items")),
                 commands = yaml.getStringList("$path.commands"),
                 messages = yaml.getStringList("$path.messages"),
@@ -714,7 +723,7 @@ class CrateManager(
             )
         }
 
-        val cmdRaw = yaml.get("key.customModelData")
+        val cmdRaw = yaml.get("key.custom-model-data")
         val customModelData = when (cmdRaw) {
             is Number -> listOf(cmdRaw.toFloat())
             is List<*> -> cmdRaw.mapNotNull { (it as? Number)?.toFloat() }
@@ -730,10 +739,10 @@ class CrateManager(
             crateVersion = yaml.getInt(CrateFileUpgrades.VERSION_KEY, CrateFileUpgrades.CURRENT_VERSION),
             name = yaml.getString("name", id).orEmpty(),
             type = CrateType.Unknown,
-            requiredKeys = yaml.getInt("requiredKeys", 1),
-            maxPulls = yaml.getInt("maxPulls", -1),
+            requiredKeys = yaml.getInt("required-keys", 1),
+            maxPulls = yaml.getInt("max-pulls", -1),
             cooldown = Durations.parseOrNull(yaml.getString("cooldown", "0s"))?.toKotlinDuration() ?: Duration.ZERO,
-            allowedWorlds = normalizeWorlds(yaml.getStringList("allowedWorlds").toSet()),
+            allowedWorlds = normalizeWorlds(yaml.getStringList("allowed-worlds").toSet()),
             lifecycle = parseLifecycle(yaml),
             requirements = parseRequirements(yaml),
             costs = parseCrateCosts(yaml.getMapList("costs")),
@@ -743,8 +752,8 @@ class CrateManager(
             pityConfig = yaml.getConfigurationSection("pity")?.let { pity ->
                 PityConfig(
                     enabled = pity.getBoolean("enabled", false),
-                    opensRequired = pity.getInt("opensRequired", 0),
-                    guaranteedTier = pity.getString("guaranteedTier", "").orEmpty(),
+                    opensRequired = pity.getInt("opens-required", 0),
+                    guaranteedTier = pity.getString("guaranteed-tier", "").orEmpty(),
                 )
             },
             keyDefinition = KeyDefinition(
@@ -752,9 +761,9 @@ class CrateManager(
                 lore = yaml.getStringList("key.lore"),
                 material = keyMaterial,
                 customModelData = customModelData,
-                customItemId = yaml.getString("key.customItemId"),
+                customItemId = yaml.getString("key.item-model"),
                 provider = keyProvider,
-                providerItemId = yaml.getString("key.providerItemId"),
+                providerItemId = yaml.getString("key.item-id"),
                 glowing = yaml.getBoolean("key.glowing", false),
             ),
             prizes = prizes,
@@ -791,7 +800,7 @@ class CrateManager(
             regions = CrateRegionRequirements(
                 allow = yaml.getStringList("requirements.regions.allow").map(String::trim).filter { it.isNotBlank() }.toSet(),
                 deny = yaml.getStringList("requirements.regions.deny").map(String::trim).filter { it.isNotBlank() }.toSet(),
-                requireWorldGuard = yaml.getBoolean("requirements.regions.requireWorldGuard", false),
+                requireWorldGuard = yaml.getBoolean("requirements.regions.require-worldguard", false),
             ),
         )
 

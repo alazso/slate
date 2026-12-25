@@ -68,7 +68,7 @@ object CrateAdminOperations {
         set("name", crateId)
         set("selection.mode", "weighted")
         set("selection.structure", "flat")
-        set("requiredKeys", 1)
+        set("required-keys", 1)
         set("key.material", "TRIPWIRE_HOOK")
         set("prizes.default.name", "Default Reward")
         set("prizes.default.weight", 1)

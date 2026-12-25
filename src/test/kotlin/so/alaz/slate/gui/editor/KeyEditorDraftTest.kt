@@ -23,9 +23,9 @@ class KeyEditorDraftTest {
         assertEquals("TRIPWIRE_HOOK", yaml.getString("key.material"))
         assertEquals("vanilla", yaml.getString("key.provider"))
         assertEquals(true, yaml.getBoolean("key.glowing"))
-        assertNull(yaml.get("key.providerItemId"))
-        assertNull(yaml.get("key.customItemId"))
-        assertNull(yaml.get("key.customModelData"))
+        assertNull(yaml.get("key.item-id"))
+        assertNull(yaml.get("key.item-model"))
+        assertNull(yaml.get("key.custom-model-data"))
     }
 
     @Test
@@ -57,7 +57,7 @@ class KeyEditorDraftTest {
             draft.writeToYaml(yaml)
 
             assertEquals(provider.providerId, yaml.getString("key.provider"))
-            assertEquals(id, yaml.getString("key.providerItemId"))
+            assertEquals(id, yaml.getString("key.item-id"))
             assertEquals(provider, KeyProvider.parse(yaml.getString("key.provider")))
             assertEquals(reference, draft.toBuildRequest(includeTextOverlay = false).customItem)
         }

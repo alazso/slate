@@ -13,6 +13,8 @@ import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 import org.bukkit.configuration.InvalidConfigurationException
 import org.bukkit.configuration.file.YamlConfiguration
+import so.alaz.slate.config.RenamedSetting
+import so.alaz.slate.config.RenamedSettings
 import so.alaz.taffy.config.ConfigUpgrade
 import so.alaz.taffy.config.YamlFolder
 
@@ -27,13 +29,45 @@ object CrateFileUpgrades {
     const val VERSION_KEY = "config-version"
 
     /** The layout version this build reads, and the version of every crate file it writes. */
-    const val CURRENT_VERSION = 1
+    const val CURRENT_VERSION = 2
+
+    /** The layout version from which the currency amounts of a crate file are in major units. */
+    const val MAJOR_UNITS_VERSION = 1
+
+    /** The layout version from which every setting of a crate file has a kebab-case name. */
+    const val KEBAB_CASE_VERSION = 2
 
     /** The key that held the layout version of a crate file before [VERSION_KEY]. */
     private const val PREVIOUS_VERSION_KEY = "crate-version"
 
     /** The most digits of a version written as text, as [YamlFolder] reads it. */
     private val VERSION_TEXT = Regex("\\d{1,9}")
+
+    /** The settings renamed at [KEBAB_CASE_VERSION], each path before it with its path from it. */
+    private val RENAMED = listOf(
+        "requiredKeys" to "required-keys",
+        "maxPulls" to "max-pulls",
+        "allowedWorlds" to "allowed-worlds",
+        "requirements.regions.requireWorldGuard" to "requirements.regions.require-worldguard",
+        "pity.opensRequired" to "pity.opens-required",
+        "pity.guaranteedTier" to "pity.guaranteed-tier",
+        "key.providerItemId" to "key.item-id",
+        "key.customModelData" to "key.custom-model-data",
+        "key.customItemId" to "key.item-model",
+    )
+
+    /** The settings of each prize under `prizes` renamed at [KEBAB_CASE_VERSION]. */
+    private val RENAMED_IN_PRIZE = listOf("broadcastMessage" to "broadcast-message")
+
+    /** The keys of each item map of a prize's `items` list renamed at [KEBAB_CASE_VERSION]. */
+    private val RENAMED_IN_ITEM = listOf(
+        "adapter" to "provider",
+        "itemId" to "item-id",
+        "customModelData" to "custom-model-data",
+    )
+
+    /** A setting of one prize, such as `prizes.gold.broadcastMessage`: the prize id and the setting. */
+    private val PRIZE_SETTING = Regex("prizes\\.([^.]+)\\.([^.]+)")
 
     /**
      * The steps a [YamlFolder] runs on an older crate file before it is parsed, each under the version it upgrades
@@ -47,9 +81,14 @@ object CrateFileUpgrades {
      *   that names the first one and asks for `config-version: 0` or `config-version: 1`;
      * - otherwise each amount stays as written.
      *
+     * The step from version 1 renames each setting to its kebab-case name, keeping its value and comments, as
+     * [readOldNames] lists them. A setting the file also sets under its new name keeps the value under its old name,
+     * which is the name in effect in a file of version 1, and the value under the new name is dropped.
+     *
      * [notes] receives, for the file being upgraded and before its parser sees it, one line for each amount that was
-     * not a whole number of minor units, and one line naming the amounts of a file without `config-version` that stay
-     * as written.
+     * not a whole number of minor units, one line naming the amounts of a file without `config-version` that stay as
+     * written, and one line naming the settings the step from version 1 renamed, with both values of a setting set under
+     * both names.
      */
     fun steps(conversion: AmountConversion, notes: (String) -> Unit = {}): ConfigUpgrade = ConfigUpgrade.none()
         .from(0) { keys ->
@@ -73,6 +112,98 @@ object CrateFileUpgrades {
                 convertCurrencyAmounts(yaml, decimals, notes)
             }
         }
+        .from(KEBAB_CASE_VERSION - 1) { keys ->
+            val renamed = rename(keys.yaml(), keys::move, keys::remove)
+            if (renamed.isNotEmpty()) notes(RenamedSettings.upgradeNote(renamed))
+        }
+
+    /**
+     * Moves each setting of [yaml] under a name from before [KEBAB_CASE_VERSION] to its kebab-case name, keeping its
+     * value and comments, and gives one [RenamedSetting] for each, for a file read at [CURRENT_VERSION] that still uses
+     * them. The renamed settings are `requiredKeys`, `maxPulls`, `allowedWorlds`,
+     * `requirements.regions.requireWorldGuard` (to `require-worldguard`), `pity.opensRequired`, `pity.guaranteedTier`,
+     * `key.providerItemId` (to `key.item-id`), `key.customModelData`, `key.customItemId` (to `key.item-model`), the
+     * `broadcastMessage` of each prize, and the `adapter` (to `provider`), `itemId` (to `item-id`) and
+     * `customModelData` of each item map in a prize's `items` list. A setting moved under its new name is written after
+     * the settings of its section, and an item map keeps the place of each key. A renamed setting the file also sets
+     * under its new name is dropped, and the value under the new name is kept.
+     */
+    fun readOldNames(yaml: YamlConfiguration): List<RenamedSetting> =
+        rename(yaml, { from, to -> RenamedSettings.move(yaml, from, to) }, null)
+
+    /**
+     * The name of the setting at [path] in a crate file of [CURRENT_VERSION]: the kebab-case name of a setting
+     * [readOldNames] renames, such as `required-keys` for `requiredKeys`, or [path] itself.
+     */
+    fun currentName(path: String): String {
+        RENAMED.firstOrNull { it.first == path }?.let { return it.second }
+        val prize = PRIZE_SETTING.matchEntire(path) ?: return path
+        val (id, setting) = prize.destructured
+        val renamed = RENAMED_IN_PRIZE.firstOrNull { it.first == setting }?.second ?: return path
+        return "prizes.$id.$renamed"
+    }
+
+    /**
+     * Renames the settings [readOldNames] lists in [yaml], the sections through [move]. A setting set under both names
+     * keeps the value under its new name, or with [remove], which removes a key of a section, the value under its old
+     * name.
+     */
+    private fun rename(
+        yaml: YamlConfiguration,
+        move: (String, String) -> Boolean,
+        remove: ((String) -> Boolean)?,
+    ): List<RenamedSetting> {
+        val renamed = RenamedSettings.moveAll(yaml, RENAMED, move, remove).toMutableList()
+        yaml.getConfigurationSection("prizes")?.getKeys(false)?.forEach { id ->
+            renamed += RenamedSettings.moveAll(
+                yaml,
+                RENAMED_IN_PRIZE.map { (from, to) -> "prizes.$id.$from" to "prizes.$id.$to" },
+                move,
+                remove,
+            )
+            renamed += renameItemKeys(yaml, "prizes.$id.items", keepOld = remove != null)
+        }
+        return renamed
+    }
+
+    /**
+     * Renames the keys of each item map in the list at [path]. A key set under both names keeps its new name's place
+     * and value, or with [keepOld] its old name's place and value.
+     */
+    private fun renameItemKeys(yaml: YamlConfiguration, path: String, keepOld: Boolean): List<RenamedSetting> {
+        val items = yaml.getList(path) ?: return emptyList()
+        val renamed = mutableListOf<RenamedSetting>()
+        val written = items.mapIndexed { index, item ->
+            if (item !is Map<*, *> || RENAMED_IN_ITEM.none { (from, _) -> item.containsKey(from) }) return@mapIndexed item
+            val copy = LinkedHashMap<Any?, Any?>()
+            item.forEach { (key, value) ->
+                val to = RENAMED_IN_ITEM.firstOrNull { it.first == key }?.second
+                val replaced = keepOld && RENAMED_IN_ITEM.any { (from, new) -> new == key && item.containsKey(from) }
+                when {
+                    to != null -> {
+                        val both = if (item.containsKey(to)) {
+                            val old = RenamedSettings.shown(value)
+                            val new = RenamedSettings.shown(item[to])
+                            if (keepOld) {
+                                RenamedSetting.BothNames(oldKept = true, kept = old, dropped = new)
+                            } else {
+                                RenamedSetting.BothNames(oldKept = false, kept = new, dropped = old)
+                            }
+                        } else {
+                            null
+                        }
+                        if (both == null || keepOld) copy[to] = value
+                        renamed += RenamedSetting("$path[$index].$key", "$path[$index].$to", both)
+                    }
+                    replaced -> Unit
+                    else -> copy[key] = value
+                }
+            }
+            copy
+        }
+        if (renamed.isNotEmpty()) yaml.set(path, written)
+        return renamed
+    }
 
     /**
      * A reader of the crate files in [folder] that upgrades an older file in place through [steps] with [conversion]
@@ -100,37 +231,38 @@ object CrateFileUpgrades {
     const val UNKNOWN_UNIT_PREFIX = "the step that upgrades it from version 0 failed: UnknownAmountUnit "
 
     /**
-     * Whether a crate file in [folder] has a layout version older than [CURRENT_VERSION] on the disk. The files are
-     * the ones [folder] reads: a name that ends in `.yml` in any letter case and does not start with a dot, and with
-     * [recursive] also those in subfolders whose name does not start with a dot, not entered through a symbolic link.
-     * A file that cannot be read or is not valid YAML counts as older. A folder that does not exist holds none.
+     * Whether a crate file in [folder] has a layout version older than [version] on the disk. The files are the ones
+     * [folder] reads: a name that ends in `.yml` in any letter case and does not start with a dot, and with [recursive]
+     * also those in subfolders whose name does not start with a dot, not entered through a symbolic link. A file that
+     * cannot be read or is not valid YAML counts as older. A folder that does not exist holds none.
      *
      * @throws IOException if a folder cannot be listed
      */
-    fun anyOlder(folder: Path, recursive: Boolean): Boolean = olderFiles(folder, recursive).isNotEmpty()
+    fun anyOlder(folder: Path, recursive: Boolean, version: Int = CURRENT_VERSION): Boolean =
+        olderFiles(folder, recursive, version).isNotEmpty()
 
     /**
-     * The crate files [anyOlder] reads in [folder] that have a layout version older than [CURRENT_VERSION], as paths
-     * relative to [folder] with `/` between their names, in sorted order.
+     * The crate files [anyOlder] reads in [folder] that have a layout version older than [version], as paths relative
+     * to [folder] with `/` between their names, in sorted order.
      *
      * @throws IOException if a folder cannot be listed
      */
-    fun olderFiles(folder: Path, recursive: Boolean): List<String> {
+    fun olderFiles(folder: Path, recursive: Boolean, version: Int = CURRENT_VERSION): List<String> {
         if (!folder.isDirectory()) return emptyList()
         val older = mutableListOf<String>()
-        collectOlder(folder, "", recursive, older)
+        collectOlder(folder, "", recursive, version, older)
         return older.sorted()
     }
 
-    private fun collectOlder(folder: Path, prefix: String, recursive: Boolean, into: MutableList<String>) {
+    private fun collectOlder(folder: Path, prefix: String, recursive: Boolean, version: Int, into: MutableList<String>) {
         val entries = Files.list(folder).use { it.toList() }
         for (entry in entries) {
             when {
                 entry.name.startsWith(".") -> Unit
                 Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS) ->
-                    if (recursive) collectOlder(entry, "$prefix${entry.name}/", true, into)
+                    if (recursive) collectOlder(entry, "$prefix${entry.name}/", true, version, into)
                 entry.isRegularFile() && entry.name.endsWith(".yml", ignoreCase = true) ->
-                    if (versionOf(entry) < CURRENT_VERSION) into += "$prefix${entry.name}"
+                    if (versionOf(entry) < version) into += "$prefix${entry.name}"
             }
         }
     }
