@@ -3,8 +3,10 @@ package so.alaz.slate.admin
 import java.nio.file.Path
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import so.alaz.slate.api.SlateAPI
+import so.alaz.slate.config.ConfigReloadResult
 import so.alaz.slate.crate.ReloadFileStatus
 import so.alaz.slate.crate.ReloadSummary
 import so.alaz.slate.crate.anchor.AnchorService
@@ -23,12 +25,19 @@ import so.alaz.taffy.storage.Dialect
  * logic instead of duplicating procedure inside click handlers.
  */
 object AdminActions {
+    /**
+     * @property configFailure the line of [ConfigReloadResult.failure] when `config.yml` did not reload, so the
+     *     settings in effect stay, or null
+     * @property restartPending the `config.yml` keys of [ConfigReloadResult.restartPending], which wait for a restart
+     */
     data class ReloadResult(
         val success: Boolean,
         val crateSummary: ReloadSummary?,
         val configValid: Boolean,
         val failedFiles: List<String>,
         val retained: Int,
+        val configFailure: String? = null,
+        val restartPending: List<String> = emptyList(),
     )
 
     /** The label of the copies [backup] takes, as Taffy writes it into their file names. */
@@ -48,32 +57,41 @@ object AdminActions {
     )
 
     /**
-     * Runs [reload] on the global region thread through [globalDispatcher] and returns its result. Taffy detects the
-     * custom item plugins and WorldGuard on that thread, and the crate items are checked after the detection, so the
-     * whole reload runs there, also when it is asked for from a player's region thread or a coroutine. A coroutine whose
-     * reload the global region thread does not take, because Slate is disabling, is cancelled.
+     * Reloads `config.yml` through [so.alaz.slate.config.ConfigManager.reload] on [io], which reads the file, then runs
+     * [reload] with its result on the global region thread through [globalDispatcher] and returns the result. Taffy
+     * detects the custom item plugins and WorldGuard on that thread, and the crate items are checked after the
+     * detection, so the rest of the reload runs there, also when it is asked for from a player's region thread or a
+     * coroutine. A coroutine whose reload the global region thread does not take, because Slate is disabling, is
+     * cancelled.
      */
-    suspend fun reloadOnGlobalThread(globalDispatcher: CoroutineDispatcher): ReloadResult =
-        withContext(globalDispatcher) { reload() }
+    suspend fun reloadOnGlobalThread(
+        globalDispatcher: CoroutineDispatcher,
+        io: CoroutineDispatcher = Dispatchers.IO,
+    ): ReloadResult {
+        val config = withContext(io) { SlateAPI.configManager()?.reload() }
+        return withContext(globalDispatcher) { reload(config) }
+    }
 
     /**
-     * Reloads `config.yml`, detects the custom item plugins again through [SlateCustomItems.detect] and WorldGuard
-     * through [so.alaz.slate.SlatePlugin.detectRegions], then reloads the crates, the probability variables, the
-     * messages and the crate displays, clears the placeholder cache, and delivers the queued physical key gives of the
-     * online players. Call on the global region thread, as [reloadOnGlobalThread] does.
+     * Logs the errors of [config], the reload of `config.yml` that ran before, detects the custom item plugins again
+     * through [SlateCustomItems.detect] and WorldGuard through [so.alaz.slate.SlatePlugin.detectRegions], then reloads
+     * the crates, the probability variables, the messages and the crate displays, clears the placeholder cache, and
+     * delivers the queued physical key gives of the online players. Call on the global region thread, as
+     * [reloadOnGlobalThread] does.
      */
-    fun reload(): ReloadResult {
-        val configResult = SlateAPI.configManager()?.reload()
-        configResult?.errors?.forEach(LogUtil::validationError)
+    fun reload(config: ConfigReloadResult?): ReloadResult {
+        config?.validation?.errors?.forEach(LogUtil::validationError)
         SlateAPI.plugin()?.detectCustomItems()
         SlateAPI.plugin()?.detectRegions()
         val summary = SlateAPI.crateManager()?.reload()
             ?: return ReloadResult(
                 success = false,
                 crateSummary = null,
-                configValid = configResult?.isValid != false,
+                configValid = config?.applied != false,
                 failedFiles = emptyList(),
                 retained = 0,
+                configFailure = config?.failure,
+                restartPending = config?.restartPending.orEmpty(),
             )
         ProbabilityVariableService.clearCache()
         SlateAPI.messages()?.reload()
@@ -88,9 +106,11 @@ object AdminActions {
         return ReloadResult(
             success = true,
             crateSummary = summary,
-            configValid = configResult?.isValid != false,
+            configValid = config?.applied != false,
             failedFiles = failedFiles,
             retained = retained,
+            configFailure = config?.failure,
+            restartPending = config?.restartPending.orEmpty(),
         )
     }
 
@@ -165,7 +185,7 @@ object AdminActions {
     fun health(): HealthReport {
         val crateCount = SlateAPI.crateManager()?.all()?.size ?: 0
         val online = SlateAPI.plugin()?.server?.onlinePlayers?.size ?: 0
-        val debug = SlateAPI.plugin()?.configManager?.current?.debug ?: false
+        val debug = SlateAPI.plugin()?.configManager?.debug?.isOn ?: false
         return HealthReport(crateCount = crateCount, onlineCount = online, debug = debug)
     }
 }

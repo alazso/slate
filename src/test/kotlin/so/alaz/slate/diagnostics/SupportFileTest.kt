@@ -35,6 +35,8 @@ import so.alaz.slate.SlatePlugin
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.SlateCommands
 import so.alaz.slate.command.SlatePermissions
+import so.alaz.slate.config.ConfigManager
+import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.integration.IntegrationStatuses
 import so.alaz.slate.message.MessageKeys
@@ -127,6 +129,7 @@ class SupportFileTest {
                 SupportFile.PLATFORM,
                 SupportFile.PLUGINS,
                 SupportFile.STORAGE,
+                SupportFile.SETTINGS,
                 SupportFile.INTEGRATIONS,
                 SupportFile.METRICS,
                 SupportFile.CRATES,
@@ -149,6 +152,7 @@ class SupportFileTest {
         assertTrue("  6 more lines not shown" in lines, text)
         assertFalse(lines.any { it.startsWith("  Addon64") }, text)
         assertTrue("  Database: MySQL" in lines, text)
+        assertTrue("  ${SupportFile.RESTART_PENDING}: database.host, database.type" in lines, text)
         assertTrue("  WorldGuard on" in lines, text)
         assertTrue("  metrics.enabled: true" in lines, text)
         assertTrue("  Loaded: 2" in lines, text)
@@ -191,6 +195,16 @@ class SupportFileTest {
         val crates = lines.indexOf(SupportFile.CRATES)
         assertEquals("  could not be read: java.lang.IllegalStateException", lines[crates + 1])
         assertTrue("Recent log" in lines)
+    }
+
+    @Test
+    fun `the settings section says none when no key waits for a restart`() {
+        stubRunningSlate(plugins = 1, restartPending = emptyList())
+
+        val lines = runDump().readText().lines()
+
+        val settings = lines.indexOf(SupportFile.SETTINGS)
+        assertEquals("  ${SupportFile.RESTART_PENDING}: none", lines[settings + 1])
     }
 
     @Test
@@ -279,7 +293,10 @@ class SupportFileTest {
         )
     }
 
-    private fun stubRunningSlate(plugins: Int) {
+    private fun stubRunningSlate(
+        plugins: Int,
+        restartPending: List<String> = listOf("database.host", "database.type"),
+    ) {
         val pluginManager = mockk<PluginManager>()
         every { server.pluginManager } returns pluginManager
         every { pluginManager.plugins } returns Array(plugins) { index ->
@@ -308,6 +325,10 @@ class SupportFileTest {
         val crateManager = mockk<CrateManager>()
         every { crateManager.all() } returns listOf(mockk(), mockk())
         every { SlateAPI.crateManager() } returns crateManager
+        val configManager = mockk<ConfigManager>()
+        every { configManager.restartPending() } returns restartPending
+        every { configManager.current } returns PluginConfig()
+        every { SlateAPI.configManager() } returns configManager
     }
 
     /** Logs an error with a stack trace, and a line that quotes the connection URL with its password. */

@@ -144,7 +144,7 @@ class SlatePlugin : JavaPlugin() {
         skulls = SkullBuilder(scheduler.asyncExecutor())
         configManager = ConfigManager(this, ConfigValidator())
 
-        LogUtil.init(logger, errorReports) { configManager.current.debug }
+        LogUtil.init(logger, errorReports) { configManager.debug.isOn }
         val amountUnits = try {
             CrateAmountUnits.start(dataFolder.toPath())
         } catch (failure: IOException) {
@@ -197,7 +197,7 @@ class SlatePlugin : JavaPlugin() {
             server.pluginManager.disablePlugin(this)
             return
         }
-        val storageType = configManager.current.database.type.id
+        val storageType = configManager.startup.database.type.id
         try {
             startServices(amountUnits, identity)
         } catch (failure: Throwable) {
@@ -446,7 +446,7 @@ class SlatePlugin : JavaPlugin() {
      */
     private fun startStorage(): Boolean {
         val settings = try {
-            configManager.current.database.toStorageSettings()
+            configManager.startup.database.toStorageSettings()
         } catch (invalid: IllegalArgumentException) {
             LogUtil.error("Cannot start the database: ${invalid.message}")
             return false

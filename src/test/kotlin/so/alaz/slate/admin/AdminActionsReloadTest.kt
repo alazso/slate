@@ -6,14 +6,21 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
 import io.mockk.verifyOrder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import so.alaz.slate.SlatePlugin
 import so.alaz.slate.api.SlateAPI
+import so.alaz.slate.config.ConfigManager
+import so.alaz.slate.config.ConfigReloadResult
+import so.alaz.slate.config.ValidationError
+import so.alaz.slate.config.ValidationResult
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.ReloadSummary
 import so.alaz.slate.scheduler.GlobalDispatcher
@@ -39,7 +46,7 @@ class AdminActionsReloadTest {
         every { SlateAPI.messages() } returns null
         every { SlateAPI.displayService() } returns null
 
-        assertTrue(AdminActions.reload().success)
+        assertTrue(AdminActions.reload(null).success)
 
         verify(exactly = 1) { plugin.clearPlaceholderCache() }
     }
@@ -59,7 +66,7 @@ class AdminActionsReloadTest {
         val dispatcher = FakeDispatcher()
         dispatcher.hold()
 
-        val reload = async { AdminActions.reloadOnGlobalThread(GlobalDispatcher(dispatcher)) }
+        val reload = async { AdminActions.reloadOnGlobalThread(GlobalDispatcher(dispatcher), Dispatchers.Unconfined) }
         testScheduler.runCurrent()
 
         assertEquals(listOf(ThreadTag.GLOBAL), dispatcher.tags())
@@ -73,6 +80,48 @@ class AdminActionsReloadTest {
         verifyOrder {
             plugin.detectCustomItems()
             plugin.detectRegions()
+            crateManager.reload()
+        }
+    }
+
+    @Test
+    fun `the config reload runs on the io dispatcher before the global region thread and its outcome is returned`() = runTest {
+        val plugin = mockk<SlatePlugin>(relaxed = true)
+        val crateManager = mockk<CrateManager> {
+            every { reload() } returns ReloadSummary(0, 0, 0, 0, 0, 0, 0, emptyMap(), emptyMap())
+        }
+        val configManager = mockk<ConfigManager>()
+        val failure = "The reload failed, so the settings in effect stay active and no value read by this reload is " +
+            "used: config.yml has an error: maxBulkOpenAmount must be >= 1"
+        val error = ValidationError("config.yml", "maxBulkOpenAmount", "maxBulkOpenAmount must be >= 1")
+        every { configManager.reload() } returns ConfigReloadResult(
+            ValidationResult(listOf(error), emptyList()),
+            failure,
+            listOf("database.type"),
+        )
+        mockkObject(SlateAPI)
+        every { SlateAPI.plugin() } returns plugin
+        every { SlateAPI.configManager() } returns configManager
+        every { SlateAPI.crateManager() } returns crateManager
+        every { SlateAPI.messages() } returns null
+        every { SlateAPI.displayService() } returns null
+        val global = FakeDispatcher()
+        global.hold()
+
+        val reload = async { AdminActions.reloadOnGlobalThread(GlobalDispatcher(global), StandardTestDispatcher(testScheduler)) }
+        testScheduler.runCurrent()
+
+        verify(exactly = 1) { configManager.reload() }
+        verify(exactly = 0) { crateManager.reload() }
+        assertEquals(listOf(ThreadTag.GLOBAL), global.tags())
+        global.runHeld()
+
+        val result = reload.await()
+        assertFalse(result.configValid)
+        assertEquals(failure, result.configFailure)
+        assertEquals(listOf("database.type"), result.restartPending)
+        verifyOrder {
+            configManager.reload()
             crateManager.reload()
         }
     }

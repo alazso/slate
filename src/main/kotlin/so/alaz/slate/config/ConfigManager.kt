@@ -1,31 +1,121 @@
 package so.alaz.slate.config
 
 import java.io.File
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.plugin.java.JavaPlugin
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.config.ConfigHolder
 import so.alaz.taffy.config.ConfigLoadException
 import so.alaz.taffy.config.ConfigLoader
+import so.alaz.taffy.config.RestartKeys
 
+/**
+ * The outcome of [ConfigManager.reload].
+ *
+ * @property validation the errors the reload found in `config.yml`, or the one error that stopped the file loading
+ * @property failure the line Taffy's [ConfigHolder] gives for a reload that failed, which names the error and says
+ *     that the settings in effect stay, or null when the reloaded settings are in effect
+ * @property restartPending the keys [ConfigManager.restartPending] names after the reload
+ */
+data class ConfigReloadResult(
+    val validation: ValidationResult,
+    val failure: String?,
+    val restartPending: List<String>,
+) {
+    val applied: Boolean get() = failure == null
+}
+
+/**
+ * Holds the settings of `config.yml` in Taffy's [ConfigHolder]. [load] reads them at startup, and [reload] puts the
+ * settings of the file in effect only when it loads and validates, so a broken file keeps the settings in effect.
+ *
+ * The `database` keys take effect only when the server restarts: [startup] holds the settings storage started with,
+ * and [restartPending] names the `database` keys whose value changed since. Debug mode is held in [debug], outside the
+ * settings.
+ *
+ * Thread-safe: [current], [startup], [debug] and [restartPending] may be read from any thread. [load] and [reload]
+ * read the file on the calling thread and never overlap.
+ */
 class ConfigManager(
     private val plugin: JavaPlugin,
     private val validator: ConfigValidator = ConfigValidator(),
 ) {
-    private val configRef = AtomicReference(PluginConfig())
-    val current: PluginConfig get() = configRef.get()
+    /** The settings of one load, the `debug` value it read and the file as it was read, for [RestartKeys]. */
+    private class Loaded(val settings: PluginConfig, val debug: Boolean, val yaml: YamlConfiguration)
+
+    @Volatile
+    private var holder: ConfigHolder<Loaded>? = null
+
+    /** What the last run of [read] found. Written and read only while [load] or [reload] holds the lock. */
+    private var validation = VALID
+
+    /** The line [ConfigHolder] gave for the running [reload]. Written and read only while [reload] holds the lock. */
+    private var failure: String? = null
+
+    /** Whether debug mode is on. A [reload] changes it only when the file's `debug` value changed. */
+    val debug = DebugSwitch()
+
+    /** The settings in effect: those of the last [load] or [reload] that succeeded, or the defaults before a [load] has. */
+    val current: PluginConfig get() = holder?.get()?.settings ?: DEFAULTS
+
+    /**
+     * The settings of the last [load] that succeeded, which a [reload] never changes, or the defaults before a [load]
+     * has. Settings that take effect only after a restart, such as `database`, are read from here.
+     */
+    val startup: PluginConfig get() = holder?.startup()?.settings ?: DEFAULTS
 
     /**
      * Loads `config.yml` through Taffy's [ConfigLoader]: a missing file is written from the jar, an older file is
      * upgraded through [ConfigFileUpgrades] and gains every shipped key it lacks, with the previous file kept as
-     * `config.yml.v<N>.bak`, and a file newer than the shipped `config-version` is refused and left as it is. The
-     * settings in effect change only when the file loads and validates; otherwise the result holds the errors.
+     * `config.yml.v<N>.bak`, and a file newer than the shipped `config-version` is refused and left as it is. When the
+     * file loads and validates, its settings become both [current] and [startup] and [debug] is set to its `debug`
+     * value; otherwise nothing changes and the result holds the errors.
      *
      * An upgrade step that throws is also logged with its stack trace and reported under `config`.
      */
     @Synchronized
     fun load(): ValidationResult {
+        val loaded = try {
+            ConfigHolder.load(ConfigHolder.Loader { read() }) { line -> failure = line }
+        } catch (failed: ConfigLoadException) {
+            return validation
+        }
+        holder = loaded
+        debug.set(loaded.get().debug)
+        return validation
+    }
+
+    /**
+     * Reads `config.yml` again as [load] does, through [ConfigHolder.reload]. When the file loads and validates, its
+     * settings become [current], and [debug] is set to its `debug` value when that differs from the value the settings
+     * it replaces were read with. Otherwise the settings in effect stay and the result holds the failure line.
+     *
+     * @throws IllegalStateException when no [load] has succeeded
+     */
+    @Synchronized
+    fun reload(): ConfigReloadResult {
+        val loaded = checkNotNull(holder) { "config.yml has not loaded" }
+        val before = loaded.get()
+        failure = null
+        if (loaded.reload()) {
+            val after = loaded.get()
+            if (after.debug != before.debug) debug.set(after.debug)
+        }
+        return ConfigReloadResult(validation, failure, restartPending())
+    }
+
+    /**
+     * The `database` keys whose value in the settings in effect differs from the one [startup] was read with, sorted,
+     * through [RestartKeys.changed]. They take effect when the server restarts. Empty before a [load] has succeeded.
+     */
+    fun restartPending(): List<String> {
+        val loaded = holder ?: return emptyList()
+        return RestartKeys.changed(loaded.startup().yaml, loaded.get().yaml) { path -> takesEffectOnRestart(path) }
+    }
+
+    /** Reads and validates `config.yml`, for [ConfigHolder]. Call while [load] or [reload] holds the lock. */
+    private fun read(): Loaded {
         val file = File(plugin.dataFolder, ConfigLoader.FILE_NAME)
         val yaml = try {
             ConfigLoader(plugin.dataFolder.toPath(), { plugin.getResource(ConfigLoader.FILE_NAME) }, plugin.logger)
@@ -37,21 +127,34 @@ class ConfigManager(
             if (stepFailure != null) {
                 LogUtil.error("config", "Failed to upgrade ${file.path}", stepFailure)
             }
-            return ValidationResult(listOf(ValidationError(file.path, "", failure.message.orEmpty())), emptyList())
+            validation = ValidationResult(listOf(ValidationError(file.path, "", failure.message.orEmpty())), emptyList())
+            throw failure
         }
         val result = validator.validate(file, yaml)
-        if (result.isValid) {
-            configRef.set(parsePluginConfig(yaml))
-        }
-        return result
+        validation = result
+        if (!result.isValid) throw ConfigLoadException(describe(file, result.errors))
+        return Loaded(parsePluginConfig(yaml), yaml.getBoolean("debug", false), yaml)
     }
 
-    fun reload(): ValidationResult = load()
+    /**
+     * The failure message of a file with [errors], such as `config.yml has 2 errors: maxBulkOpenAmount must be >= 1;
+     * gui.menu.border-material: invalid material`. Past [SHOWN_ERRORS] errors it counts the rest, which the console
+     * lists.
+     */
+    private fun describe(file: File, errors: List<ValidationError>): String {
+        val count = if (errors.size == 1) "an error" else "${errors.size} errors"
+        val shown = errors.take(SHOWN_ERRORS).joinToString("; ") { error ->
+            val key = error.keyPath
+            if (key.isBlank() || error.message.startsWith(key)) error.message else "$key: ${error.message}"
+        }
+        val more = errors.size - SHOWN_ERRORS
+        val rest = if (more > 0) "; and $more more, which the console lists" else ""
+        return "${file.name} has $count: $shown$rest"
+    }
 
     private fun parsePluginConfig(yaml: YamlConfiguration): PluginConfig {
         return PluginConfig(
             configVersion = yaml.getInt("config-version", 1),
-            debug = yaml.getBoolean("debug", false),
             language = yaml.getString("language", "en").orEmpty(),
             broadcastPrefix = yaml.getString("broadcastPrefix", "<gold>[Slate]</gold> ").orEmpty(),
             addMissingLocaleKeys = yaml.getBoolean("locales.add-missing-keys", true),
@@ -110,4 +213,18 @@ class ConfigManager(
 
     private fun parseCurrencyConfig(yaml: YamlConfiguration): CurrencyConfig =
         CurrencyConfig(vaultEnabled = yaml.getBoolean("currency.vault.enabled", true))
+
+    private companion object {
+        val DEFAULTS = PluginConfig()
+        val VALID = ValidationResult(emptyList(), emptyList())
+
+        /** The section whose keys take effect only when the server restarts. */
+        const val RESTART_SECTION = "database"
+
+        /** The most errors the failure message of a reload names one by one. */
+        const val SHOWN_ERRORS = 3
+
+        fun takesEffectOnRestart(path: String): Boolean =
+            path == RESTART_SECTION || path.startsWith("$RESTART_SECTION.")
+    }
 }

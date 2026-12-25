@@ -25,12 +25,14 @@ import so.alaz.taffy.platform.ThreadTag
  * @property integrations one `HookStatus.line` per integration, which can quote an exception another plugin threw
  * @property metrics the lines of `StartedMetrics.diagnostics`, or null before the metrics start
  * @property crateCount the number of loaded crates
+ * @property restartPending the `config.yml` keys of `ConfigManager.restartPending`, which wait for a restart
  */
 class SupportSources(
     val storage: () -> List<Line>,
     val integrations: () -> List<String>,
     val metrics: () -> List<Line>?,
     val crateCount: () -> Int,
+    val restartPending: () -> List<String>,
 )
 
 /**
@@ -38,8 +40,9 @@ class SupportSources(
  * `diagnostics` in Slate's data folder, which keeps the newest [DiagnosticFile.KEPT_FILES] files.
  *
  * The report holds Taffy's `Server` section, then the sections [PLATFORM] (the platform Slate detected, Purpur
- * included, and the server's full version), [PLUGINS] (each installed plugin with its version), [STORAGE],
- * [INTEGRATIONS], [METRICS] and [CRATES] (the loaded crate count). [DiagnosticReport] cuts a section after
+ * included, and the server's full version), [PLUGINS] (each installed plugin with its version), [STORAGE], [SETTINGS]
+ * (the `config.yml` keys that changed since startup and wait for a restart, or `none`), [INTEGRATIONS], [METRICS] and
+ * [CRATES] (the loaded crate count). [DiagnosticReport] cuts a section after
  * [DiagnosticReport.MAX_LINES] lines with a line that counts the rest. The file adds `config.yml`, every crate file and
  * every locale file, each with its secrets hidden by `Redaction.hide`, and the entries of the [RecentLog] Slate
  * attached at enable.
@@ -48,9 +51,13 @@ object SupportFile {
     const val PLATFORM = "Platform"
     const val PLUGINS = "Plugins"
     const val STORAGE = "Storage"
+    const val SETTINGS = "Settings"
     const val INTEGRATIONS = "Integrations"
     const val METRICS = "Metrics"
     const val CRATES = "Crates"
+
+    /** The key of the [SETTINGS] line that names the keys waiting for a restart. */
+    const val RESTART_PENDING = "Waiting for a restart"
 
     private const val CONFIG_FILE = "config.yml"
     private const val CRATES_FOLDER = "crates"
@@ -65,6 +72,7 @@ object SupportFile {
             .section(PLATFORM, Supplier { platform(plugin, mode) })
             .section(PLUGINS, Supplier { plugins(plugin) })
             .section(STORAGE, Supplier { sources.storage() })
+            .section(SETTINGS, Supplier { settings(sources.restartPending()) })
             .section(INTEGRATIONS, Supplier { sources.integrations().map { Line.redacted("", it) } })
             .section(METRICS, Supplier { sources.metrics() ?: listOf(Line("State", "not started")) })
             .section(CRATES, Supplier { listOf(Line("Loaded", sources.crateCount().toString())) })
@@ -108,6 +116,9 @@ object SupportFile {
                 .sortedBy { folder.relativize(it).joinToString("/") }
         }
     }
+
+    private fun settings(restartPending: List<String>): List<Line> =
+        listOf(Line(RESTART_PENDING, restartPending.joinToString(", ").ifEmpty { "none" }))
 
     private fun platform(plugin: Plugin, mode: Scheduler.Mode): List<Line> = listOf(
         Line("Platform", ServerPlatform.of(mode).displayName()),

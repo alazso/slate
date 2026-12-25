@@ -15,8 +15,8 @@ import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.CommandHelpers
 
 /**
- * `/slate reload`, which reloads through [AdminActions.reloadOnGlobalThread] and reports the result once it ends, or
- * logs the error and tells the sender when the reload throws.
+ * `/slate reload`, which reloads through [AdminActions.reloadOnGlobalThread] and reports the result once it ends, with
+ * [reportConfig], or logs the error and tells the sender when the reload throws.
  */
 object ReloadCommand {
     fun node(): LiteralCommandNode<CommandSourceStack> =
@@ -66,5 +66,24 @@ object ReloadCommand {
                 "failedFiles" to result.failedFiles.take(3).joinToString(", "),
             ),
         )
+        reportConfig(sender, result)
+    }
+
+    /**
+     * Tells [sender] what the reload of `config.yml` in [result] left: the failure line of
+     * [AdminActions.ReloadResult.configFailure] when the settings in effect stayed, and the keys of
+     * [AdminActions.ReloadResult.restartPending], which wait for a restart.
+     */
+    internal fun reportConfig(sender: CommandSender, result: AdminActions.ReloadResult) {
+        result.configFailure?.let { line ->
+            CommandMessages.chat(sender, MessageKeys.RELOAD_CONFIG_FAILED, mapOf("line" to line))
+        }
+        if (result.restartPending.isNotEmpty()) {
+            CommandMessages.chat(
+                sender,
+                MessageKeys.RELOAD_RESTART_PENDING,
+                mapOf("keys" to result.restartPending.joinToString(", ")),
+            )
+        }
     }
 }

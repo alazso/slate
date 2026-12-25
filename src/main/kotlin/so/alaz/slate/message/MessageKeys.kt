@@ -93,6 +93,8 @@ object MessageKeys {
 
     const val RELOAD_COMPLETE = "messages.chat.reload.complete"
     const val RELOAD_FAILED = "messages.chat.reload.failed"
+    const val RELOAD_CONFIG_FAILED = "messages.chat.reload.config_failed"
+    const val RELOAD_RESTART_PENDING = "messages.chat.reload.restart_pending"
     const val ADMIN_PITY_UNKNOWN_PLAYER = "messages.chat.admin_pity.unknown_player"
     const val ADMIN_PITY_GET_RESULT = "messages.chat.admin_pity.get_result"
     const val ADMIN_PITY_RESET_RESULT = "messages.chat.admin_pity.reset_result"

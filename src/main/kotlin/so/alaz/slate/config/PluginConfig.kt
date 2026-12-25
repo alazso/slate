@@ -1,8 +1,11 @@
 package so.alaz.slate.config
 
+/**
+ * The settings of `config.yml`, as [ConfigManager] holds them. Debug mode is not among them: it is the
+ * [ConfigManager.debug] switch.
+ */
 data class PluginConfig(
     val configVersion: Int = 1,
-    @Volatile var debug: Boolean = false, // Mutable: runtime debug toggle via /sl debug.
     val language: String = "en",
     val broadcastPrefix: String = "<gold>[Slate]</gold> ",
     /** Whether Slate appends to `locales/en.yml`, when it enables, every bundled message key the file lacks. */

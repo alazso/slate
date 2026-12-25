@@ -45,7 +45,7 @@ messages:
           integrations: "Show which optional plugins and providers are available."
           metrics: "Show whether metrics are on and whether FastStats submits metrics, Slate's charts and errors."
           dump: "Show a summary of the loaded crates."
-          toggle: "Turn debug mode on or off until the next reload or restart."
+          toggle: "Turn debug mode on or off until a restart, or until a reload reads another debug value from config.yml."
         crate:
           list: "List the loaded crates."
           info: "Show a crate's selection mode and its numbers of rewards and tiers."
@@ -192,6 +192,8 @@ messages:
     reload:
       complete: "<green>Reload complete.</green> <gray>Updated: {updated} | Retained: {retained} | Failed: {failed} | Removed: {removed} | Active crates: {activeCrates} | {configState}</gray> <yellow>{failedFiles}</yellow>"
       failed: "<red>The reload failed. The console log has the reason.</red>"
+      config_failed: "<red>{line}</red>"
+      restart_pending: "<yellow>These config.yml settings changed and take effect when the server restarts:</yellow> <gray>{keys}</gray>"
 
     admin_pity:
       unknown_player: "<red>Unknown player '{player}'.</red>"

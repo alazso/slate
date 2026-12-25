@@ -21,7 +21,7 @@ This document describes all currently registered command paths, flags, and permi
 | `/sla help [page]` | `slate.admin.help` | Lists every `/slate` command the sender has the permission for, read from the registered commands, 8 per page. |
 | `/sla version` | `slate.admin.version` | Shows plugin version. |
 | `/sla health` | `slate.admin.health` | Shows basic runtime health summary. |
-| `/sla reload` | `slate.admin.reload` | Reloads config + crates, clears probability cache. |
+| `/sla reload` | `slate.admin.reload` | Reloads `config.yml`, the locale files and the crate files, and clears the probability cache. When `config.yml` does not load or has an error, its settings in effect stay and the reply names the error. The `database` settings take effect only when the server restarts: when a reload reads a `database` value that differs from the one Slate started with, the reply names the changed keys. |
 
 ### Key Administration
 
@@ -119,13 +119,13 @@ Aggregate access accepted by this namespace:
 | `/sla debug player` | `slate.admin.debug.player` | Prints current player identity, location, health, and key player permissions. |
 | `/sla debug eligibility <crate>` | `slate.admin.debug.eligibility` | Checks current player's open permission, world, keys, opens, pity, and cooldown for a crate. |
 | `/sla debug placeholder <crate> [reward]` | `slate.admin.debug.placeholder` | Dumps computed probability placeholder values. |
-| `/sla debug database` | `slate.admin.debug.database` | Shows current database type, pool size, and timeout. |
+| `/sla debug database` | `slate.admin.debug.database` | Shows the database type, pool size and timeout Slate started with, which the running database uses. A reload does not change them. |
 | `/sla debug storage` | `slate.admin.debug.database` | Shows the database, whether storage is open, the connections of each pool in use and idle, the threads waiting for one and the pool's maximum, and the JDBC driver name and version. Shows no host, user, password or file path. |
 | `/sla debug scheduler` | `slate.admin.debug.scheduler` | Shows detected scheduler platform and dispatcher. |
 | `/sla debug integrations` | `slate.admin.debug.integrations` | Shows the item resolution probes and whether a Vault economy is found (`economy[vault=ready]` or `economy[vault=none]`), then one line per integration: the Vault economy, WorldGuard, PlaceholderAPI and each custom item plugin. A line reads `<plugin> on`, or names the state with the reason and how to fix it, such as Vault with no economy plugin registered. |
 | `/sla debug metrics` | `slate.admin.debug.integrations` | Shows `metrics.enabled` as Slate read it at startup, then whether bStats runs, the FastStats SDK name and version with whether FastStats submits metrics and Slate's charts, and whether FastStats error tracking is on. Shows no token or server id. |
 | `/sla debug dump` | `slate.admin.debug.dump` | Writes a support file to `plugins/Slate/diagnostics` and replies with its path. See [Support File](#support-file-sla-debug-dump). |
-| `/sla debug toggle` | `slate.admin.debug.toggle` | Toggles debug mode in memory. |
+| `/sla debug toggle` | `slate.admin.debug.toggle` | Turns debug mode on or off in memory. A reload keeps it, unless the `debug` value in `config.yml` differs from the one the load before it read; then it is set to that value, as it is at startup. |
 
 ### Support File (`/sla debug dump`)
 
@@ -135,6 +135,7 @@ Aggregate access accepted by this namespace:
 - `Platform`: the platform Slate detected (`Paper`, `Purpur` or `Folia`) and the server's full version with its build.
 - `Plugins`: each installed plugin with its version, `(disabled)` after one that is not enabled.
 - `Storage`: the lines of `/sla debug storage`.
+- `Settings`: `Waiting for a restart`, with the `database` keys of `config.yml` whose value differs from the one Slate started with, or `none`.
 - `Integrations`: one line per integration, as `/sla debug integrations` lists them.
 - `Metrics`: the lines of `/sla debug metrics`.
 - `Crates`: the number of loaded crates.
