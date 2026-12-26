@@ -2,6 +2,7 @@ package so.alaz.slate
 
 import java.time.Instant
 import java.util.concurrent.Executor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -9,8 +10,10 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
+import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 import org.bukkit.plugin.java.JavaPlugin
 import so.alaz.slate.api.SlateAPI
@@ -54,11 +57,13 @@ import so.alaz.slate.prize.StorageBackedPityTracker
 import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.scheduler.runOnPlayerThread
+import so.alaz.slate.storage.AutomaticBackups
 import so.alaz.slate.storage.ServerIdentity
 import so.alaz.slate.storage.TaffyStorage
 import so.alaz.slate.storage.toStorageSettings
 import so.alaz.slate.util.LogUtil
 import so.alaz.slate.util.createPluginScope
+import so.alaz.taffy.config.ConfigLoader
 import so.alaz.taffy.hooks.EconomyProvider
 import so.alaz.taffy.hooks.VaultOptions
 import so.alaz.taffy.hooks.VaultWatch
@@ -84,6 +89,9 @@ class SlatePlugin : JavaPlugin() {
 
     lateinit var configManager: ConfigManager
         private set
+
+    /** The backups Slate takes on its own before a start or a reload upgrades the data of the server. */
+    private lateinit var automaticBackups: AutomaticBackups
     lateinit var crateManager: CrateManager
         private set
     lateinit var crateWriter: CrateWriter
@@ -145,6 +153,8 @@ class SlatePlugin : JavaPlugin() {
         configManager = ConfigManager(this, ConfigValidator())
 
         LogUtil.init(logger, errorReports) { configManager.debug.isOn }
+        automaticBackups = AutomaticBackups(dataFolder.toPath())
+        val startUpgrade = automaticBackups.beforeConfigUpgrade({ getResource(ConfigLoader.FILE_NAME) })
         val amountUnits = try {
             CrateAmountUnits.start(dataFolder.toPath())
         } catch (failure: IOException) {
@@ -192,7 +202,7 @@ class SlatePlugin : JavaPlugin() {
 
         val metricsSwitchedOn = configManager.current.metricsEnabled
         val metricsBuilder = SlateMetrics.builder(this, errorReports, metricsSwitchedOn)
-        if (!startStorage()) {
+        if (!startStorage(startUpgrade)) {
             metrics = StartedMetrics(metricsSwitchedOn, metricsBuilder.start())
             server.pluginManager.disablePlugin(this)
             return
@@ -299,6 +309,7 @@ class SlatePlugin : JavaPlugin() {
             versionsKept = { configManager.current.backups.crateVersions },
             io = Dispatchers.IO,
             itemThread = globalDispatcher,
+            beforeRead = ::backUpBeforeFileReload,
         ) {
             clearPlaceholderCache()
             displayService.reloadDisplays()
@@ -443,16 +454,22 @@ class SlatePlugin : JavaPlugin() {
      * Returns false, with the reason logged, when the config does not give valid settings or storage does not start.
      * A timeout and a failure [TaffyStorage.isDatabaseFailure] accepts are logged on one line and not reported; that
      * line of a failure holds the lines of [TaffyStorage.diagnostics].
+     *
+     * On SQLite the start keeps the newest `backups.automatic-copies` copies Taffy takes before an upgrade of the
+     * layout. Before storage starts, [AutomaticBackups.beforeStart] logs its line on MySQL, MariaDB and PostgreSQL.
+     * Once storage runs, [backUpAfterStart] runs with [startUpgrade] and the copy this start took.
      */
-    private fun startStorage(): Boolean {
+    private fun startStorage(startUpgrade: AutomaticBackups.Upgrade?): Boolean {
         val settings = try {
-            configManager.startup.database.toStorageSettings()
+            configManager.startup.database.toStorageSettings(configManager.startup.backups.automaticCopies)
         } catch (invalid: IllegalArgumentException) {
             LogUtil.error("Cannot start the database: ${invalid.message}")
             return false
         }
         storageService = TaffyStorage(this, errorReports, settings)
-        return try {
+        automaticBackups.beforeStart(storageService)
+        val layoutCopies = automaticBackups.layoutCopies()
+        val started = try {
             runBlocking {
                 withTimeout(STORAGE_START_TIMEOUT) {
                     storageService.initialize()
@@ -469,6 +486,64 @@ class SlatePlugin : JavaPlugin() {
                 LogUtil.error("storage", "Cannot start the database", failure)
             }
             false
+        }
+        if (started) backUpAfterStart(startUpgrade, automaticBackups.layoutCopySince(layoutCopies))
+        return started
+    }
+
+    /**
+     * Runs [AutomaticBackups.afterStart] on the started [storageService] in [pluginScope], waiting on the server
+     * thread up to [BACKUP_TIMEOUT]. A copy still running then goes on while the start goes on, and its lines are
+     * logged once it ends. A failure is logged with its stack trace and reported, and the start goes on.
+     */
+    private fun backUpAfterStart(startUpgrade: AutomaticBackups.Upgrade?, layoutCopy: Path?) {
+        val backups = pluginScope.launch {
+            try {
+                automaticBackups.afterStart(storageService, startUpgrade, layoutCopy)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                LogUtil.error("storage", "Could not take the automatic backups after the database started", failure)
+            }
+        }
+        val ended = runBlocking { withTimeoutOrNull(BACKUP_TIMEOUT) { backups.join() } } != null
+        if (!ended) {
+            LogUtil.warn(
+                "The copy of the database before the config upgrade did not end within ${BACKUP_TIMEOUT.inWholeSeconds} " +
+                    "seconds, so Slate starts while it goes on; the console names the copy and the command that " +
+                    "restores it once it is written",
+            )
+        }
+    }
+
+    /**
+     * Takes the copies of [AutomaticBackups.beforeReload] before a reload reads `config.yml` and the crate files, with
+     * the settings in effect. Call off the server threads, before the reload. Nothing before [startStorage] has run. A
+     * failure is logged with its stack trace and reported, and the reload goes on.
+     */
+    internal suspend fun backUpBeforeReload() {
+        if (!this::automaticBackups.isInitialized || !this::storageService.isInitialized) return
+        try {
+            automaticBackups.beforeReload(storageService, { getResource(ConfigLoader.FILE_NAME) }, configManager.current)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            LogUtil.error("storage", "Could not take the automatic backups before the reload", failure)
+        }
+    }
+
+    /**
+     * Takes the copies of [AutomaticBackups.beforeFileReload] before [CrateWriter.reload] reads the crate [files]
+     * again, with the settings in effect. A failure is logged with its stack trace and reported, and the reload goes
+     * on.
+     */
+    private suspend fun backUpBeforeFileReload(files: Collection<File>) {
+        try {
+            automaticBackups.beforeFileReload(storageService, files.map(File::toPath), configManager.current)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            LogUtil.error("storage", "Could not take the automatic backups before the crate files were read again", failure)
         }
     }
 
@@ -493,6 +568,7 @@ class SlatePlugin : JavaPlugin() {
 
     private companion object {
         val STORAGE_START_TIMEOUT = 30.seconds
+        val BACKUP_TIMEOUT = 60.seconds
         val ONE_TICK: java.time.Duration = java.time.Duration.ofMillis(50)
     }
 }

@@ -244,6 +244,27 @@ class CrateWriterTest {
     }
 
     @Test
+    fun `a reload runs its hook with its files before it reads them, while a hand edit still has its older layout`() =
+        runTest {
+            val manager = manager()
+            val older = goldYaml(name = "Hand").replace("config-version: 2", "config-version: 1")
+            Files.writeString(gold, older)
+            val seen = mutableListOf<Pair<String, String>>()
+            val writer = testCrateWriter(
+                manager,
+                dataFolder,
+                beforeRead = { files -> files.forEach { seen += it.path to Files.readString(it.toPath()) } },
+            )
+
+            val loaded = writer.reload(listOf(gold.toFile()))
+
+            assertEquals(listOf(gold.toFile().path to older), seen)
+            assertEquals(ReloadFileStatus.UPDATED, loaded.fileOutcomes[gold.toFile().path]?.status)
+            assertEquals("Hand", manager.byId("gold")?.name)
+            assertTrue(CrateFileUpgrades.olderFiles(cratesDir, recursive = false).isEmpty())
+        }
+
+    @Test
     fun `a write that gives a crate the id of another file in effect fails and leaves that crate in effect`() = runTest {
         val manager = manager(recursive = true)
         val rare = cratesDir.resolve("rare").also { Files.createDirectories(it) }.resolve("gold.yml")

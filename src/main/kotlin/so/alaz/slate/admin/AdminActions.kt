@@ -57,18 +57,21 @@ object AdminActions {
     )
 
     /**
-     * Reloads `config.yml` through [so.alaz.slate.config.ConfigManager.reload] on [io], which reads the file, then runs
-     * [reload] with its result on the global region thread through [globalDispatcher] and returns the result. Taffy
-     * detects the custom item plugins and WorldGuard on that thread, and the crate items are checked after the
-     * detection, so the rest of the reload runs there, also when it is asked for from a player's region thread or a
-     * coroutine. A coroutine whose reload the global region thread does not take, because Slate is disabling, is
-     * cancelled.
+     * Takes the automatic backups of [so.alaz.slate.SlatePlugin.backUpBeforeReload] and reloads `config.yml` through
+     * [so.alaz.slate.config.ConfigManager.reload] on [io], which reads the file, then runs [reload] with its result on
+     * the global region thread through [globalDispatcher] and returns the result. Taffy detects the custom item
+     * plugins and WorldGuard on that thread, and the crate items are checked after the detection, so the rest of the
+     * reload runs there, also when it is asked for from a player's region thread or a coroutine. A coroutine whose
+     * reload the global region thread does not take, because Slate is disabling, is cancelled.
      */
     suspend fun reloadOnGlobalThread(
         globalDispatcher: CoroutineDispatcher,
         io: CoroutineDispatcher = Dispatchers.IO,
     ): ReloadResult {
-        val config = withContext(io) { SlateAPI.configManager()?.reload() }
+        val config = withContext(io) {
+            SlateAPI.plugin()?.backUpBeforeReload()
+            SlateAPI.configManager()?.reload()
+        }
         return withContext(globalDispatcher) { reload(config) }
     }
 

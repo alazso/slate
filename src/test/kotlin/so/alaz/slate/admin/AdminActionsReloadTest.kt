@@ -1,5 +1,6 @@
 package so.alaz.slate.admin
 
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -85,7 +86,7 @@ class AdminActionsReloadTest {
     }
 
     @Test
-    fun `the config reload runs on the io dispatcher before the global region thread and its outcome is returned`() = runTest {
+    fun `the backups and the config reload run on io before the global region thread and the outcome is returned`() = runTest {
         val plugin = mockk<SlatePlugin>(relaxed = true)
         val crateManager = mockk<CrateManager> {
             every { reload() } returns ReloadSummary(0, 0, 0, 0, 0, 0, 0, emptyMap(), emptyMap())
@@ -111,7 +112,10 @@ class AdminActionsReloadTest {
         val reload = async { AdminActions.reloadOnGlobalThread(GlobalDispatcher(global), StandardTestDispatcher(testScheduler)) }
         testScheduler.runCurrent()
 
-        verify(exactly = 1) { configManager.reload() }
+        coVerifyOrder {
+            plugin.backUpBeforeReload()
+            configManager.reload()
+        }
         verify(exactly = 0) { crateManager.reload() }
         assertEquals(listOf(ThreadTag.GLOBAL), global.tags())
         global.runHeld()

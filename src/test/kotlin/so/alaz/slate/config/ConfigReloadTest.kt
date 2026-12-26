@@ -43,7 +43,7 @@ class ConfigReloadTest {
         val manager = loaded()
         val before = manager.current
 
-        Files.writeString(configFile, "config-version: 5\nmax-bulk-open-amount: [\n")
+        Files.writeString(configFile, "config-version: 6\nmax-bulk-open-amount: [\n")
         val result = manager.reload()
 
         val failure = checkNotNull(result.failure)
@@ -162,7 +162,7 @@ class ConfigReloadTest {
 
     @Test
     fun `a reload before any load succeeded is refused`() {
-        Files.writeString(configFile, "config-version: 5\nmax-bulk-open-amount: 0\n")
+        Files.writeString(configFile, "config-version: 6\nmax-bulk-open-amount: 0\n")
         val manager = ConfigManager(plugin())
         assertFalse(manager.load().isValid)
 

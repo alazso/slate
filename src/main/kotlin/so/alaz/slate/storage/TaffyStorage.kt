@@ -145,21 +145,21 @@ class TaffyStorage(
 
     /**
      * Copies the SQLite database into [backupFolder] with [Storage.backup], as
-     * `manual-<label>-<UTC yyyyMMdd-HHmmss>.db` with the time of the storage clock, and keeps the newest
-     * [MANUAL_BACKUP_KEEP] copies under [label]. The copy is taken on the writer thread with `VACUUM INTO`, behind the
-     * writes submitted before it, so it holds each of them and no part of a later one. Reads keep running while it is
-     * taken.
+     * `manual-<label>-<UTC yyyyMMdd-HHmmss>.db` with the time of the storage clock, and keeps the newest [keep] copies
+     * under [label]. The copy is taken on the writer thread with `VACUUM INTO`, behind the writes submitted before it,
+     * so it holds each of them and no part of a later one. Reads keep running while it is taken.
      *
      * @param label 1 to 64 ASCII letters, digits, dots, underscores and hyphens
+     * @param keep how many copies under [label] to keep, 1 or more
      * @return the file of the copy
      * @throws IllegalStateException if storage runs on MySQL, MariaDB or PostgreSQL, or is not running
-     * @throws IllegalArgumentException if the label is out of its range
+     * @throws IllegalArgumentException if the label is out of its range or [keep] is below 1
      */
-    suspend fun backup(label: String): Path {
+    suspend fun backup(label: String, keep: Int = MANUAL_BACKUP_KEEP): Path {
         check(dialect == Dialect.SQLITE) {
             "a backup copies a SQLite database file, and this storage runs on $databaseName"
         }
-        return onStorage({ writesHeld }) { it.backup(label, MANUAL_BACKUP_KEEP) }
+        return onStorage({ writesHeld }) { it.backup(label, keep) }
     }
 
     /**
@@ -1562,7 +1562,7 @@ class TaffyStorage(
         /** How long [shutdown] and [restore] wait for the database work already queued. */
         val CLOSE_DRAIN: Duration = Duration.ofSeconds(10)
 
-        /** How many copies [backup] keeps under each label. */
+        /** How many copies [backup] keeps under each label unless it is given another number. */
         const val MANUAL_BACKUP_KEEP = 10
 
         /** The label of the copy of the database [restore] takes before it replaces the database. */

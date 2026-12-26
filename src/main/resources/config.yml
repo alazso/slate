@@ -1,4 +1,4 @@
-config-version: 5
+config-version: 6
 debug: false
 language: en
 broadcast-prefix: "<gold>[Slate]</gold> "
@@ -77,6 +77,13 @@ backups:
   # version of each crate file that loaded, which Slate loads at startup in place of a crate file
   # that does not load.
   crate-versions: 20
+  # How many copies of each kind Slate keeps of the backups it takes on its own in backups, 1 to
+  # 100: slate.db before Slate upgrades its layout (data-<version>-<time>.db), and before a start
+  # or /slate reload upgrades config.yml or a crate file, slate.db (manual-before-config-<time>.db)
+  # and config.yml with the crates folder (before-config-<time>). The console names each copy and
+  # the command that restores the database from it. The oldest copies beyond this number are
+  # deleted.
+  automatic-copies: 5
 
 metrics:
   # Whether Slate sends anonymous usage statistics and the errors it catches to FastStats

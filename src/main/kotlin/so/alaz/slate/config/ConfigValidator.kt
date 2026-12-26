@@ -361,6 +361,21 @@ class ConfigValidator {
                     "${BackupsConfig.MAX_CRATE_VERSIONS}",
             )
         }
+
+        val automaticCopies = config.get("backups.automatic-copies")
+        if (automaticCopies != null &&
+            (
+                automaticCopies !is Int ||
+                    automaticCopies !in BackupsConfig.MIN_AUTOMATIC_COPIES..BackupsConfig.MAX_AUTOMATIC_COPIES
+                )
+        ) {
+            errors += ValidationError(
+                file.path,
+                "backups.automatic-copies",
+                "backups.automatic-copies must be a whole number from ${BackupsConfig.MIN_AUTOMATIC_COPIES} to " +
+                    "${BackupsConfig.MAX_AUTOMATIC_COPIES}",
+            )
+        }
     }
 
     /**

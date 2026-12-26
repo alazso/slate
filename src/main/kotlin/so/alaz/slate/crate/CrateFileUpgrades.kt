@@ -247,35 +247,71 @@ object CrateFileUpgrades {
      *
      * @throws IOException if a folder cannot be listed
      */
-    fun olderFiles(folder: Path, recursive: Boolean, version: Int = CURRENT_VERSION): List<String> {
+    fun olderFiles(folder: Path, recursive: Boolean, version: Int = CURRENT_VERSION): List<String> =
+        collect(folder, recursive) { (it ?: 0) < version }
+
+    /**
+     * The crate files [anyOlder] reads in [folder] that the [YamlFolder] of the function `folder` upgrades when it
+     * loads them: those that are valid YAML with a layout version older than [CURRENT_VERSION], as paths relative to
+     * [folder] with `/` between their names, in sorted order. A file that cannot be read or is not valid YAML fails to
+     * load and is not upgraded, so it is not among them.
+     *
+     * @throws IOException if a folder cannot be listed
+     */
+    fun upgradedFiles(folder: Path, recursive: Boolean): List<String> =
+        collect(folder, recursive) { upgrades(it) }
+
+    /**
+     * Whether the [YamlFolder] of the function `folder` upgrades the crate file [file] when it loads it, as
+     * [upgradedFiles] counts a file: it is valid YAML with a layout version older than [CURRENT_VERSION]. False for a
+     * file that does not exist or cannot be read.
+     */
+    fun upgrades(file: Path): Boolean = upgrades(versionOf(file))
+
+    private fun upgrades(version: Int?): Boolean = version != null && version < CURRENT_VERSION
+
+    /**
+     * The files [anyOlder] reads in [folder] whose layout version passes [take], which is given null for a file that
+     * cannot be read or is not valid YAML.
+     */
+    private fun collect(folder: Path, recursive: Boolean, take: (Int?) -> Boolean): List<String> {
         if (!folder.isDirectory()) return emptyList()
-        val older = mutableListOf<String>()
-        collectOlder(folder, "", recursive, version, older)
-        return older.sorted()
+        val files = mutableListOf<String>()
+        collectInto(folder, "", recursive, take, files)
+        return files.sorted()
     }
 
-    private fun collectOlder(folder: Path, prefix: String, recursive: Boolean, version: Int, into: MutableList<String>) {
+    private fun collectInto(
+        folder: Path,
+        prefix: String,
+        recursive: Boolean,
+        take: (Int?) -> Boolean,
+        into: MutableList<String>,
+    ) {
         val entries = Files.list(folder).use { it.toList() }
         for (entry in entries) {
             when {
                 entry.name.startsWith(".") -> Unit
                 Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS) ->
-                    if (recursive) collectOlder(entry, "$prefix${entry.name}/", true, version, into)
+                    if (recursive) collectInto(entry, "$prefix${entry.name}/", true, take, into)
                 entry.isRegularFile() && entry.name.endsWith(".yml", ignoreCase = true) ->
-                    if (versionOf(entry) < version) into += "$prefix${entry.name}"
+                    if (take(versionOf(entry))) into += "$prefix${entry.name}"
             }
         }
     }
 
-    /** The layout version of the crate file [file], as [YamlFolder] reads it, or 0 when it cannot be read. */
-    private fun versionOf(file: Path): Int {
+    /**
+     * The layout version of the crate file [file], as [YamlFolder] reads it, or null when it cannot be read or is not
+     * valid YAML.
+     */
+    private fun versionOf(file: Path): Int? {
         val yaml = YamlConfiguration()
         try {
             yaml.loadFromString(String(Files.readAllBytes(file), StandardCharsets.UTF_8))
         } catch (_: IOException) {
-            return 0
+            return null
         } catch (_: InvalidConfigurationException) {
-            return 0
+            return null
         }
         return version(yaml.get(VERSION_KEY))
     }

@@ -193,6 +193,7 @@ class ConfigManager(
             ),
             backups = BackupsConfig(
                 crateVersions = yaml.getInt("backups.crate-versions", BackupsConfig.DEFAULT_CRATE_VERSIONS),
+                automaticCopies = yaml.getInt("backups.automatic-copies", BackupsConfig.DEFAULT_AUTOMATIC_COPIES),
             ),
             metricsEnabled = yaml.getBoolean("metrics.enabled", true),
         )

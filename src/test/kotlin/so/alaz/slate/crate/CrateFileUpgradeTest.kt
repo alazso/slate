@@ -470,6 +470,22 @@ class CrateFileUpgradeTest {
     }
 
     @Test
+    fun `upgraded files are the older crate files that are valid yaml, in subfolders only when recursive`() {
+        assertEquals(emptyList<String>(), CrateFileUpgrades.upgradedFiles(tempDir.resolve("missing"), recursive = true))
+        writeCurrent("alpha.yml")
+        Files.writeString(cratesDir.resolve(".old.yml"), crateYaml())
+        Files.createDirectories(cratesDir.resolve("rare"))
+        Files.writeString(cratesDir.resolve("rare/old.yml"), crateYaml())
+        Files.writeString(cratesDir.resolve("broken.YML"), "config-version: 1\nname: [unclosed\n")
+        Files.writeString(cratesDir.resolve("beta.yml"), "config-version: 1\n" + crateYaml())
+        Files.writeString(cratesDir.resolve("newer.yml"), "config-version: 3\n" + crateYaml())
+
+        assertEquals(listOf("beta.yml"), CrateFileUpgrades.upgradedFiles(cratesDir, recursive = false))
+        assertEquals(listOf("beta.yml", "rare/old.yml"), CrateFileUpgrades.upgradedFiles(cratesDir, recursive = true))
+        assertEquals(listOf("beta.yml", "broken.YML"), CrateFileUpgrades.olderFiles(cratesDir, recursive = false))
+    }
+
+    @Test
     fun `a crate in a subfolder keeps the id of its file name and files with one name all fail`() {
         writeCurrent("rare/silver.yml")
         writeCurrent("a/gold.yml")

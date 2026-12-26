@@ -23,7 +23,8 @@ import so.alaz.taffy.config.AtomicWriter
  * bytes by then is not written, and the write gives [Result.Conflict].
  *
  * Every write ends in [reload] of the files it wrote. The file work runs on [io]; the crates read are put in effect
- * on [itemThread], a thread that may build items.
+ * on [itemThread], a thread that may build items. [beforeRead] runs with the files of each [reload] before it reads
+ * them.
  */
 class CrateWriter(
     private val crates: CrateManager,
@@ -31,6 +32,7 @@ class CrateWriter(
     private val versionsKept: () -> Int,
     private val io: CoroutineContext,
     private val itemThread: CoroutineContext,
+    private val beforeRead: suspend (Collection<File>) -> Unit = {},
     private val refresh: () -> Unit,
 ) {
     /** What a write did with [file]. */
@@ -120,11 +122,12 @@ class CrateWriter(
     }
 
     /**
-     * Reads the crate [files] again through [CrateManager.readFiles] and puts them in effect through
-     * [CrateManager.applyReads], then clears the chance placeholders of [ProbabilityVariableService] and runs
+     * Runs [beforeRead] with [files], reads them again through [CrateManager.readFiles] and puts them in effect
+     * through [CrateManager.applyReads], then clears the chance placeholders of [ProbabilityVariableService] and runs
      * [refresh].
      */
     suspend fun reload(files: Collection<File>): ReloadSummary {
+        beforeRead(files)
         val reads = withContext(io) { crates.readFiles(files) }
         val summary = withContext(itemThread) { crates.applyReads(reads) }
         ProbabilityVariableService.clearCache()
