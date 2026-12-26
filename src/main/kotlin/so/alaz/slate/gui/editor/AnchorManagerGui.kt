@@ -27,7 +27,7 @@ import so.alaz.slate.util.LogUtil
  * Admin Anchor Manager.
  *
  *   - Slot 4: refresh tile (warms the anchor cache from storage)
- *   - Slots 10..34: anchor tiles
+ *   - Slots 10..34: anchor tiles; the lore of a tile whose world is missing on this server says so
  *      - Left-click: teleport to the anchor (must be online + scheduler available)
  *      - Shift-Right-click: remove the anchor
  *   - Slots 48/49/50: prev/page/next
@@ -41,6 +41,7 @@ class AnchorManagerGui(
 ) {
     private var page: Int = 0
     private var anchors: List<CrateAnchor> = emptyList()
+    private var missingWorlds: Set<String> = emptySet()
 
     override suspend fun onBeforeOpen(player: Player) {
         val border = StaticSlot(blank())
@@ -57,6 +58,7 @@ class AnchorManagerGui(
             slot(22, emptyTile())
         } else {
             val pageItems = anchors.drop(page * GRID_SLOTS.size).take(GRID_SLOTS.size)
+            missingWorlds = missingWorlds(pageItems)
             for ((index, anchor) in pageItems.withIndex()) {
                 slot(GRID_SLOTS[index], anchorTile(anchor))
             }
@@ -90,6 +92,19 @@ class AnchorManagerGui(
         return item
     }
 
+    /** The worlds of [pageAnchors] that are missing on this server, or none when they cannot be read. */
+    private suspend fun missingWorlds(pageAnchors: List<CrateAnchor>): Set<String> {
+        val worlds = SlateAPI.plugin()?.anchorWorlds ?: return emptySet()
+        return try {
+            worlds.missing(pageAnchors.map { it.worldKey })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            LogUtil.error("anchor.worlds", "Could not check the worlds of the anchors in the Anchor Manager", failure)
+            emptySet()
+        }
+    }
+
     private fun anchorTile(anchor: CrateAnchor): StaticSlot {
         val item = ItemStack(Material.LODESTONE)
         val placeholders = mapOf(
@@ -99,9 +114,11 @@ class AnchorManagerGui(
             "y" to anchor.y,
             "z" to anchor.z,
         )
+        val missing = anchor.worldKey in missingWorlds
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_ANCHOR_MANAGER_TILE_NAME, placeholders))
-            meta.lore(GuiText.lore(MessageKeys.GUI_ANCHOR_MANAGER_TILE_LORE, placeholders))
+            val lore = GuiText.lore(MessageKeys.GUI_ANCHOR_MANAGER_TILE_LORE, placeholders)
+            meta.lore(if (missing) lore + GuiText.lore(MessageKeys.GUI_ANCHOR_MANAGER_TILE_WORLD_MISSING, placeholders) else lore)
         }
         return StaticSlot(item) { context ->
             handleAnchorClick(context, anchor)

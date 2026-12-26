@@ -51,8 +51,10 @@ Add `--physical` to give key items: a buyer who is offline gets them on the next
 | `/sla anchor set <crate>` | `slate.admin.anchor.set` | Player-only command; uses targeted block (range 6). |
 | `/sla anchor remove` | `slate.admin.anchor.remove` | Player-only command; removes anchor at targeted block. |
 | `/sla anchor list` | `slate.admin.anchor.list` | Lists configured anchors (truncated output). |
-| `/sla anchor tp <crate>` | `slate.admin.anchor.tp` | Player-only command; teleports to the first stored anchor for the crate. |
+| `/sla anchor tp <crate>` | `slate.admin.anchor.tp` | Player-only command; teleports to the first stored anchor for the crate. When the anchor's world is not loaded, the reply says so, and it says the world has no folder on this server when no folder of that world exists in the world container. |
 | `/sla anchor refresh` | `slate.admin.anchor.refresh` | Rebuilds the in-memory anchor cache from storage. |
+
+Anchors are stored by world key. The anchors of a world that is not loaded, such as one that Multiverse loads after Slate, stay stored, and when the world loads their crates open and each anchor gets one hologram. A world counts as missing on a server only when it is not loaded and no folder of it exists in the world container: the Anchor Manager marks the anchors of a missing world, and the console counts them once after startup.
 
 An anchored block stays in place against explosions, pistons, fire, liquids, buckets, mobs, portals and the other changes of the world, so it keeps its anchor and hologram. A player with `slate.admin.anchor.set` or `slate.admin.anchor.remove` removes an anchor and its hologram by sneaking while breaking its block, in survival or in creative. A left click without sneaking breaks nothing, and opens the preview on a crate whose `left-click` is `open-preview`. The anchor stays when another plugin, such as a claim or region plugin, cancels the break. With `anchors.break-confirmation.enabled: true` in `config.yml`, the first break is refused, and a break of the same block that starts within `anchors.break-confirmation.window-seconds` removes the anchor, however long the block takes to mine. Other players cannot break an anchored block.
 

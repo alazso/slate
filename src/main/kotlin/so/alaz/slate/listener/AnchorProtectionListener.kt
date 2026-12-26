@@ -36,7 +36,9 @@ import so.alaz.slate.crate.anchor.AnchorService
  * it, entities that change blocks (endermen, withers, ravagers, falling blocks, trampling), and blocks that burn,
  * fade, form, spread, decay, lose their support, are primed, absorbed or grown over. The hologram of an anchor stays
  * because its block stays: no handler removes a display or an anchor. A player who breaks an anchored block is
- * handled by [CrateInteractListener].
+ * handled by [CrateInteractListener]. The anchor cache is kept by world key, so the anchored blocks of a world are
+ * protected from the moment it loads, and [AnchorWorldListener] reads the anchors of a world that loads again from
+ * storage.
  *
  * Each handler runs on the thread that owns the block, which on Folia is the block's region thread, and reads only
  * the event, the blocks it names and the anchor cache of [anchors], which is safe from any thread. Every handler

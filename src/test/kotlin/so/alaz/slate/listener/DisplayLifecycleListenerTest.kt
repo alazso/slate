@@ -9,7 +9,6 @@ import org.bukkit.entity.Player
 import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.world.ChunkLoadEvent
-import org.bukkit.event.world.WorldLoadEvent
 import org.junit.jupiter.api.Test
 import so.alaz.slate.display.DisplayService
 
@@ -71,18 +70,5 @@ class DisplayLifecycleListenerTest {
         listener.onChunkLoad(event)
 
         verify(exactly = 1) { displayService.reconcileChunk(world, 8, 9) }
-    }
-
-    @Test
-    fun `world load reconciles world anchors`() {
-        val displayService = mockk<DisplayService>(relaxed = true)
-        val listener = DisplayLifecycleListener(displayService)
-        val world = mockk<World>()
-        val event = mockk<WorldLoadEvent>()
-        io.mockk.every { event.world } returns world
-
-        listener.onWorldLoad(event)
-
-        verify(exactly = 1) { displayService.reconcileWorld(world) }
     }
 }

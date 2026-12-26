@@ -1,10 +1,7 @@
 package so.alaz.slate.admin
 
 import java.io.File
-import java.util.function.Supplier
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.future.await
-import org.bukkit.Bukkit
 import org.bukkit.configuration.file.YamlConfiguration
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.ProbabilityCommandSupport
@@ -12,9 +9,8 @@ import so.alaz.slate.crate.CrateFileUpgrades
 import so.alaz.slate.crate.CrateWriter
 import so.alaz.slate.crate.ReloadFileStatus
 import so.alaz.slate.crate.anchor.CrateAnchor
+import so.alaz.slate.crate.anchor.loadedWorldKeys
 import so.alaz.slate.util.LogUtil
-import so.alaz.taffy.platform.Dispatcher
-import so.alaz.taffy.platform.ThreadTag
 
 /**
  * Reusable crate management primitives shared by `/sla crate ...` and the admin GUI Crate Manager.
@@ -145,13 +141,6 @@ object CrateAdminOperations {
         SlateAPI.displayService()?.removeCrateDisplays(deletedId, removal.removed)
         return Result.Ok(crateId, removal.removed.size, removal.kept)
     }
-
-    /** The keys of the worlds loaded on this server, read on the global region thread of [dispatcher]. */
-    private suspend fun loadedWorldKeys(dispatcher: Dispatcher): Set<String> =
-        dispatcher.dispatch(
-            ThreadTag.GLOBAL,
-            Supplier { Bukkit.getWorlds().mapTo(HashSet()) { it.key.asString() } },
-        ).await()
 
     private fun outcome(crateId: String, result: CrateWriter.Result, deletes: Boolean = false): Result {
         val expected = if (deletes) ReloadFileStatus.REMOVED else ReloadFileStatus.UPDATED

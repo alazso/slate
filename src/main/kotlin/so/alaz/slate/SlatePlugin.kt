@@ -21,6 +21,8 @@ import so.alaz.slate.config.ConfigManager
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.anchor.AnchorService
+import so.alaz.slate.crate.anchor.AnchorWorlds
+import so.alaz.slate.crate.anchor.WorldFolders
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.CrateWriter
 import so.alaz.slate.crate.WorldGuardRegionAccessService
@@ -33,6 +35,7 @@ import so.alaz.slate.key.AuditedKeyService
 import so.alaz.slate.key.KeyRecipeGuard
 import so.alaz.slate.key.KeyServiceImpl
 import so.alaz.slate.listener.AnchorProtectionListener
+import so.alaz.slate.listener.AnchorWorldListener
 import so.alaz.slate.listener.CrateInteractListener
 import so.alaz.slate.listener.DisplayLifecycleListener
 import so.alaz.slate.message.MessageKeys
@@ -108,6 +111,11 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var anchorService: AnchorService
         private set
+
+    /** Which worlds of anchors are missing on this server; null until enable builds it. */
+    internal var anchorWorlds: AnchorWorlds? = null
+        private set
+
     lateinit var displayService: DisplayService
         private set
     lateinit var guiService: GuiService
@@ -275,6 +283,8 @@ class SlatePlugin : JavaPlugin() {
         )
         openService = OpenService(crateManager, keyService, openingPipeline)
         anchorService = AnchorService(storageService)
+        val worlds = AnchorWorlds(scheduler, WorldFolders(server.worldContainer.toPath(), server.levelDirectory))
+        anchorWorlds = worlds
         claimService = ClaimService(storageService, crateManager, scheduler, identity)
         val recovery = OpenRecovery(storageService, scheduler, ::economy)
         val startedAt = Instant.now()
@@ -326,6 +336,7 @@ class SlatePlugin : JavaPlugin() {
             DisplayLifecycleListener(displayService),
             this,
         )
+        server.pluginManager.registerEvents(AnchorWorldListener(anchorService, displayService, pluginScope), this)
         keyGives = KeyGives(
             scope = pluginScope,
             keyService = keyService,
@@ -390,6 +401,26 @@ class SlatePlugin : JavaPlugin() {
         }
         if (!recovers) {
             LogUtil.warn("The unfinished openings were not recovered; the next startup recovers them")
+        }
+        // The worlds of the anchors are checked on the first tick, once the plugins that load worlds have enabled.
+        if (!scheduler.global { logMissingAnchorWorlds(worlds) }) {
+            LogUtil.debug("The worlds of the crate anchors were not checked on the first tick")
+        }
+    }
+
+    /**
+     * Reads the stored anchors in [pluginScope] and logs the line of [AnchorWorlds.logMissing] for them. A failure is
+     * logged and reported.
+     */
+    private fun logMissingAnchorWorlds(worlds: AnchorWorlds) {
+        pluginScope.launch {
+            try {
+                worlds.logMissing(anchorService.allAnchors())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                LogUtil.error("anchor.worlds", "Could not check the worlds of the crate anchors", failure)
+            }
         }
     }
 

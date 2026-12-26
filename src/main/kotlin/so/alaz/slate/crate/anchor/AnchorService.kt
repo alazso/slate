@@ -22,6 +22,19 @@ class AnchorService(
         anchorCache.keys.retainAll(stored.keys)
     }
 
+    /**
+     * Replaces the cached anchors in the world of the key [worldKey] with those stored in it, as [warmCache] replaces
+     * every cached anchor, so an anchor that a server sharing the database stored there is cached once the world
+     * loads on this server.
+     */
+    suspend fun warmWorld(worldKey: String) {
+        val stored = storageService.listCrateAnchors()
+            .filter { it.worldKey == worldKey }
+            .associate { anchor -> AnchorKey(anchor.worldKey, anchor.x, anchor.y, anchor.z) to anchor.crateId }
+        anchorCache.putAll(stored)
+        anchorCache.keys.removeIf { it.worldKey == worldKey && it !in stored }
+    }
+
     suspend fun addOrReplaceAnchor(crateId: String, location: Location) {
         val world = requireNotNull(location.world) { "Anchor location world is null" }
         storageService.upsertCrateAnchor(

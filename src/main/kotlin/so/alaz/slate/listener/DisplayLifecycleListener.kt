@@ -6,9 +6,12 @@ import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.world.ChunkLoadEvent
-import org.bukkit.event.world.WorldLoadEvent
 import so.alaz.slate.display.DisplayService
 
+/**
+ * Draws the displays of the anchors in the chunks that load and in the chunk a player joins or changes world into. The
+ * worlds that load and unload are handled by [AnchorWorldListener].
+ */
 class DisplayLifecycleListener(
     private val displayService: DisplayService,
 ) : Listener {
@@ -39,10 +42,5 @@ class DisplayLifecycleListener(
             chunkX = event.chunk.x,
             chunkZ = event.chunk.z,
         )
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    fun onWorldLoad(event: WorldLoadEvent) {
-        displayService.reconcileWorld(event.world)
     }
 }

@@ -42,6 +42,12 @@ class DisplayService(
     private val displayEntitiesAvailable = displayClassAvailable("org.bukkit.entity.TextDisplay") &&
         displayClassAvailable("org.bukkit.entity.ItemDisplay")
 
+    /**
+     * Registers a display group for [spec] and spawns its entities on the region thread owning its base location.
+     * Returns null, registering nothing, when display entities are unavailable, the world of the base location is not
+     * loaded or the spawn task is not scheduled. A group that is removed or detached before its spawn task runs spawns
+     * nothing, and the entities of a spawn that fails part way are removed with the group.
+     */
     fun createDisplayGroup(spec: DisplayGroupSpec): DisplayGroup? {
         if (!displayEntitiesAvailable) {
             LogUtil.warn("Display entities are unavailable on this server; crate displays are disabled.")
@@ -63,12 +69,14 @@ class DisplayService(
         )
         groups[group.id] = group
 
-        runAt(spec.baseLocation) {
+        val scheduled = runAt(spec.baseLocation) {
+            if (groups[group.id] !== group) return@runAt
+            val spawned = mutableListOf<Entity>()
             runCatching {
-                val world = spec.baseLocation.world
+                val world = spec.baseLocation.loadedWorld()
                 if (world == null) {
                     groups.remove(group.id)
-                    LogUtil.warn("Skipping display for ${spec.ownerType}:${spec.ownerId}; world is not loaded.")
+                    LogUtil.debug("Skipping display for ${spec.ownerType}:${spec.ownerId}; world is not loaded.")
                     return@runCatching
                 }
                 if (!world.isChunkLoaded(spec.baseLocation.blockX shr 4, spec.baseLocation.blockZ shr 4)) {
@@ -76,12 +84,17 @@ class DisplayService(
                     LogUtil.debug("Skipping display for ${spec.ownerType}:${spec.ownerId}; chunk is not loaded.")
                     return@runCatching
                 }
-                val spawned = spec.elements.mapNotNull { spawnElement(group, spec.baseLocation, it) }
+                spec.elements.forEach { element -> spawnElement(group, spec.baseLocation, element)?.let(spawned::add) }
                 group.setEntityUuids(spawned.map { it.uniqueId })
             }.onFailure { error ->
                 groups.remove(group.id)
+                spawned.forEach { entity -> runCatching { entity.remove() } }
                 LogUtil.error("display.spawn", "Failed to spawn display for ${spec.ownerType}:${spec.ownerId}", error)
             }
+        }
+        if (!scheduled) {
+            groups.remove(group.id)
+            return null
         }
         return group
     }
@@ -101,7 +114,7 @@ class DisplayService(
                     entity.remove()
                 }
             }
-            removeNearbyOwnedDisplays(group.baseLocation, OWNED_DISPLAY_RADIUS)
+            removeNearbyOwnedDisplays(group.baseLocation, OWNED_DISPLAY_RADIUS, groupId = group.id)
         }
     }
 
@@ -177,8 +190,24 @@ class DisplayService(
     }
 
     /**
+     * Forgets every display group drawn in [world] and the anchor displays that map to them, so the display of each
+     * anchor is drawn once when a world of its key loads again. Call when [world] unloads, on the thread that unloads
+     * it, which on Paper owns every region of it. Display entities are not persistent, so the unload discards them
+     * with the world. A group whose world is no longer loaded is forgotten with them.
+     */
+    fun detachWorld(world: World) {
+        val worldKey = world.key.asString()
+        val worldId = world.uid
+        groups.values.removeIf { group ->
+            val groupWorld = group.baseLocation.loadedWorld()
+            groupWorld == null || groupWorld.uid == worldId
+        }
+        anchorDisplayGroups.keys.removeIf { it.worldKey == worldKey }
+    }
+
+    /**
      * Ensures the display of every anchor [filter] accepts, each on the region thread owning its block. An anchor whose
-     * world is not loaded is skipped.
+     * world is not loaded, or unloads before the task of its block runs, is skipped.
      *
      * The region tasks are queued from a task on the global region thread. That queue runs in order, so they are queued
      * after the chunk tasks of a [cleanupAllStaleDisplays] called before this, which would otherwise remove the displays
@@ -196,7 +225,9 @@ class DisplayService(
             scheduler.global {
                 anchors.forEach { anchor ->
                     val world = NamespacedKey.fromString(anchor.worldKey)?.let(Bukkit::getWorld) ?: return@forEach
-                    runAt(Location(world, anchor.x.toDouble(), anchor.y.toDouble(), anchor.z.toDouble())) {
+                    val block = Location(world, anchor.x.toDouble(), anchor.y.toDouble(), anchor.z.toDouble())
+                    runAt(block) {
+                        if (!block.isWorldLoaded) return@runAt
                         runCatching { ensureAnchorDisplay(world, anchor) }.onFailure {
                             LogUtil.error("display.reconcile", "Failed to reconcile the display of crate ${anchor.crateId}", it)
                         }
@@ -264,7 +295,7 @@ class DisplayService(
                 entity.remove()
             }
         }
-        removeNearbyOwnedDisplays(group.baseLocation, OWNED_DISPLAY_RADIUS)
+        removeNearbyOwnedDisplays(group.baseLocation, OWNED_DISPLAY_RADIUS, groupId = group.id)
     }
 
     private fun updateDisplayGroupLines(groupId: UUID, lines: List<String>) {
@@ -323,13 +354,23 @@ class DisplayService(
         entity.addScoreboardTag("slate_${group.ownerType}_display")
     }
 
-    private fun isOwnedDisplay(entity: Entity, ownerType: String? = null, ownerId: String? = null): Boolean {
+    /**
+     * Whether [entity] is a display Slate drew, of the owner [ownerType] and [ownerId] and in the group [groupId] when
+     * each is given.
+     */
+    private fun isOwnedDisplay(
+        entity: Entity,
+        ownerType: String? = null,
+        ownerId: String? = null,
+        groupId: UUID? = null,
+    ): Boolean {
         val container = entity.persistentDataContainer
         val owned = container.has(SlateKeys.DISPLAY_OWNED, PersistentDataType.BYTE) ||
             entity.scoreboardTags.contains("slate_display")
         if (!owned) return false
         if (ownerType != null && container.get(SlateKeys.DISPLAY_OWNER_TYPE, PersistentDataType.STRING) != ownerType) return false
         if (ownerId != null && container.get(SlateKeys.DISPLAY_OWNER_ID, PersistentDataType.STRING) != ownerId) return false
+        if (groupId != null && container.get(SlateKeys.DISPLAY_GROUP_ID, PersistentDataType.STRING) != groupId.toString()) return false
         return true
     }
 
@@ -338,25 +379,31 @@ class DisplayService(
         radius: Double,
         ownerType: String? = null,
         ownerId: String? = null,
+        groupId: UUID? = null,
     ) {
-        val world = location.world ?: return
+        val world = location.loadedWorld() ?: return
         world.getNearbyEntities(location, radius, radius, radius)
-            .filter { isOwnedDisplay(it, ownerType, ownerId) }
+            .filter { isOwnedDisplay(it, ownerType, ownerId, groupId) }
             .forEach { it.remove() }
     }
 
-    /** Runs [task] on the region thread owning [location], or drops it when the world of [location] is not loaded. */
-    private fun runAt(location: Location, task: () -> Unit) {
-        if (location.isWorldLoaded) {
-            scheduler.region(location, task)
-        }
-    }
+    /**
+     * Runs [task] on the region thread owning [location], or drops it when the world of [location] is not loaded.
+     * Returns whether the task was scheduled.
+     */
+    private fun runAt(location: Location, task: () -> Unit): Boolean =
+        location.isWorldLoaded && scheduler.region(location, task) != null
 
-    private fun Location.sameBlock(other: Location): Boolean =
-        world?.uid == other.world?.uid &&
+    /** The world of this location while it is loaded, or null. */
+    private fun Location.loadedWorld(): World? = if (isWorldLoaded) world else null
+
+    private fun Location.sameBlock(other: Location): Boolean {
+        val worldId = loadedWorld()?.uid ?: return false
+        return worldId == other.loadedWorld()?.uid &&
             blockX == other.blockX &&
             blockY == other.blockY &&
             blockZ == other.blockZ
+    }
 
     /** Spawns the display of [anchor] in [world] unless it is alive. Runs on the region thread owning the anchor's block. */
     private fun ensureAnchorDisplay(world: World, anchor: CrateAnchor) {
@@ -391,7 +438,7 @@ class DisplayService(
 
     private fun anchorKeyForGroup(group: DisplayGroup): AnchorDisplayKey? {
         if (group.ownerType != CRATE_OWNER) return null
-        val worldKey = group.baseLocation.world?.key?.asString() ?: return null
+        val worldKey = group.baseLocation.loadedWorld()?.key?.asString() ?: return null
         return AnchorDisplayKey(
             crateId = group.ownerId,
             worldKey = worldKey,

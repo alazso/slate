@@ -52,6 +52,7 @@ object MessageKeys {
     const val ANCHOR_UNKNOWN_TARGET = "messages.chat.anchor.unknown_target"
     const val ANCHOR_TP_NOT_FOUND = "messages.chat.anchor.tp_not_found"
     const val ANCHOR_TP_WORLD_UNLOADED = "messages.chat.anchor.tp_world_unloaded"
+    const val ANCHOR_TP_WORLD_MISSING = "messages.chat.anchor.tp_world_missing"
     const val ANCHOR_TP_SUCCESS = "messages.chat.anchor.tp_success"
     const val ANCHOR_REFRESH_COMPLETE = "messages.chat.anchor.refresh_complete"
 
@@ -458,6 +459,7 @@ object MessageKeys {
     const val GUI_ANCHOR_MANAGER_TITLE = "messages.gui.anchor_manager.title"
     const val GUI_ANCHOR_MANAGER_TILE_NAME = "messages.gui.anchor_manager.tile.name"
     const val GUI_ANCHOR_MANAGER_TILE_LORE = "messages.gui.anchor_manager.tile.lore"
+    const val GUI_ANCHOR_MANAGER_TILE_WORLD_MISSING = "messages.gui.anchor_manager.tile.world_missing"
     const val GUI_ANCHOR_MANAGER_REFRESH_NAME = "messages.gui.anchor_manager.refresh.name"
     const val GUI_ANCHOR_MANAGER_REFRESH_LORE = "messages.gui.anchor_manager.refresh.lore"
     const val GUI_ANCHOR_MANAGER_REFRESH_RESULT = "messages.gui.anchor_manager.refresh.result"

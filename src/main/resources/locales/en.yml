@@ -152,6 +152,7 @@ messages:
       unknown_target: "<red>This anchor points to unknown crate '{crate}'.</red>"
       tp_not_found: "<yellow>No anchor found for '{crate}'.</yellow>"
       tp_world_unloaded: "<red>Anchor world is not loaded:</red> <gray>{world}</gray>"
+      tp_world_missing: "<red>Anchor world has no folder on this server:</red> <gray>{world}</gray>"
       tp_success: "<green>Teleported to anchor:</green> <gray>{crate} at {x}, {y}, {z}</gray>"
       refresh_complete: "<green>Anchor cache refreshed.</green> <gray>Anchors: {count}</gray>"
 
@@ -609,6 +610,7 @@ messages:
       tile:
         name: "<gold>{crate}</gold>"
         lore: "<gray>World:</gray> <yellow>{world}</yellow>\n<gray>Location:</gray> <yellow>{x}, {y}, {z}</yellow>\n<dark_gray>Left-click: teleport | Shift-Right-click: remove</dark_gray>"
+        world_missing: "<red>This world has no folder on this server.</red>"
       refresh:
         name: "<aqua>Refresh Anchors</aqua>"
         lore: "<gray>Reloads the anchor cache and displays.</gray>"
