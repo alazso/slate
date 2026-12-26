@@ -447,7 +447,8 @@ class ConfigValidator {
         warnings: MutableList<ValidationWarning>,
     ) {
         val providerRaw = config.getString("key.provider")
-        val provider = KeyProvider.parse(providerRaw)
+        val itemId = config.getString("key.item-id")?.trim().orEmpty()
+        val provider = KeyProvider.of(providerRaw, itemId)
         if (provider == null) {
             errors += ValidationError(
                 file.path,
@@ -455,7 +456,6 @@ class ConfigValidator {
                 "key.provider must be one of: ${KeyProvider.accepted()}",
             )
         }
-        val itemId = config.getString("key.item-id")?.trim().orEmpty()
         val keyPlugin = provider?.plugin
         if (keyPlugin != null && itemId.isBlank()) {
             errors += ValidationError(
@@ -471,11 +471,13 @@ class ConfigValidator {
             }
         }
         if (provider == KeyProvider.Vanilla && itemId.isNotBlank()) {
-            warnings += ValidationWarning(
-                file.path,
-                "key.item-id",
-                "key.item-id is ignored when key.provider is vanilla",
-            )
+            val reason = if (providerRaw.isNullOrBlank()) {
+                "key.item-id '$itemId' names no item plugin and is ignored; write it as <plugin>:<id>, such as " +
+                    "nexo:ruby, or set key.provider"
+            } else {
+                "key.item-id is ignored when key.provider is vanilla"
+            }
+            warnings += ValidationWarning(file.path, "key.item-id", reason)
         }
 
         if (config.contains("key.custom-model-data")) {

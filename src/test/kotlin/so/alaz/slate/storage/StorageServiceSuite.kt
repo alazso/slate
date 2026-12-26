@@ -1462,11 +1462,6 @@ abstract class StorageServiceSuite {
             assertEquals(2 + 3 + 4, storage.getVirtualKeys(buyer, "alpha"))
             assertEquals(5, storage.getVirtualKeys(buyer, "beta"))
             assertEquals(1, storage.getVirtualKeys(other, "alpha"))
-
-            assertTrue(storage.removeKeyDelivery("tbx-3", buyer, "alpha"))
-            assertFalse(storage.removeKeyDelivery("tbx-3", buyer, "alpha"))
-            assertTrue(storage.recordKeyDelivery(KeyDelivery("tbx-3", buyer, "alpha", 6, KeyType.Physical), creditVirtualKeys = false))
-            assertEquals(9, storage.getVirtualKeys(buyer, "alpha"))
         }
     }
 

@@ -152,7 +152,7 @@ class SupportFileTest {
         assertTrue("  6 more lines not shown" in lines, text)
         assertFalse(lines.any { it.startsWith("  Addon64") }, text)
         assertTrue("  Database: MySQL" in lines, text)
-        assertTrue("  ${SupportFile.RESTART_PENDING}: database.host, database.type" in lines, text)
+        assertTrue("  Waiting for a restart: database.host, database.type" in lines, text)
         assertTrue("  WorldGuard on" in lines, text)
         assertTrue("  metrics.enabled: true" in lines, text)
         assertTrue("  Loaded: 2" in lines, text)
@@ -204,7 +204,7 @@ class SupportFileTest {
         val lines = runDump().readText().lines()
 
         val settings = lines.indexOf(SupportFile.SETTINGS)
-        assertEquals("  ${SupportFile.RESTART_PENDING}: none", lines[settings + 1])
+        assertEquals("  Waiting for a restart: none", lines[settings + 1])
     }
 
     @Test
@@ -233,6 +233,9 @@ class SupportFileTest {
         writeServerFiles()
         dataFolder.resolve("crates/events").createDirectories().resolve("winter.yml").writeText("id: winter\n")
         dataFolder.resolve("crates/notes.txt").writeText("not a crate\n")
+        dataFolder.resolve("crates/.draft.yml").writeText("id: draft\n")
+        dataFolder.resolve("crates/.old").createDirectories().resolve("gold.yml").writeText("id: gold\n")
+        dataFolder.resolve("locales/.en.yml").writeText("messages: {}\n")
 
         val flat = SupportFile.files(dataFolder, recursiveCrates = false).map { dataFolder.relativize(it).toString() }
         val recursive = SupportFile.files(dataFolder, recursiveCrates = true).map { dataFolder.relativize(it).toString() }

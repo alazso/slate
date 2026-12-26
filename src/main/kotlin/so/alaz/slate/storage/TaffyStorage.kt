@@ -426,12 +426,6 @@ class TaffyStorage(
 
     private data class VirtualCredit(val uuid: UUID, val crateId: String, val amount: Int)
 
-    override suspend fun removeKeyDelivery(transactionId: String, uuid: UUID, crateId: String): Boolean = write { tx ->
-        tx.update("DELETE FROM key_deliveries WHERE transaction_id = ? AND uuid = ? AND crate_id = ?") {
-            it.text(transactionId).uuid(uuid).text(crateId)
-        } > 0
-    }
-
     override suspend fun queueKeyGive(give: QueuedKeyGive, delivery: KeyDelivery?, record: KeyGiveRecord?): Boolean = write { tx ->
         if (delivery != null) {
             val recorded = tx.update(tx.dialect().insertOrIgnore("key_deliveries", KEY_DELIVERY_COLUMNS, KEY_DELIVERY_KEY)) {

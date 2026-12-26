@@ -79,14 +79,21 @@ object ItemFactory {
      * Builds the item of [request] as [build] does, and says why a custom item was not built or the serialized stack
      * did not decode. A decoded stack keeps its own amount, and the overlay of [request] is applied to the built item
      * through [ItemBuilder], or the item is left as built when the overlay [ItemOverlay.isEmpty].
+     *
+     * @throws IllegalArgumentException naming the overlay, when the server refuses the overlay of [request] on the
+     *     built item
      */
     fun buildOutcome(request: ItemBuildRequest): ItemBuildOutcome {
-        val undecodable = request.serialized?.takeIf { it.isNotBlank() }?.let { serialized ->
-            try {
-                return finish(ItemBuilder.deserializeAnyOrThrow(serialized), request)
+        var undecodable: String? = null
+        val serialized = request.serialized?.takeIf { it.isNotBlank() }
+        if (serialized != null) {
+            val decoded = try {
+                ItemBuilder.deserializeAnyOrThrow(serialized)
             } catch (failure: IllegalArgumentException) {
-                failure.message ?: failure.javaClass.simpleName
+                undecodable = failure.message ?: failure.javaClass.simpleName
+                null
             }
+            if (decoded != null) return finish(decoded, request)
         }
         val customItem = request.customItem
         if (customItem != null) {
@@ -100,7 +107,16 @@ object ItemFactory {
 
     private fun finish(stack: ItemStack, request: ItemBuildRequest, undecodable: String? = null): ItemBuildOutcome {
         stack.amount = stack.amount.coerceAtLeast(1)
-        return ItemBuildOutcome(applyOverlay(stack, request.overlay), undecodable = undecodable)
+        val item = try {
+            applyOverlay(stack, request.overlay)
+        } catch (failure: IllegalArgumentException) {
+            throw IllegalArgumentException(
+                "the name, lore, glint, model or pdc of the item could not be applied: " +
+                    (failure.message ?: failure.javaClass.simpleName),
+                failure,
+            )
+        }
+        return ItemBuildOutcome(item, undecodable = undecodable)
     }
 
     /** [stack] with [overlay] applied through [ItemBuilder], as a copy, or [stack] itself when [overlay] is empty. */

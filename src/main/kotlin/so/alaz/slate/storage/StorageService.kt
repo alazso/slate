@@ -66,12 +66,6 @@ interface StorageService {
     suspend fun addVirtualKeysToEach(uuids: Collection<UUID>, crateId: String, amount: Int, gives: List<KeyGiveRecord> = emptyList())
 
     /**
-     * Removes the record of the delivery with [transactionId] to [uuid] of [crateId] that [recordKeyDelivery] wrote,
-     * so the delivery can run again, and credits or takes no key. Returns whether a record was removed.
-     */
-    suspend fun removeKeyDelivery(transactionId: String, uuid: UUID, crateId: String): Boolean
-
-    /**
      * Stores [give] as a queued give held by no delivery, with the time of the call as [QueuedKeyGive.createdAt], its
      * player name cut to [QueuedKeyGive.MAX_PLAYER_NAME_LENGTH] characters and its [QueuedKeyGive.id],
      * [QueuedKeyGive.heldBy] and [QueuedKeyGive.heldSince] ignored. With [delivery], the same transaction first records

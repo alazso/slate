@@ -1,6 +1,7 @@
 package so.alaz.slate.diagnostics
 
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.function.Supplier
@@ -56,9 +57,6 @@ object SupportFile {
     const val METRICS = "Metrics"
     const val CRATES = "Crates"
 
-    /** The key of the [SETTINGS] line that names the keys waiting for a restart. */
-    const val RESTART_PENDING = "Waiting for a restart"
-
     private const val CONFIG_FILE = "config.yml"
     private const val CRATES_FOLDER = "crates"
     private const val YAML_SUFFIX = ".yml"
@@ -100,7 +98,9 @@ object SupportFile {
     /**
      * `config.yml` of [dataFolder], then the `.yml` files of its crates folder, those of its subfolders too when
      * [recursiveCrates] holds, then the `.yml` files of its locales folder, each folder's files sorted by their path
-     * inside it. A missing folder adds no file. Reads the file system, so call off the server threads.
+     * inside it. A file or subfolder whose name starts with a dot is left out, as the crate loader leaves it out, and
+     * a subfolder reached through a symbolic link is not entered. A missing folder adds no file. Reads the file
+     * system, so call off the server threads.
      */
     fun files(dataFolder: Path, recursiveCrates: Boolean): List<Path> =
         listOf(dataFolder.resolve(CONFIG_FILE)) +
@@ -109,16 +109,23 @@ object SupportFile {
 
     private fun yamlFiles(folder: Path, recursive: Boolean): List<Path> {
         if (!folder.isDirectory()) return emptyList()
-        val entries = if (recursive) Files.walk(folder) else Files.list(folder)
-        return entries.use { stream ->
-            stream.filter { it.isRegularFile() && it.name.endsWith(YAML_SUFFIX, ignoreCase = true) }
-                .toList()
-                .sortedBy { folder.relativize(it).joinToString("/") }
+        val files = mutableListOf<Path>()
+        collectYaml(folder, recursive, files)
+        return files.sortedBy { folder.relativize(it).joinToString("/") }
+    }
+
+    private fun collectYaml(folder: Path, recursive: Boolean, into: MutableList<Path>) {
+        val entries = Files.list(folder).use { it.toList() }
+        for (entry in entries) {
+            when {
+                entry.name.startsWith(".") -> Unit
+                Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS) -> if (recursive) collectYaml(entry, true, into)
+                entry.isRegularFile() && entry.name.endsWith(YAML_SUFFIX, ignoreCase = true) -> into.add(entry)
+            }
         }
     }
 
-    private fun settings(restartPending: List<String>): List<Line> =
-        listOf(Line(RESTART_PENDING, restartPending.joinToString(", ").ifEmpty { "none" }))
+    private fun settings(restartPending: List<String>): List<Line> = listOf(Line.pendingRestart(restartPending))
 
     private fun platform(plugin: Plugin, mode: Scheduler.Mode): List<Line> = listOf(
         Line("Platform", ServerPlatform.of(mode).displayName()),

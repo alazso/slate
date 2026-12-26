@@ -1,5 +1,6 @@
 package so.alaz.slate.gui.editor
 
+import java.io.File
 import org.bukkit.entity.Player
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
@@ -7,8 +8,11 @@ import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateEdit
 import so.alaz.slate.crate.CrateWriter
+import so.alaz.slate.crate.ReloadFileStatus
+import so.alaz.slate.crate.ReloadSummary
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.SlateGui
+import so.alaz.slate.message.MessageKeys
 
 internal object EditorCrateAccess {
     fun listCrates(): List<CrateDefinition> =
@@ -54,6 +58,34 @@ internal object EditorCrateAccess {
             return false
         }
         return true
+    }
+
+    /**
+     * Reads the crate file of the crate [crateId] in effect again from disk through the crate writer, which drops the
+     * edits not saved, and returns whether the file is in effect afterwards. When it is not, [player] is told why, as
+     * [reportReloaded] tells it. False with nothing told when Slate is not enabled or no such crate is in effect.
+     */
+    suspend fun discard(player: Player, crateId: String): Boolean {
+        val writer = SlateAPI.crateWriter() ?: return false
+        val file = File(SlateAPI.crateManager()?.filePath(crateId) ?: return false)
+        return reportReloaded(player, crateId, file, writer.reload(listOf(file)))
+    }
+
+    /**
+     * Whether [summary], a reload that wrote nothing, put [file], the crate file of [crateId], in effect. When it did
+     * not, tells [player] that the file did not load and why, through
+     * [MessageKeys.GUI_EDITOR_CONFLICT_RELOAD_FAILED].
+     */
+    fun reportReloaded(player: Player, crateId: String, file: File, summary: ReloadSummary): Boolean {
+        val outcome = summary.fileOutcomes[file.path]
+        if (outcome?.status == ReloadFileStatus.UPDATED) return true
+        val reason = outcome?.details ?: outcome?.status?.name?.lowercase() ?: "the reload did not read it"
+        CommandMessages.chat(
+            player,
+            MessageKeys.GUI_EDITOR_CONFLICT_RELOAD_FAILED,
+            mapOf("crate" to crateId, "file" to ProbabilityCommandSupport.displayName(file), "reason" to reason),
+        )
+        return false
     }
 
     fun mutability(crate: CrateDefinition): ProbabilityCommandSupport.MutabilityDecision =

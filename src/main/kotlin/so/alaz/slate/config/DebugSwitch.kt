@@ -7,9 +7,9 @@ package so.alaz.slate.config
  *
  * Thread-safe: every member may be used from any thread.
  */
-class DebugSwitch(initial: Boolean = false) {
+class DebugSwitch {
     @Volatile
-    private var on: Boolean = initial
+    private var on: Boolean = false
 
     val isOn: Boolean get() = on
 

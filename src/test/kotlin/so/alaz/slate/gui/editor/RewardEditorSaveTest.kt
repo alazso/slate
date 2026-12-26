@@ -116,13 +116,31 @@ class RewardEditorSaveTest {
         assertTrue(withGrant.setSelectedItemAt(0, null).success)
         assertTrue(withMessage.setSelectedItemAt(0, null).success)
         assertEquals(
-            RewardMutationSupport.MutationResult(false, RewardMutationSupport.Error.ITEMS_REQUIRED),
+            RewardMutationSupport.MutationResult(false, RewardMutationSupport.Error.CONTENT_REQUIRED),
             itemOnly.setSelectedItemAt(0, null),
         )
 
         assertEquals(emptyList<PrizeItem>(), withGrant.selectedReward()?.items)
         assertEquals(listOf(RewardPart.Grant(0, grant)), withGrant.selectedParts())
         assertEquals(listOf(PrizeItem(material = "STONE")), itemOnly.selectedReward()?.items)
+    }
+
+    @Test
+    fun `the last command or message of a reward is removed only when the reward has something else to give`() {
+        val grant = PrizeGrant.CurrencyGrant(BigDecimal("10"), "prizes.coins.grants[0].amount")
+        val withGrant = RewardEditorDraft.fromCrate(crate(prize("coins", emptyList(), listOf("say hi"), emptyList(), listOf(grant))))
+        val commandOnly = RewardEditorDraft.fromCrate(crate(prize("cmd", emptyList(), listOf("say hi"), emptyList())))
+        val messageOnly = RewardEditorDraft.fromCrate(crate(prize("msg", emptyList(), emptyList(), listOf("won"))))
+        val refused = RewardMutationSupport.MutationResult(false, RewardMutationSupport.Error.CONTENT_REQUIRED)
+
+        assertTrue(withGrant.setSelectedCommandAt(0, null).success)
+        assertEquals(refused, commandOnly.setSelectedCommandAt(0, null))
+        assertEquals(refused, messageOnly.setSelectedMessageAt(0, " "))
+
+        assertEquals(listOf(RewardPart.Grant(0, grant)), withGrant.selectedParts())
+        assertEquals(listOf("say hi"), commandOnly.selectedReward()?.commands)
+        assertEquals(listOf("won"), messageOnly.selectedReward()?.messages)
+        assertFalse(commandOnly.dirty)
     }
 
     @Test

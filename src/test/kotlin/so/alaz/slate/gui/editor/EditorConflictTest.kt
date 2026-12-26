@@ -27,6 +27,7 @@ import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiService
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.SlateGui
+import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
 
 class EditorConflictTest {
@@ -120,6 +121,37 @@ class EditorConflictTest {
 
         assertEquals(crateYaml("Reloaded"), Files.readString(crateFile))
         assertTrue(opened.single() is EditorConflictGui, opened.toString())
+    }
+
+    @Test
+    fun `discard loads the crate file from disk and drops nothing written`() = runTest {
+        val manager = editorWithInput("Editor")
+        Files.writeString(crateFile, crateYaml("Hand"))
+
+        assertTrue(EditorCrateAccess.discard(player, "alpha"))
+
+        assertEquals("Hand", manager.byId("alpha")?.name)
+        assertEquals(emptyList<String>(), versions())
+        verify(exactly = 0) { messages.send(player, any(), any()) }
+    }
+
+    @Test
+    fun `discard of a crate file that no longer loads says it did not load and not that it was written`() = runTest {
+        val manager = editorWithInput("Editor")
+        Files.writeString(crateFile, "name: [unclosed\n")
+
+        assertFalse(EditorCrateAccess.discard(player, "alpha"))
+
+        assertEquals("Alpha", manager.byId("alpha")?.name)
+        assertEquals("name: [unclosed\n", Files.readString(crateFile))
+        verify {
+            messages.send(
+                player,
+                MessageKeys.GUI_EDITOR_CONFLICT_RELOAD_FAILED,
+                match { it["crate"] == "alpha" && it["file"] == "crates/alpha.yml" && it["reason"] != null },
+            )
+        }
+        verify(exactly = 0) { messages.send(player, MessageKeys.CRATE_WRITE_NOT_LOADED, any()) }
     }
 
     @Test

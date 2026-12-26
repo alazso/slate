@@ -19,9 +19,10 @@ const val SQLITE_FILE = "slate.db"
  * [DatabaseConfig.poolSize] connections that waits up to [DatabaseConfig.connectionTimeout] for one, on
  * [DatabaseConfig.asyncThreads] database threads.
  *
- * @throws IllegalArgumentException if the host, port, database name, pool size, connection timeout or number of
- *     database threads is out of the range [StorageSettings] accepts, there are more database threads than pooled
- *     connections, or [layoutCopies] is below 0
+ * @throws IllegalArgumentException for SQLite, if [layoutCopies] is below 0; for MySQL, MariaDB and PostgreSQL, if
+ *     the host, port, database name, pool size, connection timeout or number of database threads is out of the range
+ *     [StorageSettings] accepts, or there are more database threads than pooled connections. [layoutCopies] is not
+ *     read for those.
  */
 fun DatabaseConfig.toStorageSettings(layoutCopies: Int = BackupsConfig.DEFAULT_AUTOMATIC_COPIES): StorageSettings {
     val dialect = when (type) {

@@ -3,6 +3,8 @@ package so.alaz.slate.crate
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -185,9 +187,9 @@ object CrateFileUpgrades {
                             val old = RenamedSettings.shown(value)
                             val new = RenamedSettings.shown(item[to])
                             if (keepOld) {
-                                RenamedSetting.BothNames(oldKept = true, kept = old, dropped = new)
+                                RenamedSetting.BothNames(kept = old, dropped = new)
                             } else {
-                                RenamedSetting.BothNames(oldKept = false, kept = new, dropped = old)
+                                RenamedSetting.BothNames(kept = new, dropped = old)
                             }
                         } else {
                             null
@@ -231,15 +233,14 @@ object CrateFileUpgrades {
     const val UNKNOWN_UNIT_PREFIX = "the step that upgrades it from version 0 failed: UnknownAmountUnit "
 
     /**
-     * Whether a crate file in [folder] has a layout version older than [version] on the disk. The files are the ones
-     * [folder] reads: a name that ends in `.yml` in any letter case and does not start with a dot, and with [recursive]
-     * also those in subfolders whose name does not start with a dot, not entered through a symbolic link. A file that
-     * cannot be read or is not valid YAML counts as older. A folder that does not exist holds none.
+     * Whether a crate file in [folder] has a layout version older than [CURRENT_VERSION] on the disk. The files are
+     * the ones [folder] reads: a name that ends in `.yml` in any letter case and does not start with a dot, and with
+     * [recursive] also those in subfolders whose name does not start with a dot, not entered through a symbolic link.
+     * A file that cannot be read or is not valid YAML counts as older. A folder that does not exist holds none.
      *
      * @throws IOException if a folder cannot be listed
      */
-    fun anyOlder(folder: Path, recursive: Boolean, version: Int = CURRENT_VERSION): Boolean =
-        olderFiles(folder, recursive, version).isNotEmpty()
+    fun anyOlder(folder: Path, recursive: Boolean): Boolean = olderFiles(folder, recursive).isNotEmpty()
 
     /**
      * The crate files [anyOlder] reads in [folder] that have a layout version older than [version], as paths relative
@@ -248,33 +249,28 @@ object CrateFileUpgrades {
      * @throws IOException if a folder cannot be listed
      */
     fun olderFiles(folder: Path, recursive: Boolean, version: Int = CURRENT_VERSION): List<String> =
-        collect(folder, recursive) { (it ?: 0) < version }
+        collect(folder, recursive) { (versionOf(it) ?: 0) < version }
 
     /**
      * The crate files [anyOlder] reads in [folder] that the [YamlFolder] of the function `folder` upgrades when it
-     * loads them: those that are valid YAML with a layout version older than [CURRENT_VERSION], as paths relative to
-     * [folder] with `/` between their names, in sorted order. A file that cannot be read or is not valid YAML fails to
-     * load and is not upgraded, so it is not among them.
+     * loads them: those saved as UTF-8 that are valid YAML with a layout version older than [CURRENT_VERSION], as
+     * paths relative to [folder] with `/` between their names, in sorted order. A file that cannot be read or is not
+     * valid YAML fails to load, and the [YamlFolder] saves no upgrade of a file that is not saved as UTF-8, so neither
+     * is among them.
      *
      * @throws IOException if a folder cannot be listed
      */
-    fun upgradedFiles(folder: Path, recursive: Boolean): List<String> =
-        collect(folder, recursive) { upgrades(it) }
+    fun upgradedFiles(folder: Path, recursive: Boolean): List<String> = collect(folder, recursive, ::upgrades)
 
     /**
      * Whether the [YamlFolder] of the function `folder` upgrades the crate file [file] when it loads it, as
-     * [upgradedFiles] counts a file: it is valid YAML with a layout version older than [CURRENT_VERSION]. False for a
-     * file that does not exist or cannot be read.
+     * [upgradedFiles] counts a file: it is saved as UTF-8 and is valid YAML with a layout version older than
+     * [CURRENT_VERSION]. False for a file that does not exist or cannot be read.
      */
-    fun upgrades(file: Path): Boolean = upgrades(versionOf(file))
+    fun upgrades(file: Path): Boolean = versionOf(file, utf8Only = true)?.let { it < CURRENT_VERSION } ?: false
 
-    private fun upgrades(version: Int?): Boolean = version != null && version < CURRENT_VERSION
-
-    /**
-     * The files [anyOlder] reads in [folder] whose layout version passes [take], which is given null for a file that
-     * cannot be read or is not valid YAML.
-     */
-    private fun collect(folder: Path, recursive: Boolean, take: (Int?) -> Boolean): List<String> {
+    /** The files [anyOlder] reads in [folder] that pass [take]. */
+    private fun collect(folder: Path, recursive: Boolean, take: (Path) -> Boolean): List<String> {
         if (!folder.isDirectory()) return emptyList()
         val files = mutableListOf<String>()
         collectInto(folder, "", recursive, take, files)
@@ -285,7 +281,7 @@ object CrateFileUpgrades {
         folder: Path,
         prefix: String,
         recursive: Boolean,
-        take: (Int?) -> Boolean,
+        take: (Path) -> Boolean,
         into: MutableList<String>,
     ) {
         val entries = Files.list(folder).use { it.toList() }
@@ -295,26 +291,39 @@ object CrateFileUpgrades {
                 Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS) ->
                     if (recursive) collectInto(entry, "$prefix${entry.name}/", true, take, into)
                 entry.isRegularFile() && entry.name.endsWith(".yml", ignoreCase = true) ->
-                    if (take(versionOf(entry))) into += "$prefix${entry.name}"
+                    if (take(entry)) into += "$prefix${entry.name}"
             }
         }
     }
 
     /**
-     * The layout version of the crate file [file], as [YamlFolder] reads it, or null when it cannot be read or is not
-     * valid YAML.
+     * The layout version of the crate file [file], as [YamlFolder] reads it, or null when it cannot be read, is not
+     * valid YAML, or with [utf8Only] is not saved as UTF-8. Without [utf8Only], a byte that is not UTF-8 is read as
+     * U+FFFD.
      */
-    private fun versionOf(file: Path): Int? {
-        val yaml = YamlConfiguration()
-        try {
-            yaml.loadFromString(String(Files.readAllBytes(file), StandardCharsets.UTF_8))
+    private fun versionOf(file: Path, utf8Only: Boolean = false): Int? {
+        val bytes = try {
+            Files.readAllBytes(file)
         } catch (_: IOException) {
             return null
+        }
+        if (utf8Only && !isUtf8(bytes)) return null
+        val yaml = YamlConfiguration()
+        try {
+            yaml.loadFromString(String(bytes, StandardCharsets.UTF_8))
         } catch (_: InvalidConfigurationException) {
             return null
         }
         return version(yaml.get(VERSION_KEY))
     }
+
+    private fun isUtf8(bytes: ByteArray): Boolean =
+        try {
+            StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes))
+            true
+        } catch (_: CharacterCodingException) {
+            false
+        }
 
     /** The layout version [raw], the [VERSION_KEY] of a crate file, as [YamlFolder] reads it: 0 when it is not usable. */
     internal fun version(raw: Any?): Int = when (raw) {

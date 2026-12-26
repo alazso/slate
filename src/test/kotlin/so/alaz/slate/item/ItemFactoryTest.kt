@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import so.alaz.taffy.hooks.CustomItemPlugin
 import so.alaz.taffy.hooks.CustomItems
 import so.alaz.taffy.hooks.HookState
@@ -172,6 +173,36 @@ class ItemFactoryTest {
             assertSame(decoded, outcome.item, stored)
             assertNull(outcome.undecodable, stored)
         }
+        verify(exactly = 0) { items.build(any()) }
+    }
+
+    @Test
+    fun `an overlay that cannot be applied to a serialized stack that decoded is reported as the overlay, not as a decode`() {
+        val bytes = byteArrayOf(31, -117, 8, 0)
+        val unsafe = serverUnsafe()
+        SlateCustomItems.hold(items)
+        val decoded = mockk<ItemStack>()
+        val copy = mockk<ItemStack>()
+        every { decoded.amount } returns 1
+        every { decoded.amount = 1 } just Runs
+        every { decoded.clone() } returns copy
+        every { copy.editMeta(any<Consumer<ItemMeta>>()) } throws IllegalArgumentException("the meta refused the name")
+        every { unsafe.deserializeItem(match { it.contentEquals(bytes) }) } returns decoded
+
+        val failure = assertThrows<IllegalArgumentException> {
+            ItemFactory.buildOutcome(
+                ItemBuildRequest(
+                    serialized = "serialized:" + Base64.getEncoder().encodeToString(bytes),
+                    customItem = CustomItemReference.parse("nexo:ruby"),
+                    overlay = ItemOverlay(name = "<gold>Ruby</gold>"),
+                ),
+            )
+        }
+
+        assertEquals(
+            "the name, lore, glint, model or pdc of the item could not be applied: the meta refused the name",
+            failure.message,
+        )
         verify(exactly = 0) { items.build(any()) }
     }
 

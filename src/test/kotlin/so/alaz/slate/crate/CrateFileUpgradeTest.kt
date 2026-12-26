@@ -486,6 +486,20 @@ class CrateFileUpgradeTest {
     }
 
     @Test
+    fun `an older crate file not saved as UTF-8 is not among the upgraded files, as the folder saves no upgrade of it`() {
+        val latin1 = cratesDir.resolve("latin1.yml")
+        Files.write(latin1, ("config-version: 1\n# caf\u00e9\n" + crateYaml()).toByteArray(Charsets.ISO_8859_1))
+        val before = Files.readAllBytes(latin1)
+
+        assertEquals(emptyList<String>(), CrateFileUpgrades.upgradedFiles(cratesDir, recursive = false))
+        assertFalse(CrateFileUpgrades.upgrades(latin1))
+        assertEquals(listOf("latin1.yml"), CrateFileUpgrades.olderFiles(cratesDir, recursive = false))
+
+        manager().reload()
+        assertArrayEquals(before, Files.readAllBytes(latin1))
+    }
+
+    @Test
     fun `a crate in a subfolder keeps the id of its file name and files with one name all fail`() {
         writeCurrent("rare/silver.yml")
         writeCurrent("a/gold.yml")

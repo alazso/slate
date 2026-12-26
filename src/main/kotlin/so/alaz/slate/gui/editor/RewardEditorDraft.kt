@@ -127,14 +127,16 @@ internal data class RewardEditorDraft(
 
     fun setSelectedCommands(commands: List<String>): RewardMutationSupport.MutationResult {
         val rewardId = selectedRewardId ?: return RewardMutationSupport.MutationResult(false, RewardMutationSupport.Error.UNKNOWN_REWARD)
-        val result = RewardMutationSupport.setCommands(state, rewardId, commands)
+        val result =
+            RewardMutationSupport.setCommands(state, rewardId, commands, hasGrants = selectedGrants().isNotEmpty())
         if (result.success) dirty = true
         return result
     }
 
     fun setSelectedMessages(messages: List<String>): RewardMutationSupport.MutationResult {
         val rewardId = selectedRewardId ?: return RewardMutationSupport.MutationResult(false, RewardMutationSupport.Error.UNKNOWN_REWARD)
-        val result = RewardMutationSupport.setMessages(state, rewardId, messages)
+        val result =
+            RewardMutationSupport.setMessages(state, rewardId, messages, hasGrants = selectedGrants().isNotEmpty())
         if (result.success) dirty = true
         return result
     }

@@ -249,6 +249,45 @@ class ConfigValidatorTest {
     }
 
     @Test
+    fun `a key item-id that names its plugin needs no key provider, as a reward item-id needs none`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.item-id", "craftengine:topaz")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertEquals(
+            "key.item-id: 'craftengine:topaz' has no namespace; expected craftengine:<namespace>:<id>, " +
+                "such as craftengine:default:topaz",
+            result.errors.single { it.keyPath == "key.item-id" }.message,
+        )
+        yaml.set("key.item-id", "nexo:ruby")
+        val valid = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+        assertTrue(valid.errors.none { it.keyPath.startsWith("key.") }, valid.errors.toString())
+        assertTrue(valid.warnings.none { it.keyPath.startsWith("key.") }, valid.warnings.toString())
+    }
+
+    @Test
+    fun `a key item-id that names no plugin is ignored with a warning, worded for a missing or a vanilla provider`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.item-id", "ruby")
+
+        val missing = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+        yaml.set("key.provider", "vanilla")
+        val vanilla = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertEquals(
+            "key.item-id 'ruby' names no item plugin and is ignored; write it as <plugin>:<id>, such as nexo:ruby, " +
+                "or set key.provider",
+            missing.warnings.single { it.keyPath == "key.item-id" }.message,
+        )
+        assertEquals(
+            "key.item-id is ignored when key.provider is vanilla",
+            vanilla.warnings.single { it.keyPath == "key.item-id" }.message,
+        )
+        assertTrue(missing.errors.none { it.keyPath.startsWith("key.") }, missing.errors.toString())
+    }
+
+    @Test
     fun `a craftengine key id with a namespace passes`() {
         val yaml = crateWithCooldown("0s")
         yaml.set("key.provider", "craftengine")

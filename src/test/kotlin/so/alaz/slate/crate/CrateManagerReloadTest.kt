@@ -19,7 +19,9 @@ import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.display.DisplayFactory
+import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.hooks.CustomItemPlugin
 import so.alaz.taffy.platform.Durations
 import so.alaz.taffy.platform.ErrorReports
 
@@ -458,6 +460,24 @@ class CrateManagerReloadTest {
         } finally {
             LogUtil.init(Logger.getLogger("Slate"), ErrorReports().apply { clear() })
         }
+    }
+
+    @Test
+    fun `a crate key with an item id that names its plugin and no provider is built by that plugin`() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns tempDir.toFile()
+        every { plugin.logger } returns Logger.getAnonymousLogger()
+        cratesDir.toFile().mkdirs()
+        cratesDir.resolve("alpha.yml").toFile().writeText(
+            validCrateYaml().replace("  material: TRIPWIRE_HOOK", "  material: TRIPWIRE_HOOK\n  item-id: nexo:ruby_key"),
+        )
+
+        val manager = CrateManager(plugin, ConfigValidator()) { PluginConfig() }
+        manager.reload()
+
+        val key = checkNotNull(manager.byId("alpha")).keyDefinition
+        assertEquals(KeyProvider.Nexo, key.provider)
+        assertEquals(CustomItemReference(CustomItemPlugin.NEXO, "ruby_key"), key.customItem())
     }
 
     private val bundledDefaultCrates = listOf(

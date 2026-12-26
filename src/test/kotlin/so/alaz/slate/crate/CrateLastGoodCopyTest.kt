@@ -141,6 +141,53 @@ class CrateLastGoodCopyTest {
         assertNull(restarted.byId("gold"))
     }
 
+    @Test
+    fun `a crate file deleted by hand loses its last good copy at the next reload, so a later broken file of its id fails`() {
+        Files.writeString(gold, goldYaml())
+        val manager = manager()
+        manager.load()
+        assertTrue(Files.exists(copy))
+
+        Files.delete(gold)
+        assertEquals(ReloadFileStatus.REMOVED, manager.reload().fileOutcomes[gold.toFile().path]?.status)
+
+        assertFalse(Files.exists(copy))
+        Files.writeString(gold, "name: [unclosed\n")
+        val restarted = manager()
+        assertEquals(ReloadFileStatus.FAILED, restarted.load().fileOutcomes[gold.toFile().path]?.status)
+        assertNull(restarted.byId("gold"))
+    }
+
+    @Test
+    fun `a crate file deleted by hand loses its last good copy when it is read again on its own`() {
+        Files.writeString(gold, goldYaml())
+        val manager = manager()
+        manager.load()
+        Files.delete(gold)
+
+        val summary = manager.applyReads(manager.readFiles(listOf(gold.toFile())))
+
+        assertEquals(ReloadFileStatus.REMOVED, summary.fileOutcomes[gold.toFile().path]?.status)
+        assertFalse(Files.exists(copy))
+    }
+
+    @Test
+    fun `the last good copy of an id stays while another crate file of that id is loaded`() {
+        val rare = cratesDir.resolve("rare/gold.yml")
+        Files.createDirectories(rare.parent)
+        Files.writeString(rare, goldYaml(name = "Rare"))
+        val manager = manager(recursive = true)
+        manager.load()
+
+        Files.delete(rare)
+        Files.writeString(gold, goldYaml())
+        val summary = manager.reload()
+
+        assertEquals(ReloadFileStatus.REMOVED, summary.fileOutcomes[rare.toFile().path]?.status)
+        assertEquals("Gold", manager.byId("gold")?.name)
+        assertArrayEquals(Files.readAllBytes(gold), Files.readAllBytes(copy))
+    }
+
     private fun manager(recursive: Boolean = false, copies: Executor = Executor(Runnable::run)): CrateManager {
         val plugin = mockk<JavaPlugin>()
         every { plugin.dataFolder } returns dataFolder.toFile()

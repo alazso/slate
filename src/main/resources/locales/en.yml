@@ -294,7 +294,7 @@ messages:
       addreward_added: "<green>Added reward '{reward}' to '{crate}'.</green>"
       addreward_bulk_added: "<green>Added {count} rewards to '{crate}' from inventory.</green>"
       write_invalid: "<red>{file} was not changed:</red> <gray>{reason}</gray>"
-      write_conflict: "<red>{file} changed on disk since Slate loaded it, so it was not changed.</red> <gray>Run /slate reload to load the file, then try again.</gray>"
+      write_conflict: "<red>{file} changed on disk since Slate loaded it, so it was not changed.</red> <gray>Run /slate reload to load the file, then try again. If the file on disk does not load, fix it by hand, or make the change in the editor and choose Overwrite.</gray>"
       write_failed: "<red>Slate could not write {file}:</red> <gray>{reason}</gray>"
       write_not_loaded: "<yellow>{file} was written, but it did not load:</yellow> <gray>{reason}</gray>"
 

@@ -86,6 +86,16 @@ class AutomaticBackupsTest {
     }
 
     @Test
+    fun `an older crate file not saved as UTF-8 is not upgraded, so a start with no other upgrade copies nothing`() {
+        Files.write(dataPath.resolve("config.yml"), shippedConfig())
+        writeCrate("alpha.yml", CURRENT_CRATE)
+        Files.write(crates.resolve("latin1.yml"), "config-version: 1\nname: Caf\u00e9\n".toByteArray(Charsets.ISO_8859_1))
+
+        assertNull(automatic.beforeConfigUpgrade(::openShippedConfig))
+        assertFalse(Files.exists(backups))
+    }
+
+    @Test
     fun `crate files in subfolders count when crate-scan-recursive is true under its new or its old name`() {
         writeCrate("rare/gamma.yml", "name: Gamma\n")
         for (setting in listOf("crate-scan-recursive", "crateScanRecursive")) {
@@ -356,8 +366,8 @@ class AutomaticBackupsTest {
     }
 
     @Test
-    fun `backups automatic-copies out of its range is brought into it, and one that is not a whole number counts as 5`() {
-        val values = mapOf("0" to 1, "1000" to 100, "12" to 12, "many" to 5, "2.5" to 5)
+    fun `at a start backups automatic-copies that the settings refuse counts as 5, and one in its range is kept`() {
+        val values = mapOf("0" to 5, "1000" to 5, "1" to 1, "12" to 12, "100" to 100, "many" to 5, "2.5" to 5)
         for ((value, keep) in values) {
             Files.write(dataPath.resolve("config.yml"), olderConfig(5, automaticCopies = value))
 
@@ -368,6 +378,18 @@ class AutomaticBackupsTest {
         Files.writeString(dataPath.resolve("config.yml"), unset)
 
         assertEquals(5, automatic.beforeConfigUpgrade(::openShippedConfig)?.keep)
+    }
+
+    @Test
+    fun `at a reload backups automatic-copies that the settings refuse counts as the one in effect`() = runTest {
+        val storage = serverStorage(Dialect.POSTGRES)
+        val inEffect = PluginConfig(backups = BackupsConfig(automaticCopies = 3))
+        val values = mapOf("0" to 3, "1000" to 3, "many" to 3, "12" to 12)
+        for ((value, keep) in values) {
+            Files.write(dataPath.resolve("config.yml"), olderConfig(5, automaticCopies = value))
+
+            assertEquals(keep, automatic.beforeReload(storage, ::openShippedConfig, inEffect)?.keep, value)
+        }
     }
 
     private fun serverStorage(dialect: Dialect): TaffyStorage = TaffyStorage(

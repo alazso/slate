@@ -80,11 +80,12 @@ class AutomaticBackups(
      * @property copy the folder that holds `config.yml` and the crates folder as they were, or null when they could
      *     not be copied
      * @property keep how many copies under the label [BEFORE_CONFIG] are kept, of the folder and of a SQLite
-     *     database: `backups.automatic-copies` of `config.yml` as it was, brought into
-     *     [BackupsConfig.MIN_AUTOMATIC_COPIES] to [BackupsConfig.MAX_AUTOMATIC_COPIES], or
-     *     [BackupsConfig.DEFAULT_AUTOMATIC_COPIES] when it is not set or not a whole number. When a reload cannot read
-     *     `config.yml` as YAML, and for [beforeFileReload], it is that setting of the settings in effect, brought into
-     *     the same range.
+     *     database: `backups.automatic-copies` of `config.yml` as it was, or [BackupsConfig.DEFAULT_AUTOMATIC_COPIES]
+     *     when it is not set. A value the settings refuse, one that is not a whole number from
+     *     [BackupsConfig.MIN_AUTOMATIC_COPIES] to [BackupsConfig.MAX_AUTOMATIC_COPIES], counts as
+     *     [BackupsConfig.DEFAULT_AUTOMATIC_COPIES] at a start and as that setting of the settings in effect at a
+     *     reload, which keeps them. When a reload cannot read `config.yml` as YAML, and for [beforeFileReload], it is
+     *     that setting of the settings in effect.
      */
     data class Upgrade(val config: VersionStep?, val crateFiles: List<String>, val copy: Path?, val keep: Int)
 
@@ -139,7 +140,7 @@ class AutomaticBackups(
             ?.let { VersionStep(it, checkNotNull(shippedVersion)) }
         val onDisk = (owner?.get(SCAN_RECURSIVE) ?: owner?.get(OLD_SCAN_RECURSIVE)) as? Boolean ?: false
         val crateFiles = upgradedCrateFiles(onDisk || inEffect?.crateScanRecursive == true)
-        return copyBefore(occasion, config, crateFiles, automaticCopies(owner))
+        return copyBefore(occasion, config, crateFiles, automaticCopies(owner, inEffect))
     }
 
     /** What a reload upgrades when `config.yml` is not valid YAML and the settings [inEffect] stay. */
@@ -473,11 +474,15 @@ class AutomaticBackups(
         /** The name of a folder copy under [label]. */
         private fun copyName(label: String): Regex = Regex(Regex.escape(label) + """-\d{8}-\d{6}""")
 
-        /** The value [Upgrade.keep] describes, from the `config.yml` [owner] of the server, null when there is none. */
-        private fun automaticCopies(owner: YamlConfiguration?): Int =
-            (owner?.get(AUTOMATIC_COPIES) as? Int)
-                ?.coerceIn(BackupsConfig.MIN_AUTOMATIC_COPIES, BackupsConfig.MAX_AUTOMATIC_COPIES)
-                ?: BackupsConfig.DEFAULT_AUTOMATIC_COPIES
+        /**
+         * The value [Upgrade.keep] describes, from the `config.yml` [owner] of the server, null when there is none,
+         * and the settings [inEffect] of a reload, null at a start.
+         */
+        private fun automaticCopies(owner: YamlConfiguration?, inEffect: PluginConfig?): Int {
+            val raw = owner?.get(AUTOMATIC_COPIES) ?: return BackupsConfig.DEFAULT_AUTOMATIC_COPIES
+            if (raw is Int && raw in BackupsConfig.MIN_AUTOMATIC_COPIES..BackupsConfig.MAX_AUTOMATIC_COPIES) return raw
+            return inEffect?.let(::keepOf) ?: BackupsConfig.DEFAULT_AUTOMATIC_COPIES
+        }
 
         /** `backups.automatic-copies` of [settings], brought into its range. */
         private fun keepOf(settings: PluginConfig): Int =

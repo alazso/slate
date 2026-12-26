@@ -11,25 +11,32 @@ import so.alaz.taffy.config.ConfigUpgrade
 data class RenamedSetting(val old: String, val new: String, val both: BothNames? = null) {
     /**
      * The values a file held under both names of a setting, each as text: [kept] is the value under the new name
-     * afterwards, the one from the old name when [oldKept], and [dropped] is the other.
+     * afterwards, and [dropped] is the other.
      */
-    data class BothNames(val oldKept: Boolean, val kept: String, val dropped: String)
+    data class BothNames(val kept: String, val dropped: String)
 
-    /** What happened to the setting, as one clause for a log line. */
-    fun describe(): String = when {
-        both == null -> "$old is the old name of $new and is read as $new; rename it to $new"
-        both.oldKept ->
-            "$old is the old name of $new, which is also set, so $old (${both.kept}) is read as $new and " +
-                "$new (${both.dropped}) is ignored; remove $new and rename $old to $new"
-        else -> "$old is the old name of $new, which is also set, so $old is ignored; remove $old"
-    }
+    /**
+     * What happened to the setting, as one clause for a log line, for a setting read through `readOldNames`, which
+     * keeps the value under the new name when the file sets both names.
+     */
+    fun describe(): String =
+        if (both == null) {
+            "$old is the old name of $new and is read as $new; rename it to $new"
+        } else {
+            "$old is the old name of $new, which is also set, so $old is ignored; remove $old"
+        }
 
-    /** The rename, as one item of a list in a log line. */
-    fun listed(): String = when {
-        both == null -> "$old to $new"
-        both.oldKept -> "$old to $new, with its value ${both.kept} in place of the ${both.dropped} under $new"
-        else -> "$old dropped with its value ${both.dropped}, as $new is also set, to ${both.kept}"
-    }
+    /**
+     * The rename, as one item of a list in a log line, for a setting an upgrade step moved through
+     * [RenamedSettings.moveAll] with a remove function, which keeps the value under the old name when the file sets
+     * both names.
+     */
+    fun listed(): String =
+        if (both == null) {
+            "$old to $new"
+        } else {
+            "$old to $new, with its value ${both.kept} in place of the ${both.dropped} under $new"
+        }
 }
 
 /** Moves settings under old names to their new names in a parsed file. */
@@ -77,9 +84,9 @@ object RenamedSettings {
                 val new = shown(yaml, to)
                 if (remove != null) {
                     remove(to)
-                    RenamedSetting.BothNames(oldKept = true, kept = old, dropped = new)
+                    RenamedSetting.BothNames(kept = old, dropped = new)
                 } else {
-                    RenamedSetting.BothNames(oldKept = false, kept = new, dropped = old)
+                    RenamedSetting.BothNames(kept = new, dropped = old)
                 }
             } else {
                 null

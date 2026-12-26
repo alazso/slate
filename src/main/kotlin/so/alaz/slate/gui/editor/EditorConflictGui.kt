@@ -9,7 +9,6 @@ import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateWriter
-import so.alaz.slate.crate.ReloadFileStatus
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.GuiText
@@ -46,15 +45,12 @@ class EditorConflictGui(
     internal suspend fun reload(context: GuiClickContext) {
         val player = context.player
         val writer = SlateAPI.crateWriter() ?: return CommandMessages.notInitialized(player)
-        val outcome = writer.reload(listOf(file)).fileOutcomes[file.path]
-        val values = mapOf("crate" to crateId, "file" to ProbabilityCommandSupport.displayName(file))
-        if (outcome?.status == ReloadFileStatus.UPDATED) {
+        if (EditorCrateAccess.reportReloaded(player, crateId, file, writer.reload(listOf(file)))) {
             GuiSounds.success(player)
+            val values = mapOf("crate" to crateId, "file" to ProbabilityCommandSupport.displayName(file))
             SlateAPI.messages()?.sendActionBar(player, MessageKeys.GUI_EDITOR_CONFLICT_RELOADED, values)
         } else {
             GuiSounds.denied(player)
-            val reason = outcome?.details ?: outcome?.status?.name?.lowercase() ?: "the reload did not read it"
-            CommandMessages.chat(player, MessageKeys.GUI_EDITOR_CONFLICT_RELOAD_FAILED, values + ("reason" to reason))
         }
         openCrate(context)
     }

@@ -432,7 +432,8 @@ class RewardEditorGui(
             RewardMutationSupport.Error.INVALID_CHANCE -> "Chance must be between 0 and 100."
             RewardMutationSupport.Error.INVALID_MODE -> "Field not valid for current selection mode."
             RewardMutationSupport.Error.INVALID_TIER -> "Unknown tier."
-            RewardMutationSupport.Error.ITEMS_REQUIRED -> "At least one item entry required."
+            RewardMutationSupport.Error.CONTENT_REQUIRED ->
+                "A reward needs at least one item, command, message or currency grant."
             null -> "Reward edit failed."
         }
         CommandMessages.raw(context.player, "<red>{error}</red>", mapOf("error" to message), withPrefix = true)

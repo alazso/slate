@@ -51,8 +51,9 @@ private const val CRATE_FILE_SUFFIX = ".yml"
  *
  * The crates in effect are replaced in one step, so a reader on any thread sees the crates before a reload or after
  * it, never a part of them. Each crate file that loads is kept as `backups/crates/last-good/<id>.yml` when its bytes
- * differ from that copy. [copies] runs those writes, which block on file I/O, and must run them one at a time in the
- * order it is given them.
+ * differ from that copy, and when a reload finds a crate file gone, the copy of its id is deleted unless a crate of
+ * that id is still in effect. [copies] runs those writes and deletes, which block on file I/O, and must run them one
+ * at a time in the order it is given them.
  */
 class CrateManager(
     private val plugin: JavaPlugin,
@@ -215,8 +216,9 @@ class CrateManager(
         }
 
         val removedPaths = lastKnownGoodByFile.keys - seenPaths
+        val removedIds = mutableSetOf<String>()
         for (removed in removedPaths) {
-            lastKnownGoodByFile.remove(removed)
+            lastKnownGoodByFile.remove(removed)?.let { removedIds += it.crate.id }
             fileOutcomes[removed] = ReloadFileOutcome(
                 status = ReloadFileStatus.REMOVED,
             )
@@ -226,6 +228,7 @@ class CrateManager(
         itemProblems.clear()
         checkItems(activeByFile.mapValues { it.value.crate }, results)
         keepLastGood(updated)
+        removedIds.forEach(::forgetLastGood)
         fileOutcomes.forEach(::logOutcome)
 
         return ReloadSummary(
@@ -305,6 +308,7 @@ class CrateManager(
         var filesRetained = 0
         var filesFailed = 0
         var filesRemoved = 0
+        val removedIds = mutableSetOf<String>()
         for (read in reads.entries) {
             read.result?.let { results[read.path] = it }
             val previous = active[read.path]?.crate?.id
@@ -315,6 +319,8 @@ class CrateManager(
                     previous?.let(itemProblems::remove)
                     filesRemoved++
                     fileOutcomes[read.path] = ReloadFileOutcome(status = ReloadFileStatus.REMOVED)
+                    val name = File(read.path).name
+                    if (name.endsWith(CRATE_FILE_SUFFIX, ignoreCase = true)) removedIds += crateIdOf(name)
                     continue
                 }
                 is FileRead.Parsed -> {
@@ -353,6 +359,7 @@ class CrateManager(
         inEffect.set(InEffect.of(active))
         checkItems(checked, results)
         keepLastGood(updated)
+        removedIds.forEach(::forgetLastGood)
         fileOutcomes.forEach(::logOutcome)
         return ReloadSummary(
             filesTotal = reads.entries.size,
@@ -528,7 +535,7 @@ class CrateManager(
      * Deletes the [lastGoodCopy] of [crateId] through [copies], after the copies asked for before, when no crate of
      * that id is in effect by then.
      */
-    fun forgetLastGood(crateId: String) {
+    private fun forgetLastGood(crateId: String) {
         copies.execute {
             if (byId(crateId) != null) return@execute
             try {
@@ -732,7 +739,8 @@ class CrateManager(
 
         val keyMaterial = Material.matchMaterial(yaml.getString("key.material", "TRIPWIRE_HOOK").orEmpty())
             ?: Material.TRIPWIRE_HOOK
-        val keyProvider = KeyProvider.parse(yaml.getString("key.provider")) ?: KeyProvider.Vanilla
+        val keyProvider =
+            KeyProvider.of(yaml.getString("key.provider"), yaml.getString("key.item-id")) ?: KeyProvider.Vanilla
 
         val crate = CrateDefinition(
             id = id,

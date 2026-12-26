@@ -32,12 +32,16 @@ internal object ProbabilityCommandSupport {
     )
 
     /**
-     * The crate file of [crateId] in the crates folder, matched by file name in any letter case. The files and
-     * subfolders the crate loader reads are searched: a name that starts with a dot is skipped, and with
-     * `crate-scan-recursive` a subfolder reached through a symbolic link is not entered.
+     * The crate file of [crateId] in the crates folder: a file whose name without the suffix is [crateId] in the same
+     * letter case, or else one whose name matches it in any letter case. The files and subfolders the crate loader
+     * reads are searched: a name that starts with a dot is skipped, and with `crate-scan-recursive` a subfolder
+     * reached through a symbolic link is not entered.
      */
-    fun findCrateFile(crateId: String): File? =
-        crateFiles().firstOrNull { it.nameWithoutExtension.equals(crateId, ignoreCase = true) }
+    fun findCrateFile(crateId: String): File? {
+        val files = crateFiles().toList()
+        return files.firstOrNull { it.nameWithoutExtension == crateId }
+            ?: files.firstOrNull { it.nameWithoutExtension.equals(crateId, ignoreCase = true) }
+    }
 
     /**
      * Whether a crate file of the crate id [crateId], its file name without the suffix equal to [crateId] in the same

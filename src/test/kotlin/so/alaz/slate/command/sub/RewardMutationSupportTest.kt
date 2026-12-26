@@ -323,11 +323,47 @@ class RewardMutationSupportTest {
         val state = RewardMutationSupport.fromCrate(weightedCrate())
 
         assertEquals(
-            RewardMutationSupport.Error.ITEMS_REQUIRED,
+            RewardMutationSupport.Error.CONTENT_REQUIRED,
             RewardMutationSupport.setItems(state, "reward-a", emptyList()).error,
         )
         assertEquals(listOf(PrizeItem(material = "STONE")), state.rewards.getValue("reward-a").items)
         assertTrue(RewardMutationSupport.setItems(state, "reward-a", emptyList(), hasGrants = true).success)
+    }
+
+    @Test
+    fun `the last command or message of a reward is removed only when the reward keeps an item, command, message or grant`() {
+        val state = RewardMutationSupport.fromYaml(
+            yaml(
+                """
+                prizes:
+                  cmd:
+                    weight: 1
+                    commands:
+                      - say hi
+                  msg:
+                    weight: 1
+                    messages:
+                      - won
+                  both:
+                    weight: 1
+                    commands:
+                      - say hi
+                    messages:
+                      - won
+                """,
+            ),
+        )
+        val required = RewardMutationSupport.Error.CONTENT_REQUIRED
+
+        assertEquals(required, RewardMutationSupport.setCommands(state, "cmd", listOf(" ")).error)
+        assertEquals(listOf("say hi"), state.rewards.getValue("cmd").commands)
+        assertTrue(RewardMutationSupport.setCommands(state, "cmd", emptyList(), hasGrants = true).success)
+        assertEquals(required, RewardMutationSupport.setMessages(state, "msg", emptyList()).error)
+        assertEquals(listOf("won"), state.rewards.getValue("msg").messages)
+        assertTrue(RewardMutationSupport.setMessages(state, "msg", emptyList(), hasGrants = true).success)
+        assertTrue(RewardMutationSupport.setCommands(state, "both", emptyList()).success)
+        assertEquals(required, RewardMutationSupport.setMessages(state, "both", emptyList()).error)
+        assertEquals(listOf("won"), state.rewards.getValue("both").messages)
     }
 
     private fun yaml(text: String): YamlConfiguration =

@@ -6,7 +6,6 @@ import org.bukkit.event.inventory.ClickType
 import org.bukkit.inventory.ItemStack
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
-import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.crate.CrateDefinition
@@ -325,14 +324,7 @@ class CrateEditorGui(
             true
         })
         slot(50, fieldTile(Material.RED_WOOL, "Discard", "Reload from disk, drop unsaved edits") { ctx ->
-            val writer = SlateAPI.crateWriter()
-            val path = SlateAPI.crateManager()?.filePath(crateId)
-            if (writer == null || path == null) {
-                GuiSounds.denied(ctx.player)
-                return@fieldTile false
-            }
-            val file = java.io.File(path)
-            if (!ProbabilityCommandSupport.reportReload(ctx.player, file, writer.reload(listOf(file)))) {
+            if (!EditorCrateAccess.discard(ctx.player, crateId)) {
                 GuiSounds.denied(ctx.player)
                 return@fieldTile false
             }

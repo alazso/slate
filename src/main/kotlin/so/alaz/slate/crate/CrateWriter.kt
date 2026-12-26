@@ -100,7 +100,6 @@ class CrateWriter(
         if (created is Outcome.Refused) return created.result
         val removed = withContext(io) { remove(source) }
         val summary = reload(listOf(source, target))
-        crates.forgetLastGood(source.name.dropLast(CRATE_SUFFIX_LENGTH))
         return (removed as? Outcome.Refused)?.result ?: Result.Saved(target, summary)
     }
 
@@ -116,9 +115,7 @@ class CrateWriter(
             }
         }
         if (deleted is Outcome.Refused) return deleted.result
-        val summary = reload(listOf(file))
-        crates.forgetLastGood(file.name.dropLast(CRATE_SUFFIX_LENGTH))
-        return Result.Saved(file, summary)
+        return Result.Saved(file, reload(listOf(file)))
     }
 
     /**
@@ -194,9 +191,5 @@ class CrateWriter(
         data class Text(val text: String) : Read
 
         data class Refused(val result: Result) : Read
-    }
-
-    private companion object {
-        const val CRATE_SUFFIX_LENGTH = 4
     }
 }

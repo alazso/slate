@@ -45,7 +45,9 @@ internal object RewardMutationSupport {
         INVALID_CHANCE,
         INVALID_MODE,
         INVALID_TIER,
-        ITEMS_REQUIRED,
+
+        /** The change would leave the reward with no item, command, message or currency grant. */
+        CONTENT_REQUIRED,
     }
 
     data class MutationResult(
@@ -212,8 +214,8 @@ internal object RewardMutationSupport {
     }
 
     /**
-     * Puts [items] in place of the items of the reward. An empty [items] is refused with [Error.ITEMS_REQUIRED] when
-     * the reward has no command or message and [hasGrants] is false.
+     * Puts [items] in place of the items of the reward. An empty [items] is refused with [Error.CONTENT_REQUIRED]
+     * when the reward has no command or message and [hasGrants] is false.
      */
     fun setItems(
         state: RewardState,
@@ -222,35 +224,63 @@ internal object RewardMutationSupport {
         hasGrants: Boolean = false,
     ): MutationResult {
         val entry = state.rewards[rewardId] ?: return MutationResult(false, Error.UNKNOWN_REWARD)
-        if (items.isEmpty() && entry.commands.isEmpty() && entry.messages.isEmpty() && !hasGrants) {
-            return MutationResult(false, Error.ITEMS_REQUIRED)
+        if (!keepsContent(items, entry.commands, entry.messages, hasGrants)) {
+            return MutationResult(false, Error.CONTENT_REQUIRED)
         }
         entry.items.clear()
         entry.items.addAll(items)
         return MutationResult(true)
     }
 
+    /**
+     * Puts the commands of [commands] that are not blank in place of the commands of the reward. When none is left,
+     * the change is refused with [Error.CONTENT_REQUIRED] when the reward has no item or message and [hasGrants] is
+     * false.
+     */
     fun setCommands(
         state: RewardState,
         rewardId: String,
         commands: List<String>,
+        hasGrants: Boolean = false,
     ): MutationResult {
         val entry = state.rewards[rewardId] ?: return MutationResult(false, Error.UNKNOWN_REWARD)
+        val kept = commands.filter { it.isNotBlank() }
+        if (!keepsContent(entry.items, kept, entry.messages, hasGrants)) {
+            return MutationResult(false, Error.CONTENT_REQUIRED)
+        }
         entry.commands.clear()
-        entry.commands.addAll(commands.filter { it.isNotBlank() })
+        entry.commands.addAll(kept)
         return MutationResult(true)
     }
 
+    /**
+     * Puts the messages of [messages] that are not blank in place of the messages of the reward. When none is left,
+     * the change is refused with [Error.CONTENT_REQUIRED] when the reward has no item or command and [hasGrants] is
+     * false.
+     */
     fun setMessages(
         state: RewardState,
         rewardId: String,
         messages: List<String>,
+        hasGrants: Boolean = false,
     ): MutationResult {
         val entry = state.rewards[rewardId] ?: return MutationResult(false, Error.UNKNOWN_REWARD)
+        val kept = messages.filter { it.isNotBlank() }
+        if (!keepsContent(entry.items, entry.commands, kept, hasGrants)) {
+            return MutationResult(false, Error.CONTENT_REQUIRED)
+        }
         entry.messages.clear()
-        entry.messages.addAll(messages.filter { it.isNotBlank() })
+        entry.messages.addAll(kept)
         return MutationResult(true)
     }
+
+    /** Whether a reward of [items], [commands] and [messages], with grants when [hasGrants], gives anything. */
+    private fun keepsContent(
+        items: List<PrizeItem>,
+        commands: List<String>,
+        messages: List<String>,
+        hasGrants: Boolean,
+    ): Boolean = items.isNotEmpty() || commands.isNotEmpty() || messages.isNotEmpty() || hasGrants
 
     /**
      * Writes the prizes of [state] to the `prizes` section of [yaml], the crate file the state was read from.

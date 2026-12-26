@@ -193,6 +193,22 @@ class CrateDeleteCleanupTest {
     }
 
     @Test
+    fun `a delete prefers the crate file whose name has the letter case typed and removes only that crate's anchors`() = runTest {
+        val manager = caseCrateManager()
+        anchorService()
+        coEvery { storage.removeCrateAnchors("Alpha", loadedWorlds) } returns CrateAnchorRemoval(emptyList(), emptyList())
+
+        assertEquals(CrateAdminOperations.Result.Ok("Alpha"), CrateAdminOperations.delete("Alpha"))
+
+        assertTrue(Files.exists(cratesDir.resolve("a/alpha.yml")))
+        assertFalse(Files.exists(cratesDir.resolve("b/Alpha.yml")))
+        assertNotNull(manager.byId("alpha"))
+        assertNull(manager.byId("Alpha"))
+        coVerify(exactly = 1) { storage.removeCrateAnchors("Alpha", loadedWorlds) }
+        coVerify(exactly = 0) { storage.removeCrateAnchors("alpha", any()) }
+    }
+
+    @Test
     fun `a delete whose anchors cannot be removed deletes the file, keeps the anchors and tells why`() {
         val manager = crateManager()
         val anchors = anchorService()
@@ -282,6 +298,25 @@ class CrateDeleteCleanupTest {
         val config = PluginConfig(crateScanRecursive = true)
         val manager = loadCrates(config)
         assertNull(manager.byId("alpha"))
+        val configManager = mockk<ConfigManager>()
+        every { configManager.current } returns config
+        every { SlateAPI.configManager() } returns configManager
+        return manager
+    }
+
+    /**
+     * Crates loaded with `crateScanRecursive` from `a/alpha.yml` and `b/Alpha.yml`, two crates whose ids differ only in
+     * letter case, with the folder of the lower case one listed first.
+     */
+    private fun caseCrateManager(): CrateManager {
+        Files.createDirectories(cratesDir.resolve("a"))
+        Files.createDirectories(cratesDir.resolve("b"))
+        Files.writeString(cratesDir.resolve("a/alpha.yml"), crateYaml("Lower"))
+        Files.writeString(cratesDir.resolve("b/Alpha.yml"), crateYaml("Upper"))
+        val config = PluginConfig(crateScanRecursive = true)
+        val manager = loadCrates(config)
+        assertEquals("Lower", manager.byId("alpha")?.name)
+        assertEquals("Upper", manager.byId("Alpha")?.name)
         val configManager = mockk<ConfigManager>()
         every { configManager.current } returns config
         every { SlateAPI.configManager() } returns configManager
