@@ -26,6 +26,10 @@ gui:
     crate-slots: "10-16,19-25"
 
 anchors:
+  # A player with slate.admin.anchor.set or slate.admin.anchor.remove who sneaks while breaking an
+  # anchored block removes its anchor and hologram. A left click without sneaking breaks nothing.
+  # When enabled, that first break is refused, and a break of the same block started again within
+  # window-seconds removes the anchor, however long the block takes to mine.
   break-confirmation:
     enabled: false
     window-seconds: 5

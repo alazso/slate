@@ -1,6 +1,7 @@
 package so.alaz.slate.crate.anchor
 
 import org.bukkit.Location
+import org.bukkit.World
 import so.alaz.slate.storage.StorageService
 import java.util.concurrent.ConcurrentHashMap
 
@@ -9,12 +10,16 @@ class AnchorService(
 ) {
     private val anchorCache = ConcurrentHashMap<AnchorKey, String>()
 
+    /**
+     * Replaces the cached anchors with those in storage. The stored anchors are added before the others are removed,
+     * so a stored anchor is cached at every moment of the rebuild for the threads that read the cache meanwhile.
+     */
     suspend fun warmCache() {
-        val anchors = storageService.listCrateAnchors()
-        anchorCache.clear()
-        anchors.forEach { anchor ->
-            anchorCache[AnchorKey(anchor.worldKey, anchor.x, anchor.y, anchor.z)] = anchor.crateId
+        val stored = storageService.listCrateAnchors().associate { anchor ->
+            AnchorKey(anchor.worldKey, anchor.x, anchor.y, anchor.z) to anchor.crateId
         }
+        anchorCache.putAll(stored)
+        anchorCache.keys.retainAll(stored.keys)
     }
 
     suspend fun addOrReplaceAnchor(crateId: String, location: Location) {
@@ -56,7 +61,13 @@ class AnchorService(
 
     fun crateIdAtCached(location: Location): String? {
         val world = requireNotNull(location.world) { "Anchor location world is null" }
-        return anchorCache[AnchorKey(world.key.asString(), location.blockX, location.blockY, location.blockZ)]
+        return crateIdAtCached(world, location.blockX, location.blockY, location.blockZ)
+    }
+
+    /** The crate of the cached anchor at the block [x], [y], [z] of [world], or null. Safe from any thread. */
+    fun crateIdAtCached(world: World, x: Int, y: Int, z: Int): String? {
+        if (anchorCache.isEmpty()) return null
+        return anchorCache[AnchorKey(world.key.asString(), x, y, z)]
     }
 
     suspend fun crateIdAt(location: Location): String? {

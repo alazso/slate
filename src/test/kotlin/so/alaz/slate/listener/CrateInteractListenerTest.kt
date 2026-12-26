@@ -23,13 +23,24 @@ import org.bukkit.NamespacedKey
 import org.bukkit.World
 import org.bukkit.block.Block
 import org.bukkit.entity.Player
+import org.bukkit.event.Event
+import org.bukkit.event.EventHandler
+import org.bukkit.event.EventPriority
+import org.bukkit.event.Listener
 import org.bukkit.event.block.Action
 import org.bukkit.event.block.BlockBreakEvent
+import org.bukkit.event.block.BlockDamageAbortEvent
 import org.bukkit.event.player.PlayerInteractEvent
+import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.inventory.EquipmentSlot
+import org.bukkit.plugin.EventExecutor
+import org.bukkit.plugin.Plugin
+import org.bukkit.plugin.RegisteredListener
 import org.bukkit.Material
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import so.alaz.slate.api.SlateAPI
@@ -44,6 +55,7 @@ import so.alaz.slate.crate.CrateType
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.anchor.AnchorService
+import so.alaz.slate.display.DisplayService
 import so.alaz.slate.gui.GuiService
 import so.alaz.slate.key.KeyService
 import so.alaz.slate.message.MessageKeys
@@ -80,6 +92,23 @@ class CrateInteractListenerTest {
         every { player.uniqueId } returns id
         online += player
         return player
+    }
+
+    /**
+     * Calls [event] on the handlers of [listeners] as the server calls them: in the order of their priority, then of
+     * [listeners], skipping a handler that ignores cancelled events once [event] is cancelled.
+     */
+    private fun callEvent(event: Event, vararg listeners: Listener) {
+        val plugin = mockk<Plugin>()
+        listeners.flatMap { listener ->
+            listener.javaClass.declaredMethods.mapNotNull { method ->
+                val handler = method.getAnnotation(EventHandler::class.java) ?: return@mapNotNull null
+                if (method.parameterTypes.singleOrNull()?.isInstance(event) != true) return@mapNotNull null
+                method.isAccessible = true
+                val executor = EventExecutor { target, called -> method.invoke(target, called) }
+                RegisteredListener(listener, executor, handler.priority, plugin, handler.ignoreCancelled)
+            }
+        }.sortedBy { it.priority.slot }.forEach { it.callEvent(event) }
     }
 
     @Test
@@ -124,6 +153,7 @@ class CrateInteractListenerTest {
         val player = mockk<Player>(relaxed = true)
         every { player.hasPermission("slate.admin.anchor.set") } returns true
         every { player.hasPermission("slate.admin.anchor.remove") } returns false
+        every { player.isSneaking } returns true
         val event = mockk<BlockBreakEvent>(relaxed = true)
         every { event.block } returns block
         every { event.player } returns player
@@ -150,16 +180,15 @@ class CrateInteractListenerTest {
         val player = onlinePlayer()
         every { player.hasPermission("slate.admin.anchor.set") } returns true
         every { player.hasPermission("slate.admin.anchor.remove") } returns false
-        val event = mockk<BlockBreakEvent>(relaxed = true)
-        every { event.block } returns block
-        every { event.player } returns player
+        every { player.isSneaking } returns true
+        val event = BlockBreakEvent(block, player)
         every { anchorService.crateIdAtCached(location) } returns "demo"
         coEvery { anchorService.removeAnchor(location) } returns true
 
-        listener.onBlockBreak(event)
+        callEvent(event, listener)
         kotlinx.coroutines.yield()
 
-        io.mockk.verify(exactly = 0) { event.isCancelled = true }
+        assertFalse(event.isCancelled)
         coVerify(exactly = 1) { anchorService.removeAnchor(location) }
     }
 
@@ -191,7 +220,7 @@ class CrateInteractListenerTest {
         every { anchorService.crateIdAtCached(location) } returns "demo"
         coEvery { anchorService.removeAnchor(location) } returns true
 
-        listener.onBlockBreak(event)
+        listener.onBlockBroken(event)
         job.children.toList().joinAll()
 
         coVerify(exactly = 1) { anchorService.removeAnchor(location) }
@@ -229,19 +258,352 @@ class CrateInteractListenerTest {
         val player = onlinePlayer()
         every { player.hasPermission("slate.admin.anchor.set") } returns false
         every { player.hasPermission("slate.admin.anchor.remove") } returns true
-        val event = mockk<BlockBreakEvent>(relaxed = true)
-        every { event.block } returns block
-        every { event.player } returns player
+        every { player.isSneaking } returns true
         every { anchorService.crateIdAtCached(location) } returns "demo"
         coEvery { anchorService.removeAnchor(location) } returns true
 
-        listener.onBlockBreak(event)
-        io.mockk.verify(exactly = 1) { event.isCancelled = true }
+        val first = BlockBreakEvent(block, player)
+        callEvent(first, listener)
+        kotlinx.coroutines.yield()
+        assertTrue(first.isCancelled)
         coVerify(exactly = 0) { anchorService.removeAnchor(location) }
 
-        listener.onBlockBreak(event)
+        val second = BlockBreakEvent(block, player)
+        callEvent(second, listener)
         kotlinx.coroutines.yield()
+        assertFalse(second.isCancelled)
         coVerify(exactly = 1) { anchorService.removeAnchor(location) }
+    }
+
+    /**
+     * An anchor of the crate `demo` at a block, with a [CrateInteractListener] whose break confirmation is on with a
+     * window of 5 seconds and reads the time from [now], and a sneaking [player] who can remove anchors.
+     */
+    private inner class AnchorBreakFixture(
+        scope: CoroutineScope,
+        leftClickAction: CrateLeftClickAction = CrateLeftClickAction.NONE,
+        confirm: Boolean = true,
+    ) {
+        var now = 0L
+        val messages = mockk<SlateMessages>(relaxed = true)
+        val anchorService = mockk<AnchorService>(relaxed = true)
+        val player = onlinePlayer()
+        val location: Location
+        val listener = CrateInteractListener(
+            scope,
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            anchorService,
+            FakeDispatcher(),
+            configProvider = {
+                PluginConfig(anchors = AnchorProtectionConfig(breakConfirmEnabled = confirm, breakConfirmWindowSeconds = 5L))
+            },
+            breakConfirmations = AnchorBreakConfirmations { now },
+        )
+        private val block = mockk<Block>()
+
+        init {
+            val world = mockk<World>()
+            every { world.key } returns NamespacedKey.minecraft("world")
+            location = Location(world, 40.0, 64.0, 40.0)
+            every { block.location } returns location
+            every { anchorService.crateIdAtCached(location) } returns "demo"
+            coEvery { anchorService.removeAnchor(location) } returns true
+            every { player.hasPermission(any<String>()) } returns false
+            every { player.hasPermission("slate.admin.anchor.remove") } returns true
+            every { player.isSneaking } returns true
+            val crate = CrateDefinition(
+                id = "demo",
+                name = "Demo",
+                interaction = CrateInteractionConfig(leftClickAction = leftClickAction),
+                keyDefinition = KeyDefinition("Key", emptyList(), Material.TRIPWIRE_HOOK, emptyList(), null, KeyProvider.Vanilla, null, false),
+                prizes = emptyList(),
+            )
+            val crateManager = mockk<CrateManager>(relaxed = true)
+            every { crateManager.byId("demo") } returns crate
+            every { SlateAPI.crateManager() } returns crateManager
+            every { SlateAPI.messages() } returns messages
+            every { SlateAPI.displayService() } returns null
+            every { SlateAPI.guiService() } returns null
+            every { SlateAPI.crateEligibilityService() } returns null
+        }
+
+        /** A left click of [player] on the block at [millis], which starts a dig when it is not cancelled. */
+        fun leftClickAt(millis: Long): PlayerInteractEvent {
+            now = millis
+            val event = mockk<PlayerInteractEvent>(relaxed = true)
+            every { event.hand } returns EquipmentSlot.HAND
+            every { event.action } returns Action.LEFT_CLICK_BLOCK
+            every { event.clickedBlock } returns block
+            every { event.item } returns null
+            every { event.player } returns player
+            listener.onInteract(event)
+            return event
+        }
+
+        /**
+         * The break of the block by [player] at [millis], when the dig ends, called on [listener] and then on [others]
+         * as the server calls them.
+         */
+        fun breakAt(millis: Long, vararg others: Listener): BlockBreakEvent {
+            now = millis
+            val event = BlockBreakEvent(block, player)
+            callEvent(event, listener, *others)
+            return event
+        }
+
+        /** [player] stops breaking the block at [millis] before it breaks. */
+        fun abortDigAt(millis: Long) {
+            now = millis
+            callEvent(BlockDamageAbortEvent(player, block, mockk(relaxed = true)), listener)
+        }
+    }
+
+    @Test
+    fun `an anchor manager's sneaking left click starts the dig`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this)
+
+            val click = fixture.leftClickAt(0)
+            testScheduler.runCurrent()
+
+            io.mockk.verify(exactly = 0) { click.isCancelled = true }
+            io.mockk.verify(exactly = 0) { click.setUseInteractedBlock(DENY) }
+            io.mockk.verify(exactly = 0) { click.setUseItemInHand(DENY) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `an anchor manager's left click without sneaking is cancelled, so no creative or survival break starts`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this, confirm = false)
+            every { fixture.player.isSneaking } returns false
+
+            val click = fixture.leftClickAt(0)
+            testScheduler.runCurrent()
+
+            io.mockk.verify(exactly = 1) { click.isCancelled = true }
+            io.mockk.verify(exactly = 1) { click.setUseInteractedBlock(DENY) }
+            io.mockk.verify(exactly = 1) { click.setUseItemInHand(DENY) }
+            coVerify(exactly = 0) { fixture.anchorService.removeAnchor(any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a break by a manager who does not sneak is refused and keeps the anchor`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this, confirm = false)
+
+            fixture.leftClickAt(0)
+            every { fixture.player.isSneaking } returns false
+            val broken = fixture.breakAt(20_000)
+            testScheduler.runCurrent()
+
+            assertTrue(broken.isCancelled)
+            io.mockk.verify(exactly = 1) {
+                fixture.messages.send(fixture.player, MessageKeys.ANCHOR_BREAK_SNEAK_REQUIRED, any())
+            }
+            coVerify(exactly = 0) { fixture.anchorService.removeAnchor(any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a break another plugin cancels after Slate's handler keeps the anchor and its hologram`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this, confirm = false)
+            val displays = mockk<DisplayService>(relaxed = true)
+            every { SlateAPI.displayService() } returns displays
+            val claims = object : Listener {
+                @EventHandler(priority = EventPriority.HIGH)
+                fun refuse(event: BlockBreakEvent) {
+                    event.isCancelled = true
+                }
+            }
+
+            fixture.leftClickAt(0)
+            val refused = fixture.breakAt(1_000, claims)
+            testScheduler.runCurrent()
+
+            assertTrue(refused.isCancelled)
+            coVerify(exactly = 0) { fixture.anchorService.removeAnchor(any()) }
+            io.mockk.verify { displays wasNot io.mockk.Called }
+            io.mockk.verify(exactly = 0) { fixture.messages.send(fixture.player, MessageKeys.ANCHOR_BREAK_REMOVED, any()) }
+
+            fixture.leftClickAt(2_000)
+            val broken = fixture.breakAt(3_000)
+            testScheduler.runCurrent()
+
+            assertFalse(broken.isCancelled)
+            coVerify(exactly = 1) { fixture.anchorService.removeAnchor(fixture.location) }
+            io.mockk.verify(exactly = 1) { displays.removeDisplayGroupAt("crate", "demo", any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a confirming dig the player stops confirms no later break`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this)
+
+            fixture.leftClickAt(0)
+            fixture.breakAt(1_000)
+            fixture.leftClickAt(2_000)
+            fixture.abortDigAt(3_000)
+            val late = fixture.breakAt(400_000)
+            testScheduler.runCurrent()
+
+            assertTrue(late.isCancelled)
+            coVerify(exactly = 0) { fixture.anchorService.removeAnchor(any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a left click of a player who cannot manage anchors is cancelled, so no dig starts`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this)
+            every { fixture.player.hasPermission(any<String>()) } returns false
+            every { fixture.player.isSneaking } returns true
+
+            val click = fixture.leftClickAt(0)
+            testScheduler.runCurrent()
+
+            io.mockk.verify(exactly = 1) { click.isCancelled = true }
+            io.mockk.verify(exactly = 1) { click.setUseInteractedBlock(DENY) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `an anchor manager sneaks to break a crate that opens its preview on a left click`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this, leftClickAction = CrateLeftClickAction.OPEN_PREVIEW)
+
+            every { fixture.player.isSneaking } returns false
+            val previewClick = fixture.leftClickAt(0)
+            testScheduler.runCurrent()
+            every { fixture.player.isSneaking } returns true
+            val breakClick = fixture.leftClickAt(1_000)
+            testScheduler.runCurrent()
+
+            io.mockk.verify(exactly = 1) { previewClick.isCancelled = true }
+            io.mockk.verify(exactly = 0) { breakClick.isCancelled = true }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `in survival a confirming dig started within the window removes the anchor however long the block takes`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this)
+
+            fixture.leftClickAt(0)
+            val first = fixture.breakAt(20_000)
+            testScheduler.runCurrent()
+
+            assertTrue(first.isCancelled)
+            io.mockk.verify(exactly = 1) {
+                fixture.messages.send(fixture.player, MessageKeys.ANCHOR_BREAK_CONFIRM_REQUIRED, any())
+            }
+            coVerify(exactly = 0) { fixture.anchorService.removeAnchor(any()) }
+
+            val confirming = fixture.leftClickAt(24_000)
+            val second = fixture.breakAt(46_500)
+            testScheduler.runCurrent()
+
+            io.mockk.verify(exactly = 0) { confirming.isCancelled = true }
+            assertFalse(second.isCancelled)
+            coVerify(exactly = 1) { fixture.anchorService.removeAnchor(fixture.location) }
+            io.mockk.verify(exactly = 1) { fixture.messages.send(fixture.player, MessageKeys.ANCHOR_BREAK_REMOVED, any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a dig started after the window ends asks for the confirmation again`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this)
+
+            fixture.leftClickAt(0)
+            fixture.breakAt(3_000)
+            fixture.leftClickAt(8_001)
+            val late = fixture.breakAt(11_000)
+            testScheduler.runCurrent()
+
+            assertTrue(late.isCancelled)
+            io.mockk.verify(exactly = 2) {
+                fixture.messages.send(fixture.player, MessageKeys.ANCHOR_BREAK_CONFIRM_REQUIRED, any())
+            }
+            coVerify(exactly = 0) { fixture.anchorService.removeAnchor(any()) }
+
+            fixture.leftClickAt(15_000)
+            fixture.breakAt(40_000)
+            testScheduler.runCurrent()
+
+            coVerify(exactly = 1) { fixture.anchorService.removeAnchor(fixture.location) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `a manager's break removes the anchor at once when the confirmation is off`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this, confirm = false)
+
+            val click = fixture.leftClickAt(0)
+            val broken = fixture.breakAt(30_000)
+            testScheduler.runCurrent()
+
+            io.mockk.verify(exactly = 0) { click.isCancelled = true }
+            assertFalse(broken.isCancelled)
+            coVerify(exactly = 1) { fixture.anchorService.removeAnchor(fixture.location) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
+    }
+
+    @Test
+    fun `quitting drops the armed confirmation`() = runTest {
+        mockkObject(SlateAPI)
+        try {
+            val fixture = AnchorBreakFixture(this)
+
+            fixture.leftClickAt(0)
+            fixture.breakAt(1_000)
+            val quit = mockk<PlayerQuitEvent>()
+            every { quit.player } returns fixture.player
+            fixture.listener.onQuit(quit)
+            fixture.leftClickAt(2_000)
+            val afterQuit = fixture.breakAt(3_000)
+            testScheduler.runCurrent()
+
+            assertTrue(afterQuit.isCancelled)
+            coVerify(exactly = 0) { fixture.anchorService.removeAnchor(any()) }
+        } finally {
+            unmockkObject(SlateAPI)
+        }
     }
 
     @Test

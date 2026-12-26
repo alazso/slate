@@ -54,6 +54,8 @@ Add `--physical` to give key items: a buyer who is offline gets them on the next
 | `/sla anchor tp <crate>` | `slate.admin.anchor.tp` | Player-only command; teleports to the first stored anchor for the crate. |
 | `/sla anchor refresh` | `slate.admin.anchor.refresh` | Rebuilds the in-memory anchor cache from storage. |
 
+An anchored block stays in place against explosions, pistons, fire, liquids, buckets, mobs, portals and the other changes of the world, so it keeps its anchor and hologram. A player with `slate.admin.anchor.set` or `slate.admin.anchor.remove` removes an anchor and its hologram by sneaking while breaking its block, in survival or in creative. A left click without sneaking breaks nothing, and opens the preview on a crate whose `left-click` is `open-preview`. The anchor stays when another plugin, such as a claim or region plugin, cancels the break. With `anchors.break-confirmation.enabled: true` in `config.yml`, the first break is refused, and a break of the same block that starts within `anchors.break-confirmation.window-seconds` removes the anchor, however long the block takes to mine. Other players cannot break an anchored block.
+
 ### Probability: Crate Commands
 
 Aggregate access accepted by this namespace:

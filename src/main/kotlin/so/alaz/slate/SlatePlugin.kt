@@ -32,6 +32,7 @@ import so.alaz.slate.integration.IntegrationStatuses
 import so.alaz.slate.key.AuditedKeyService
 import so.alaz.slate.key.KeyRecipeGuard
 import so.alaz.slate.key.KeyServiceImpl
+import so.alaz.slate.listener.AnchorProtectionListener
 import so.alaz.slate.listener.CrateInteractListener
 import so.alaz.slate.listener.DisplayLifecycleListener
 import so.alaz.slate.message.MessageKeys
@@ -320,6 +321,7 @@ class SlatePlugin : JavaPlugin() {
             CrateInteractListener(pluginScope, keyService, openService, anchorService, scheduler) { configManager.current },
             this,
         )
+        server.pluginManager.registerEvents(AnchorProtectionListener(anchorService), this)
         server.pluginManager.registerEvents(
             DisplayLifecycleListener(displayService),
             this,

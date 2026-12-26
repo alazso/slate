@@ -2,14 +2,13 @@ package so.alaz.slate.listener
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Event.Result.DENY
 import org.bukkit.event.Listener
 import org.bukkit.event.block.Action
 import org.bukkit.event.block.BlockBreakEvent
+import org.bukkit.event.block.BlockDamageAbortEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.Location
@@ -43,8 +42,13 @@ class CrateInteractListener(
     private val anchorService: AnchorService,
     private val dispatcher: Dispatcher,
     private val openClicks: OpenClickThrottle = OpenClickThrottle(),
+    private val breakConfirmations: AnchorBreakConfirmations = AnchorBreakConfirmations(),
     private val configProvider: () -> PluginConfig = { PluginConfig() },
 ) : Listener {
+    /**
+     * Refuses the break of an anchored block unless its player can manage anchors and sneaks, and, with the break
+     * confirmation on, the break is confirmed. The anchor of a break that goes through is removed by [onBlockBroken].
+     */
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     fun onBlockBreak(event: BlockBreakEvent) {
         val location = event.block.location
@@ -54,21 +58,41 @@ class CrateInteractListener(
             CommandMessages.chat(event.player, MessageKeys.ANCHOR_BREAK_DENIED, mapOf("crate" to anchoredCrateId))
             return
         }
-
-        val breakConfig = configProvider().anchors
-        if (breakConfig.breakConfirmEnabled && consumeBreakConfirmation(event.player, location).not()) {
+        if (event.player.isSneaking.not()) {
             event.isCancelled = true
-            CommandMessages.chat(
-                event.player,
-                MessageKeys.ANCHOR_BREAK_CONFIRM_REQUIRED,
-                mapOf("crate" to anchoredCrateId, "seconds" to breakConfig.breakConfirmWindowSeconds),
-            )
+            CommandMessages.chat(event.player, MessageKeys.ANCHOR_BREAK_SNEAK_REQUIRED, mapOf("crate" to anchoredCrateId))
             return
         }
 
+        val breakConfig = configProvider().anchors
+        if (breakConfig.breakConfirmEnabled.not()) return
+        val windowMillis = breakConfig.breakConfirmWindowSeconds.coerceAtLeast(1L) * 1000L
+        if (breakConfirmations.confirm(event.player.uniqueId, location, windowMillis)) return
+        event.isCancelled = true
+        CommandMessages.chat(
+            event.player,
+            MessageKeys.ANCHOR_BREAK_CONFIRM_REQUIRED,
+            mapOf("crate" to anchoredCrateId, "seconds" to breakConfig.breakConfirmWindowSeconds),
+        )
+    }
+
+    /**
+     * Removes the anchor and the hologram of an anchored block whose break no plugin cancelled, so a break another
+     * plugin cancels after [onBlockBreak] keeps both.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onBlockBroken(event: BlockBreakEvent) {
+        val location = event.block.location
+        val anchoredCrateId = anchorService.crateIdAtCached(location) ?: return
         launchForPlayer {
             removeAnchorAfterBreak(event.player, location, anchoredCrateId)
         }
+    }
+
+    /** Drops the confirmation of a dig its player stopped before the block broke. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onDigAbort(event: BlockDamageAbortEvent) {
+        breakConfirmations.digStopped(event.player.uniqueId, event.block.location)
     }
 
     @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
@@ -82,7 +106,18 @@ class CrateInteractListener(
             return
         }
 
-        val anchoredCrateId = event.clickedBlock?.location?.let { anchorService.crateIdAtCached(it) }
+        val clickedLocation = event.clickedBlock?.location
+        val anchoredCrateId = clickedLocation?.let { anchorService.crateIdAtCached(it) }
+        if (
+            clickedLocation != null &&
+            anchoredCrateId != null &&
+            event.action == Action.LEFT_CLICK_BLOCK &&
+            startsBreaking(event.player)
+        ) {
+            // Not cancelled, so the server starts the dig whose end fires the BlockBreakEvent onBlockBreak handles.
+            breakConfirmations.digStarted(event.player.uniqueId, clickedLocation)
+            return
+        }
         if (anchoredCrateId != null) {
             event.isCancelled = true
             event.setUseInteractedBlock(DENY)
@@ -174,6 +209,7 @@ class CrateInteractListener(
     @EventHandler(priority = EventPriority.MONITOR)
     fun onQuit(event: PlayerQuitEvent) {
         openClicks.forget(event.player.uniqueId)
+        breakConfirmations.forget(event.player.uniqueId)
     }
 
     /** Launches [block] in the plugin scope. It ends without an error when the player's thread takes no task. */
@@ -248,25 +284,11 @@ class CrateInteractListener(
         player.hasPermission(SlatePermissions.ADMIN_ANCHOR_SET) ||
             player.hasPermission(SlatePermissions.ADMIN_ANCHOR_REMOVE)
 
-    private fun consumeBreakConfirmation(player: Player, location: Location): Boolean {
-        val now = System.currentTimeMillis()
-        breakConfirmations.entries.removeIf { it.value <= now }
-        val key = BreakConfirmKey(
-            playerId = player.uniqueId,
-            world = location.world?.key?.asString().orEmpty(),
-            x = location.blockX,
-            y = location.blockY,
-            z = location.blockZ,
-        )
-        val expiry = breakConfirmations[key]
-        if (expiry != null && expiry > now) {
-            breakConfirmations.remove(key)
-            return true
-        }
-        val windowMillis = configProvider().anchors.breakConfirmWindowSeconds.coerceAtLeast(1L) * 1000L
-        breakConfirmations[key] = now + windowMillis
-        return false
-    }
+    /**
+     * Whether a left click of [player] on an anchored block starts breaking it: [player] sneaks and can manage
+     * anchors. Call on the player's thread.
+     */
+    private fun startsBreaking(player: Player): Boolean = player.isSneaking && canManageAnchors(player)
 
     private suspend fun removeAnchorAfterBreak(player: Player, location: Location, crateId: String) {
         val removed = anchorService.removeAnchor(location)
@@ -281,16 +303,6 @@ class CrateInteractListener(
             CommandMessages.chat(player, MessageKeys.ANCHOR_BREAK_REMOVED, mapOf("crate" to crateId))
         }
     }
-
-    private data class BreakConfirmKey(
-        val playerId: UUID,
-        val world: String,
-        val x: Int,
-        val y: Int,
-        val z: Int,
-    )
-
-    private val breakConfirmations = ConcurrentHashMap<BreakConfirmKey, Long>()
 
     private companion object {
         val ALREADY_OPENING = OpeningResult.Failure(FailureReason.ALREADY_OPENING)

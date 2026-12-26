@@ -47,6 +47,7 @@ object MessageKeys {
     const val ANCHOR_LOOK_AT_ANCHORED = "messages.chat.anchor.look_at_anchored"
     const val ANCHOR_BREAK_DENIED = "messages.chat.anchor.break_denied"
     const val ANCHOR_BREAK_CONFIRM_REQUIRED = "messages.chat.anchor.break_confirm_required"
+    const val ANCHOR_BREAK_SNEAK_REQUIRED = "messages.chat.anchor.break_sneak_required"
     const val ANCHOR_BREAK_REMOVED = "messages.chat.anchor.break_removed"
     const val ANCHOR_UNKNOWN_TARGET = "messages.chat.anchor.unknown_target"
     const val ANCHOR_TP_NOT_FOUND = "messages.chat.anchor.tp_not_found"
