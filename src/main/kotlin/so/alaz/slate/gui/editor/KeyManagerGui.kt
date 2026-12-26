@@ -108,8 +108,13 @@ class KeyManagerGui internal constructor(
             meta.lore(GuiText.lore(MessageKeys.GUI_KEY_MANAGER_PLAYER_LORE))
         }
         return StaticSlot(item) { context ->
-            val raw = EditorPromptSupport.prompt(context, "Enter player name to manage.")
-                ?: return@StaticSlot
+            val raw = EditorPromptSupport.prompt(context, "Enter player name to manage.") { text ->
+                if (CommandHelpers.target(Bukkit.getServer(), text) == null) {
+                    GuiText.component(MessageKeys.KEYS_PLAYER_NOT_FOUND)
+                } else {
+                    null
+                }
+            } ?: return@StaticSlot
             val target = CommandHelpers.target(Bukkit.getServer(), raw.trim())
             if (target == null) {
                 GuiSounds.denied(context.player)
@@ -173,15 +178,11 @@ class KeyManagerGui internal constructor(
         val amount = when (kind) {
             MutationKind.CLEAR -> 0
             else -> {
-                val raw = EditorPromptSupport.prompt(
+                EditorPromptSupport.promptValue(
                     context,
                     "Enter ${kind.label.lowercase()} amount for $crateId.",
-                ) ?: return
-                raw.trim().toIntOrNull()?.takeIf { kind != MutationKind.GIVE || it > 0 } ?: run {
-                    GuiSounds.denied(context.player)
-                    CommandMessages.raw(context.player, "<red>Invalid number.</red>", withPrefix = true)
-                    return
-                }
+                    "Invalid number.",
+                ) { raw -> raw.trim().toIntOrNull()?.takeIf { kind != MutationKind.GIVE || it > 0 } } ?: return
             }
         }
 

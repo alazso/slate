@@ -11,6 +11,7 @@ import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.storage.StorageService
 import so.alaz.slate.util.LogUtil
+import so.alaz.taffy.gui.Prompts
 import so.alaz.taffy.metrics.Metrics
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Scheduler
@@ -21,7 +22,7 @@ internal val SETTLE_WAIT: Duration = Duration.ofSeconds(5)
 
 /**
  * Disables Slate's parts in the order Taffy documents: the PlaceholderAPI expansion, the placeholder cache through
- * [clearPlaceholders], the open menus, the crate displays, the scheduler, the running crate openings, the running
+ * [clearPlaceholders], the asks of [prompts], the open menus, the crate displays, the scheduler, the running crate openings, the running
  * prize claims, the running deliveries of queued physical key gives, the custom item integrations through
  * [closeCustomItems], storage, [scope], then [metrics]. A part that is null was never built, and its step is skipped.
  * Each step runs through [Shutdown.closeQuietly], so a step that throws is logged as a warning with its stack trace and
@@ -38,6 +39,7 @@ internal fun shutDownSlate(
     errors: ErrorReports,
     unregisterPlaceholders: () -> Unit,
     clearPlaceholders: () -> Unit,
+    prompts: Prompts?,
     guiService: GuiService?,
     displayService: DisplayService?,
     scheduler: Scheduler?,
@@ -54,6 +56,7 @@ internal fun shutDownSlate(
 
     step("unregister the PlaceholderAPI expansion", unregisterPlaceholders)
     step("clear the placeholder cache", clearPlaceholders)
+    prompts?.let { step("end the prompts") { it.shutdown() } }
     guiService?.let { step("close the open menus") { it.closeAll() } }
     displayService?.let { step("remove the crate displays") { it.removeAllOwnedDisplaysImmediate() } }
     scheduler?.let { step("close the scheduler") { it.close() } }

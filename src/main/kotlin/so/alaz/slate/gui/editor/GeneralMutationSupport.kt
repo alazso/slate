@@ -3,7 +3,6 @@ package so.alaz.slate.gui.editor
 import kotlin.time.Duration
 import kotlin.time.toJavaDuration
 import kotlin.time.toKotlinDuration
-import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.crate.CrateState
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
@@ -50,13 +49,9 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptRequiredKeys(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter required key count.") ?: return false
-        val parsed = raw.trim().toIntOrNull()?.coerceAtLeast(1)
-        if (parsed == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid number.</red>", withPrefix = true)
-            return false
-        }
+        val parsed = EditorPromptSupport.promptValue(context, "Enter required key count.", "Invalid number.") {
+            it.trim().toIntOrNull()?.coerceAtLeast(1)
+        } ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -69,13 +64,12 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptCooldown(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter cooldown as ${Durations.EXPECTED}.") ?: return false
-        val cooldown = parseCooldown(raw)
-        if (cooldown == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid duration: expected ${Durations.EXPECTED}.</red>", withPrefix = true)
-            return false
-        }
+        val cooldown = EditorPromptSupport.promptValue(
+            context,
+            "Enter cooldown as ${Durations.EXPECTED}.",
+            "Invalid duration: expected ${Durations.EXPECTED}.",
+            parse = ::parseCooldown,
+        ) ?: return false
         val written = formatCooldown(cooldown)
         return EditorMutationSupport.applyMutation(
             context.player,
@@ -89,13 +83,9 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptMaxPulls(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter max pulls (-1 for unlimited).") ?: return false
-        val parsed = raw.trim().toIntOrNull()
-        if (parsed == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid number.</red>", withPrefix = true)
-            return false
-        }
+        val parsed = EditorPromptSupport.promptValue(context, "Enter max pulls (-1 for unlimited).", "Invalid number.") {
+            it.trim().toIntOrNull()
+        } ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,

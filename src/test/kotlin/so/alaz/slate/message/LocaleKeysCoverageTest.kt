@@ -9,6 +9,7 @@ import org.bukkit.configuration.file.YamlConfiguration
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import so.alaz.taffy.gui.Prompts
 
 class LocaleKeysCoverageTest {
     @Test
@@ -19,6 +20,15 @@ class LocaleKeysCoverageTest {
         assertTrue(keys.size > 300, "Found only ${keys.size} message keys under ${LocaleSources.MAIN_SOURCES}")
         val missing = keys.filterNot { bundled.isString(it) }
         assertEquals(emptyList<String>(), missing, "Message keys the code uses that locales/en.yml lacks")
+    }
+
+    @Test
+    fun `every message key Taffy's prompts read is a message of the bundled en yml`() {
+        val bundled = bundledEnglish()
+
+        val missing = Prompts.KEYS.filterNot { bundled.isString(it) }
+
+        assertEquals(emptyList<String>(), missing, "Prompt keys that locales/en.yml lacks")
     }
 
     private fun bundledEnglish(): YamlConfiguration {

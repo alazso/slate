@@ -183,7 +183,7 @@ class EditorConflictTest {
         every { SlateAPI.guiService() } returns guiService
         every { SlateAPI.crateWriter() } returns testCrateWriter(manager, tempDir) { refreshes++ }
         coEvery { guiService.openGui(player, any()) } answers { opened += secondArg<SlateGui>() }
-        coEvery { EditorPromptSupport.prompt(any(), any()) } returns input
+        coEvery { EditorPromptSupport.prompt(any(), any(), any(), any()) } returns input
         every { GuiSounds.success(any()) } returns Unit
         every { GuiSounds.denied(any()) } returns Unit
         return manager

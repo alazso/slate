@@ -224,6 +224,8 @@ class PaperPluginDescriptorTest {
             "MMOItems",
             "HeadDatabase",
             "CrazyCrates",
+            "floodgate",
+            "Geyser-Spigot",
         )
     }
 }

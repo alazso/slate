@@ -68,9 +68,15 @@ import so.alaz.slate.storage.toStorageSettings
 import so.alaz.slate.util.LogUtil
 import so.alaz.slate.util.createPluginScope
 import so.alaz.taffy.config.ConfigLoader
+import so.alaz.taffy.gui.BedrockPlayers
+import so.alaz.taffy.gui.Menus
+import so.alaz.taffy.gui.PromptMode
+import so.alaz.taffy.gui.Prompts
+import so.alaz.taffy.hooks.BedrockProvider
 import so.alaz.taffy.hooks.EconomyProvider
 import so.alaz.taffy.hooks.VaultOptions
 import so.alaz.taffy.hooks.VaultWatch
+import so.alaz.taffy.platform.EntityThread
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.RecentLog
 import so.alaz.taffy.platform.Scheduler
@@ -119,6 +125,10 @@ class SlatePlugin : JavaPlugin() {
     lateinit var displayService: DisplayService
         private set
     lateinit var guiService: GuiService
+        private set
+
+    /** Asks the editor's text and number questions, in a dialog or in chat; null until enable builds them. */
+    internal var prompts: Prompts? = null
         private set
     lateinit var messages: SlateMessages
         private set
@@ -327,6 +337,7 @@ class SlatePlugin : JavaPlugin() {
         }
         guiService = GuiService(this, scheduler, scheduler, pluginScope) { configManager.current }
         guiService.register()
+        prompts = startPrompts()
         server.pluginManager.registerEvents(
             CrateInteractListener(pluginScope, keyService, openService, anchorService, scheduler) { configManager.current },
             this,
@@ -409,6 +420,26 @@ class SlatePlugin : JavaPlugin() {
     }
 
     /**
+     * Builds the prompts the editor asks through, in [PromptMode.DIALOG], over Taffy's menu parts with no menus: the
+     * messages of the locale files, the entity tasks of [scheduler], an [EntityThread] over it and [errorReports].
+     * Bedrock players, found through Floodgate and then Geyser by [BedrockProvider.detect], answer in chat, and so does
+     * every player on a server without a usable Dialog API, which the prompts log one warning about. Call while Slate
+     * is enabled, on the server thread.
+     */
+    private fun startPrompts(): Prompts {
+        val bedrock = BedrockProvider.detect(this, errorReports, true).provider()
+        val parts = Menus.Parts.of(
+            this,
+            messages.textSource(),
+            { player, task -> scheduler.entity(player, task) },
+            EntityThread.on(scheduler, server),
+            errorReports,
+        )
+        val players = if (bedrock == null) BedrockPlayers.NONE else BedrockPlayers(bedrock::bedrock)
+        return Prompts(parts, PromptMode.DIALOG, players) { task, delay -> scheduler.delayedAsync(task, delay) }
+    }
+
+    /**
      * Reads the stored anchors in [pluginScope] and logs the line of [AnchorWorlds.logMissing] for them. A failure is
      * logged and reported.
      */
@@ -441,6 +472,7 @@ class SlatePlugin : JavaPlugin() {
             errors = errorReports,
             unregisterPlaceholders = placeholderHook::unregister,
             clearPlaceholders = { if (this::placeholders.isInitialized) placeholders.clear() },
+            prompts = prompts,
             guiService = if (this::guiService.isInitialized) guiService else null,
             displayService = if (this::displayService.isInitialized) displayService else null,
             scheduler = if (this::scheduler.isInitialized) scheduler else null,

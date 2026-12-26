@@ -161,7 +161,7 @@ class DisallowedCrateIdTest {
         crateManager()
         val player = mockk<Player>(relaxed = true)
         mockkObject(EditorPromptSupport, GuiSounds)
-        coEvery { EditorPromptSupport.prompt(any(), any()) } returns " .gold "
+        coEvery { EditorPromptSupport.prompt(any(), any(), any(), any()) } returns " .gold "
         every { GuiSounds.denied(any()) } returns Unit
 
         CrateManagerGui(backFactory = null).promptCreate(GuiClickContext(player, mockk(relaxed = true), 36, ClickType.LEFT))

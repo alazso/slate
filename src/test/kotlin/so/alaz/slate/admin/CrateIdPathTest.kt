@@ -119,7 +119,7 @@ class CrateIdPathTest {
 
         for (id in listOf("sub/../../../LuckPerms/config", "sub\\..\\..\\..\\LuckPerms\\config")) {
             val before = snapshot()
-            coEvery { EditorPromptSupport.prompt(any(), any()) } returns " $id "
+            coEvery { EditorPromptSupport.prompt(any(), any(), any(), any()) } returns " $id "
 
             gui.promptCreate(GuiClickContext(player, mockk(relaxed = true), 36, ClickType.LEFT))
             gui.promptClone(GuiClickContext(player, mockk(relaxed = true), 10, ClickType.RIGHT), gold)

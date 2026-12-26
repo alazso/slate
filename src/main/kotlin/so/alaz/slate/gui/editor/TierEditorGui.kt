@@ -67,13 +67,12 @@ class TierEditorGui(
                 title = "<green>Create Tier</green>",
                 subtitle = "<gray>Add a new tier id</gray>",
             ) { context ->
-                val rawId = prompt(context, "Enter a new tier id (letters, numbers, _, -).")
-                val tierId = rawId?.let(TierEditorInputParser::parseTierId)
-                if (rawId != null && tierId == null) {
-                    CommandMessages.raw(context.player, "<red>Invalid tier id format.</red>", withPrefix = true)
-                    return@actionTile
-                }
-                if (tierId == null) return@actionTile
+                val tierId = EditorPromptSupport.promptValue(
+                    context,
+                    "Enter a new tier id (letters, numbers, _, -).",
+                    "Invalid tier id format.",
+                    parse = TierEditorInputParser::parseTierId,
+                ) ?: return@actionTile
 
                 val result = draft.createTier(tierId)
                 handleMutationResult(context, result, fallbackTierId = tierId) {
@@ -89,13 +88,12 @@ class TierEditorGui(
                 subtitle = "<gray>${draft.selectedTierId ?: "Select a tier first"}</gray>",
             ) { context ->
                 val selectedTierId = requireSelectedTier(context) ?: return@actionTile
-                val rawId = prompt(context, "Enter new tier id for '$selectedTierId'.")
-                val newTierId = rawId?.let(TierEditorInputParser::parseTierId)
-                if (rawId != null && newTierId == null) {
-                    CommandMessages.raw(context.player, "<red>Invalid tier id format.</red>", withPrefix = true)
-                    return@actionTile
-                }
-                if (newTierId == null) return@actionTile
+                val newTierId = EditorPromptSupport.promptValue(
+                    context,
+                    "Enter new tier id for '$selectedTierId'.",
+                    "Invalid tier id format.",
+                    parse = TierEditorInputParser::parseTierId,
+                ) ?: return@actionTile
 
                 val result = draft.renameSelectedTier(newTierId)
                 handleMutationResult(context, result, fallbackTierId = selectedTierId) {
@@ -117,8 +115,8 @@ class TierEditorGui(
                 values = mapOf("name" to (draft.selectedTier()?.displayName?.let(::OwnerText) ?: "Select a tier first")),
             ) { context ->
                 val tierId = requireSelectedTier(context) ?: return@actionTile
-                val value = prompt(context, "Enter new display name for '$tierId'.")
-                if (value == null) return@actionTile
+                val value = EditorPromptSupport.prompt(context, "Enter new display name for '$tierId'.")
+                    ?: return@actionTile
 
                 val result = draft.setSelectedTierName(TierEditorInputParser.parseDisplayName(value))
                 handleMutationResult(context, result, fallbackTierId = tierId) {
@@ -134,13 +132,12 @@ class TierEditorGui(
                 subtitle = "<gray>${draft.selectedTier()?.weight ?: "Select a tier first"}</gray>",
             ) { context ->
                 val tierId = requireSelectedTier(context) ?: return@actionTile
-                val value = prompt(context, "Enter positive integer weight for '$tierId'.")
-                val weight = value?.let(TierEditorInputParser::parsePositiveWeight)
-                if (value != null && weight == null) {
-                    CommandMessages.raw(context.player, "<red>Invalid weight. Use a positive integer.</red>", withPrefix = true)
-                    return@actionTile
-                }
-                if (weight == null) return@actionTile
+                val weight = EditorPromptSupport.promptValue(
+                    context,
+                    "Enter positive integer weight for '$tierId'.",
+                    "Invalid weight. Use a positive integer.",
+                    parse = TierEditorInputParser::parsePositiveWeight,
+                ) ?: return@actionTile
 
                 val result = draft.setSelectedTierWeight(weight)
                 handleMutationResult(context, result, fallbackTierId = tierId) {
@@ -256,12 +253,6 @@ class TierEditorGui(
         }
         return card
     }
-
-    private suspend fun prompt(context: GuiClickContext, prompt: String): String? =
-        EditorPromptSupport.prompt(
-            context = context,
-            prompt = prompt,
-        )
 
     private fun requireSelectedTier(context: GuiClickContext): String? {
         val tierId = draft.selectedTierId

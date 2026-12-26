@@ -1,9 +1,7 @@
 package so.alaz.slate.gui.editor
 
 import org.bukkit.Sound
-import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.gui.GuiClickContext
-import so.alaz.slate.gui.GuiSounds
 
 /**
  * Mutations for the crate "Animation" tab.
@@ -46,13 +44,9 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptDurationTicks(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter animation duration in ticks.") ?: return false
-        val parsed = raw.trim().toIntOrNull()?.coerceAtLeast(1)
-        if (parsed == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid duration.</red>", withPrefix = true)
-            return false
-        }
+        val parsed = EditorPromptSupport.promptValue(context, "Enter animation duration in ticks.", "Invalid duration.") {
+            it.trim().toIntOrNull()?.coerceAtLeast(1)
+        } ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -65,13 +59,9 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptTickInterval(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter animation tick interval.") ?: return false
-        val parsed = raw.trim().toIntOrNull()?.coerceAtLeast(1)
-        if (parsed == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid tick interval.</red>", withPrefix = true)
-            return false
-        }
+        val parsed = EditorPromptSupport.promptValue(context, "Enter animation tick interval.", "Invalid tick interval.") {
+            it.trim().toIntOrNull()?.coerceAtLeast(1)
+        } ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -84,13 +74,9 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptDecoyCount(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter decoy count.") ?: return false
-        val parsed = raw.trim().toIntOrNull()?.coerceAtLeast(0)
-        if (parsed == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid decoy count.</red>", withPrefix = true)
-            return false
-        }
+        val parsed = EditorPromptSupport.promptValue(context, "Enter decoy count.", "Invalid decoy count.") {
+            it.trim().toIntOrNull()?.coerceAtLeast(0)
+        } ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -103,13 +89,9 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptSpinSpeed(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter spin speed multiplier (e.g. 1.0, 2.5).") ?: return false
-        val parsed = raw.trim().toDoubleOrNull()?.coerceAtLeast(0.1)
-        if (parsed == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid number.</red>", withPrefix = true)
-            return false
-        }
+        val parsed = EditorPromptSupport.promptValue(context, "Enter spin speed multiplier (e.g. 1.0, 2.5).", "Invalid number.") {
+            it.trim().toDoubleOrNull()?.coerceAtLeast(0.1)
+        } ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -122,16 +104,10 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptSound(context: GuiClickContext, crateId: String, which: SoundField): Boolean {
-        val raw = EditorPromptSupport.prompt(
-            context,
-            "Enter sound name (e.g. UI_BUTTON_CLICK, blank to clear).",
-        ) ?: return false
+        val raw = EditorPromptSupport.prompt(context, "Enter sound name (e.g. UI_BUTTON_CLICK, blank to clear).") { text ->
+            if (isSound(text)) null else EditorPromptSupport.reason("Unknown sound: {sound}.", mapOf("sound" to text))
+        } ?: return false
         val trimmed = raw.trim()
-        if (trimmed.isNotEmpty() && runCatching { Sound.valueOf(trimmed) }.isFailure) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Unknown sound: {sound}.</red>", mapOf("sound" to trimmed), withPrefix = true)
-            return false
-        }
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -143,6 +119,9 @@ internal object AnimationMutationSupport {
             EditorMutationSupport.MutationDecision.Apply
         }
     }
+
+    /** Whether [text] is blank, which clears the sound, or names a [Sound] constant. */
+    private fun isSound(text: String): Boolean = text.isBlank() || runCatching { Sound.valueOf(text.trim()) }.isSuccess
 
     enum class SoundField { TICK, REVEAL }
 }

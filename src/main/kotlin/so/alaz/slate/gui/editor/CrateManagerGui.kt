@@ -1,5 +1,6 @@
 package so.alaz.slate.gui.editor
 
+import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
@@ -110,15 +111,9 @@ open class CrateManagerGui(
     private suspend fun handleCrateClick(context: GuiClickContext, crate: CrateDefinition) {
         when (context.clickType) {
             ClickType.SHIFT_RIGHT -> {
-                val input = EditorPromptSupport.prompt(
-                    context,
-                    "Type the crate id '${crate.id}' to confirm deletion, or 'cancel'.",
-                ) ?: return
-                if (input != crate.id) {
-                    GuiSounds.denied(context.player)
-                    CommandMessages.raw(context.player, "<red>Confirmation did not match crate id.</red>", withPrefix = true)
-                    return
-                }
+                EditorPromptSupport.prompt(context, "Type the crate id '${crate.id}' to confirm deletion.") { input ->
+                    if (input == crate.id) null else EditorPromptSupport.reason("Confirmation did not match crate id.")
+                } ?: return
                 handleResult(context, CrateAdminOperations.delete(crate.id), "Delete")
             }
             ClickType.RIGHT -> promptClone(context, crate)
@@ -134,6 +129,7 @@ open class CrateManagerGui(
         val newId = EditorPromptSupport.prompt(
             context,
             "Enter a new crate id to clone '${crate.id}' into.",
+            refusal = ::crateIdRefusal,
         ) ?: return
         handleResult(context, CrateAdminOperations.clone(crate.id, newId.trim()), "Clone")
     }
@@ -153,8 +149,22 @@ open class CrateManagerGui(
             context,
             "Enter the id for the new crate: 1 to ${ProbabilityCommandSupport.MAX_CRATE_ID_LENGTH} letters, digits, _, -, . or +, " +
                 "starting with a letter or a digit.",
+            refusal = ::crateIdRefusal,
         ) ?: return
         handleResult(context, CrateAdminOperations.createDefault(raw.trim()), "Create")
+    }
+
+    /**
+     * Null for an answer whose id, without surrounding whitespace, [ProbabilityCommandSupport.isAllowedCrateId] allows
+     * as a crate id, and otherwise `messages.chat.crate.invalid_id`, which names the rules.
+     */
+    private fun crateIdRefusal(answer: String): Component? {
+        val id = answer.trim()
+        if (ProbabilityCommandSupport.isAllowedCrateId(id)) return null
+        return GuiText.component(
+            MessageKeys.CRATE_INVALID_ID,
+            mapOf("crate" to id, "max" to ProbabilityCommandSupport.MAX_CRATE_ID_LENGTH),
+        )
     }
 
     private fun validateTile(): StaticSlot {

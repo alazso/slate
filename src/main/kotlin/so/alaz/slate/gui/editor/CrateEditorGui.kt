@@ -288,13 +288,9 @@ class CrateEditorGui(
 
     private fun renderBottomBar(crate: CrateDefinition) {
         slot(45, fieldTile(Material.HOPPER, "Simulate", "Click to roll N times") { ctx ->
-            val raw = EditorPromptSupport.prompt(ctx, "How many rolls to simulate?") ?: return@fieldTile false
-            val rolls = raw.trim().toIntOrNull()?.coerceIn(1, 100_000)
-            if (rolls == null) {
-                GuiSounds.denied(ctx.player)
-                CommandMessages.raw(ctx.player, "<red>Invalid roll count.</red>", withPrefix = true)
-                return@fieldTile false
-            }
+            val rolls = EditorPromptSupport.promptValue(ctx, "How many rolls to simulate?", "Invalid roll count.") {
+                it.trim().toIntOrNull()?.coerceIn(1, 100_000)
+            } ?: return@fieldTile false
             val dispatcher = SlateAPI.scheduler() ?: return@fieldTile false
             if (!EditorCommands.perform(dispatcher, ctx.player, EditorCommands.simulate(crate.id, rolls))) {
                 return@fieldTile false

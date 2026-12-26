@@ -143,24 +143,21 @@ class RewardEditorGui(
     }
 
     private suspend fun promptWeight(context: GuiClickContext) {
-        val raw = EditorPromptSupport.prompt(context, "Enter positive integer weight.") ?: return
-        val parsed = raw.trim().toIntOrNull()
-        if (parsed == null || parsed <= 0) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Weight must be a positive integer.</red>", withPrefix = true)
-            return
-        }
+        val parsed = EditorPromptSupport.promptValue(
+            context,
+            "Enter positive integer weight.",
+            "Weight must be a positive integer.",
+        ) { raw -> raw.trim().toIntOrNull()?.takeIf { it > 0 } } ?: return
         applyMutation(context, draft.setSelectedWeight(parsed))
     }
 
     private suspend fun promptChance(context: GuiClickContext) {
-        val raw = EditorPromptSupport.prompt(context, "Enter chance % (0.000001-100).") ?: return
-        val parsed = raw.trim().toDoubleOrNull()
-        if (parsed == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid chance value.</red>", withPrefix = true)
-            return
-        }
+        val parsed = EditorPromptSupport.promptValue(
+            context,
+            "Enter chance % (0.000001-100).",
+            "Invalid chance value.",
+            check = { if (it > 0.0 && it <= 100.0) null else "Chance must be between 0 and 100." },
+        ) { it.trim().toDoubleOrNull() } ?: return
         applyMutation(context, draft.setSelectedChance(parsed))
     }
 

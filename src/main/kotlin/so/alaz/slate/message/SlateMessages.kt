@@ -14,6 +14,7 @@ import org.bukkit.OfflinePlayer
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import so.alaz.slate.config.PluginConfig
+import so.alaz.taffy.gui.TextSource
 import so.alaz.taffy.platform.Messages
 import so.alaz.taffy.platform.Text
 
@@ -217,6 +218,25 @@ class SlateMessages private constructor(
      */
     fun addMissingKeys(): List<String> = messages.addMissingKeys()
 
+    /**
+     * The messages of the locale files as Taffy's prompts read them, from the messages in effect at each call, so a
+     * [reload] applies to them. A message is rendered without PlaceholderAPI, with `broadcast-prefix`, rendered for no
+     * viewer, supplied as `{prefix}`, so it carries the prefix only where its template writes `{prefix}`.
+     */
+    fun textSource(): TextSource = object : TextSource {
+        override fun render(locale: Locale, key: String, vararg placeholders: TagResolver): Component =
+            messages.render(locale, key, *withPrefix(placeholders))
+
+        override fun has(locale: Locale, key: String): Boolean = messages.has(locale, key)
+
+        override fun lines(locale: Locale, key: String, vararg placeholders: TagResolver): List<Component> =
+            messages.lines(locale, key, *withPrefix(placeholders))
+    }
+
+    /** [values] after `broadcast-prefix`, rendered for no viewer under the name `prefix`. */
+    private fun withPrefix(values: Array<out TagResolver>): Array<TagResolver> =
+        arrayOf(Placeholder.component(PREFIX, text.renderGlobal(config().broadcastPrefix)), *values)
+
     private fun ownerOnlyText(): Text = if (config().formatPlaceholderOutput) formattedText else text
 
     private fun sendGlobal(sender: CommandSender, prefix: String, template: String, values: Map<String, Any?>) {
@@ -233,6 +253,9 @@ class SlateMessages private constructor(
     companion object {
         /** The folder in the data folder that holds the locale files. */
         const val FOLDER = "locales"
+
+        /** The name [textSource] supplies `broadcast-prefix` under. */
+        private const val PREFIX = "prefix"
 
         /**
          * Loads the locale files of [dataFolder]`/locales`, writing the bundled `en.yml` there when it is absent, with

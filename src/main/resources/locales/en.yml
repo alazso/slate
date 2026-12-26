@@ -761,3 +761,16 @@ messages:
 
     animation:
       title: "<gold>Opening...</gold>"
+
+# The prompts that ask for text, in a dialog or in chat, read the messages under gui. Each is sent as it is written:
+# {prefix} puts broadcast-prefix where it stands.
+gui:
+  error: "{prefix}<red>Something went wrong with that answer. Please try again.</red>"
+  prompt:
+    question: "{prefix}<yellow>{question}</yellow>"
+    hint: "<gray>Type your answer in chat, or type <white>{word}</white> to cancel.</gray>"
+    cancel-button: "<red>[Cancel]</red>"
+    cancel-word: "cancel"
+    cancelled: "{prefix}<gray>Input cancelled.</gray>"
+    timed-out: "{prefix}<gray>Input timed out.</gray>"
+    refused: "<red>{reason}</red>"

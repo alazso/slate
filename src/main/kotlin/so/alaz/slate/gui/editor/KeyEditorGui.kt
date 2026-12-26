@@ -23,29 +23,28 @@ class KeyEditorGui(
         slot(4, StaticSlot(buildStateCard()))
 
         slot(19, EditorTileFactory.actionTile(Material.NAME_TAG, "<yellow>Edit Name</yellow>", "<gray><name></gray>", mapOf("name" to OwnerText(draft.name))) {
-            val value = prompt(context = it, prompt = "Enter key name (MiniMessage). Type 'cancel' to abort.")
+            val value = EditorPromptSupport.prompt(it, "Enter key name (MiniMessage).")
             if (value != null) {
                 draft.name = value
                 dirty = true
             }
         })
         slot(20, EditorTileFactory.actionTile(Material.BOOK, "<yellow>Edit Lore</yellow>", "<gray>Use | to split lines</gray>") {
-            val value = prompt(context = it, prompt = "Enter key lore lines separated by |. Empty clears lore.")
+            val value = EditorPromptSupport.prompt(it, "Enter key lore lines separated by |. Empty clears lore.")
             if (value != null) {
                 draft.lore = KeyEditorInputParser.parseLore(value)
                 dirty = true
             }
         })
         slot(21, EditorTileFactory.actionTile(Material.IRON_INGOT, "<yellow>Edit Material</yellow>", "<gray>${draft.material.name}</gray>") {
-            val value = prompt(context = it, prompt = "Enter material (example: TRIPWIRE_HOOK).")
-            if (value != null) {
-                val material = KeyEditorInputParser.parseMaterial(value)
-                if (material == null) {
-                    CommandMessages.raw(it.player, "<red>Invalid material: {value}</red>", mapOf("value" to value), withPrefix = true)
-                } else {
-                    draft.material = material
-                    dirty = true
-                }
+            val value = EditorPromptSupport.prompt(it, "Enter material (example: TRIPWIRE_HOOK).") { text ->
+                if (KeyEditorInputParser.parseMaterial(text) != null) null
+                else EditorPromptSupport.reason("Invalid material: {value}", mapOf("value" to text))
+            }
+            val material = value?.let(KeyEditorInputParser::parseMaterial)
+            if (material != null) {
+                draft.material = material
+                dirty = true
             }
         })
         slot(22, EditorTileFactory.actionTile(Material.GLOWSTONE_DUST, "<yellow>Toggle Glowing</yellow>", "<gray>${draft.glowing}</gray>") {
@@ -64,26 +63,26 @@ class KeyEditorGui(
         }
         slot(23, providerTile)
         slot(24, EditorTileFactory.actionTile(Material.PAPER, "<yellow>Edit Provider Item Id</yellow>", "<gray>${draft.providerItemId ?: "none"}</gray>") {
-            val value = prompt(context = it, prompt = "Enter provider item id (blank clears).")
+            val value = EditorPromptSupport.prompt(it, "Enter provider item id (blank clears).")
             if (value != null) {
                 draft.providerItemId = value.ifBlank { null }
                 dirty = true
             }
         })
         slot(25, EditorTileFactory.actionTile(Material.REPEATER, "<yellow>Edit Custom Model Data</yellow>", "<gray>${draft.customModelData.ifEmpty { listOf("none") }.joinToString(", ")}</gray>") {
-            val value = prompt(context = it, prompt = "Enter custom model data floats separated by comma (blank clears).")
-            if (value != null) {
-                val parsed = KeyEditorInputParser.parseCustomModelData(value)
-                if (parsed == null) {
-                    CommandMessages.raw(it.player, "<red>Invalid model data. Use numeric values only.</red>", withPrefix = true)
-                } else {
-                    draft.customModelData = parsed
-                    dirty = true
-                }
+            val parsed = EditorPromptSupport.promptValue(
+                it,
+                "Enter custom model data floats separated by comma (blank clears).",
+                "Invalid model data. Use numeric values only.",
+                parse = KeyEditorInputParser::parseCustomModelData,
+            )
+            if (parsed != null) {
+                draft.customModelData = parsed
+                dirty = true
             }
         })
         slot(28, EditorTileFactory.actionTile(Material.ITEM_FRAME, "<yellow>Edit Custom Item Model</yellow>", "<gray>${draft.customItemId ?: "none"}</gray>") {
-            val value = prompt(context = it, prompt = "Enter custom item model key (blank clears).")
+            val value = EditorPromptSupport.prompt(it, "Enter custom item model key (blank clears).")
             if (value != null) {
                 draft.customItemId = value.ifBlank { null }
                 dirty = true
@@ -132,13 +131,6 @@ class KeyEditorGui(
             )
         }
         return card
-    }
-
-    private suspend fun prompt(context: GuiClickContext, prompt: String): String? {
-        return EditorPromptSupport.prompt(
-            context = context,
-            prompt = prompt,
-        )
     }
 
     private suspend fun saveDraft(context: GuiClickContext) {
