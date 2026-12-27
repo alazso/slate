@@ -250,6 +250,56 @@ class CrateEditorFieldsTest {
     }
 
     @Test
+    fun `the general, cost, animation and eligibility prompts start from the current value`() = runTest {
+        editor(extra = "requirements:\n  permissions:\n    open:\n      - vip\n      - staff\n  regions:\n    deny:\n      - spawn\n")
+        set("12.50") { CostMutationSupport.promptAddCurrency(it, ID) }
+        val before = crate()
+        initials.clear()
+
+        set("Alpha") { GeneralMutationSupport.promptName(it, ID) }
+        set("1") { GeneralMutationSupport.promptRequiredKeys(it, ID) }
+        set("0s") { GeneralMutationSupport.promptCooldown(it, ID) }
+        set("-1") { GeneralMutationSupport.promptMaxPulls(it, ID) }
+        set("world") { GeneralMutationSupport.promptAllowedWorlds(it, ID) }
+        set("7.25") { CostMutationSupport.promptEditAmount(it, ID, 0) }
+        set("120") { AnimationMutationSupport.promptDurationTicks(it, ID) }
+        set("vip, staff") {
+            EligibilityMutationSupport.promptSetPermissions(it, ID, EligibilityMutationSupport.PermissionScope.OPEN)
+        }
+        set("spawn") { EligibilityMutationSupport.promptSetRegions(it, ID, EligibilityMutationSupport.RegionScope.DENY) }
+
+        val duration = requireNotNull(before.animation).durationTicks.toString()
+        assertEquals(
+            listOf("Alpha", "1", GeneralMutationSupport.formatCooldown(before.cooldown), "-1", "world", "12.5", duration),
+            initials.take(7),
+        )
+        assertEquals(setOf("vip", "staff"), initials[7].split(", ").toSet())
+        assertEquals("spawn", initials[8])
+    }
+
+    @Test
+    fun `the allowed worlds start from the worlds the crate file names, without the aliases the crate reads`() {
+        editor(extra = "")
+        val read = manager.byId(ID)?.allowedWorlds.orEmpty()
+        assertTrue("minecraft:overworld" in read, read.toString())
+
+        assertEquals(listOf("world"), GeneralMutationSupport.declaredWorlds(read))
+        assertEquals(
+            listOf("world_nether", "lobby", "custom:dim"),
+            GeneralMutationSupport.declaredWorlds(
+                setOf(
+                    "world_nether",
+                    "minecraft:world_nether",
+                    "minecraft:the_nether",
+                    "lobby",
+                    "minecraft:lobby",
+                    "custom:dim",
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `the new animation prompts refuse a value the crate does not take and write nothing`() = runTest {
         editor()
         val before = crateFile.readText()
@@ -343,9 +393,9 @@ class CrateEditorFieldsTest {
         every { SlateAPI.crateManager() } returns manager
         every { SlateAPI.messages() } returns messages
         mockCrateWrites(manager, tempDir)
-        coEvery { EditorPromptSupport.prompt(any(), any(), any(), any()) } answers {
-            initials += arg<String>(2)
-            val reason = arg<(String) -> Component?>(3)(answer)
+        coEvery { EditorPromptSupport.prompt(any(), any(), any(), any(), any()) } answers {
+            initials += arg<String>(3)
+            val reason = arg<(String) -> Component?>(4)(answer)
             if (reason == null) {
                 answer.trim()
             } else {

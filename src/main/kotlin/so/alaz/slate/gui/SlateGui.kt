@@ -26,18 +26,27 @@ abstract class SlateGui(
     protected val size: Int get() = rows * 9
     private val slotMap: Array<GuiSlot?> = arrayOfNulls(size)
 
-    suspend fun open(player: Player, dispatcher: Dispatcher): GuiSession {
+    suspend fun open(player: Player, dispatcher: Dispatcher): GuiSession = checkNotNull(open(player, dispatcher) { true })
+
+    /**
+     * Opens this menu for [player] as [open] does when [opens], asked on the region thread owning the player right
+     * before the inventory is created, takes the player, and otherwise creates and opens no inventory and gives null.
+     * Clears the slot map before [onBeforeOpen], so a menu opened again shows only the slots its state sets now.
+     */
+    internal suspend fun open(player: Player, dispatcher: Dispatcher, opens: (Player) -> Boolean): GuiSession? {
+        clearSlots()
         onBeforeOpen(player)
         val holder = GuiInventoryHolder()
         val titleComponent = GuiText.forViewer(player) { viewer -> title.render(viewer) }
         val renderedItems = renderSlots(player)
         val inventory = dispatcher.runForPlayer(player) {
+            if (!opens(player)) return@runForPlayer null
             val inventory = Bukkit.createInventory(holder, size, titleComponent)
             holder.inventoryRef = inventory
             place(inventory, renderedItems)
             player.openInventory(inventory)
             inventory
-        }
+        } ?: return null
         val session = GuiSession(playerId = player.uniqueId, gui = this, inventory = inventory)
         onAfterOpen(player, session)
         return session

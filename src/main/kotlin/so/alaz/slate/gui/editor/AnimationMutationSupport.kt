@@ -3,6 +3,7 @@ package so.alaz.slate.gui.editor
 import org.bukkit.Sound
 import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.gui.GuiClickContext
+import so.alaz.slate.message.MessageKeys
 
 /**
  * Mutations for the crate "Animation" tab.
@@ -48,7 +49,12 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptDurationTicks(context: GuiClickContext, crateId: String): Boolean {
-        val parsed = EditorPromptSupport.promptValue(context, "Enter animation duration in ticks.", "Invalid duration.") {
+        val parsed = EditorPromptSupport.promptValue(
+            context,
+            "messages.gui.ask.animation.duration",
+            "messages.gui.ask.animation.duration_invalid",
+            initial = current(crateId).durationTicks.toString(),
+        ) {
             it.trim().toIntOrNull()?.coerceAtLeast(1)
         } ?: return false
         return EditorMutationSupport.applyMutation(
@@ -63,7 +69,12 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptTickInterval(context: GuiClickContext, crateId: String): Boolean {
-        val parsed = EditorPromptSupport.promptValue(context, "Enter animation tick interval.", "Invalid tick interval.") {
+        val parsed = EditorPromptSupport.promptValue(
+            context,
+            "messages.gui.ask.animation.tick_interval",
+            "messages.gui.ask.animation.tick_interval_invalid",
+            initial = current(crateId).tickInterval.toString(),
+        ) {
             it.trim().toIntOrNull()?.coerceAtLeast(1)
         } ?: return false
         return EditorMutationSupport.applyMutation(
@@ -78,7 +89,12 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptDecoyCount(context: GuiClickContext, crateId: String): Boolean {
-        val parsed = EditorPromptSupport.promptValue(context, "Enter decoy count.", "Invalid decoy count.") {
+        val parsed = EditorPromptSupport.promptValue(
+            context,
+            "messages.gui.ask.animation.decoys",
+            "messages.gui.ask.animation.decoys_invalid",
+            initial = current(crateId).decoyCount.toString(),
+        ) {
             it.trim().toIntOrNull()?.coerceAtLeast(0)
         } ?: return false
         return EditorMutationSupport.applyMutation(
@@ -93,7 +109,12 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptSpinSpeed(context: GuiClickContext, crateId: String): Boolean {
-        val parsed = EditorPromptSupport.promptValue(context, "Enter spin speed multiplier (e.g. 1.0, 2.5).", "Invalid number.") {
+        val parsed = EditorPromptSupport.promptValue(
+            context,
+            "messages.gui.ask.animation.spin_speed",
+            MessageKeys.GUI_ASK_NUMBER_INVALID,
+            initial = current(crateId).spinSpeedMultiplier.toString(),
+        ) {
             it.trim().toDoubleOrNull()?.coerceAtLeast(0.1)
         } ?: return false
         return EditorMutationSupport.applyMutation(
@@ -108,8 +129,17 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptSound(context: GuiClickContext, crateId: String, which: SoundField): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter sound name (e.g. UI_BUTTON_CLICK, blank to clear).") { text ->
-            if (isSound(text)) null else EditorPromptSupport.reason("Unknown sound: {sound}.", mapOf("sound" to text))
+        val animation = current(crateId)
+        val raw = EditorPromptSupport.prompt(
+            context,
+            which.soundKey,
+            initial = (if (which == SoundField.TICK) animation.soundTick else animation.soundReveal).orEmpty(),
+        ) { text ->
+            if (isSound(text)) {
+                null
+            } else {
+                EditorPromptSupport.reason("messages.gui.ask.animation.sound_invalid", mapOf("sound" to text))
+            }
         } ?: return false
         val trimmed = raw.trim()
         return EditorMutationSupport.applyMutation(
@@ -125,12 +155,11 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptRevealTail(context: GuiClickContext, crateId: String): Boolean {
-        val current = EditorCrateAccess.findCrate(crateId)?.animation ?: CrateAnimationConfig()
         val parsed = EditorPromptSupport.promptValue(
             context,
-            "Enter the reveal tail in ticks, 1 or more.",
-            "Enter a whole number of ticks, 1 or more.",
-            initial = current.revealTailTicks.toString(),
+            "messages.gui.ask.animation.reveal_tail",
+            "messages.gui.ask.animation.reveal_tail_invalid",
+            initial = current(crateId).revealTailTicks.toString(),
         ) {
             it.trim().toIntOrNull()?.takeIf { ticks -> ticks >= 1 }
         } ?: return false
@@ -146,15 +175,15 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptSkipPermission(context: GuiClickContext, crateId: String): Boolean {
-        val current = EditorCrateAccess.findCrate(crateId)?.animation ?: CrateAnimationConfig()
         val raw = EditorPromptSupport.prompt(
             context,
-            "Enter the permission that lets a player skip the animation.",
-            current.skipPermission,
+            "messages.gui.ask.animation.skip_permission",
+            initial = current(crateId).skipPermission,
         ) { text ->
             when {
-                text.isBlank() -> EditorPromptSupport.reason("Enter a permission node, such as slate.animation.skip.")
-                text.trim().any(Char::isWhitespace) -> EditorPromptSupport.reason("A permission node has no spaces.")
+                text.isBlank() -> EditorPromptSupport.reason("messages.gui.ask.animation.skip_permission_blank")
+                text.trim().any(Char::isWhitespace) ->
+                    EditorPromptSupport.reason("messages.gui.ask.animation.skip_permission_space")
                 else -> null
             }
         } ?: return false
@@ -171,12 +200,12 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptVolume(context: GuiClickContext, crateId: String, which: SoundField): Boolean {
-        val current = EditorCrateAccess.findCrate(crateId)?.animation ?: CrateAnimationConfig()
+        val current = current(crateId)
         val shown = if (which == SoundField.TICK) current.soundTickVolume else current.soundRevealVolume
         val parsed = EditorPromptSupport.promptValue(
             context,
-            "Enter the ${which.label} sound volume, 0 or more, such as 1.0.",
-            "Enter a volume of 0 or more, such as 1.0.",
+            which.volumeKey,
+            "messages.gui.ask.animation.volume_invalid",
             initial = shown.toString(),
         ) {
             parseNumber(it)?.takeIf { volume -> volume >= 0.0 }
@@ -193,12 +222,13 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptPitch(context: GuiClickContext, crateId: String, which: SoundField): Boolean {
-        val current = EditorCrateAccess.findCrate(crateId)?.animation ?: CrateAnimationConfig()
+        val current = current(crateId)
         val shown = if (which == SoundField.TICK) current.soundTickPitch else current.soundRevealPitch
         val parsed = EditorPromptSupport.promptValue(
             context,
-            "Enter the ${which.label} sound pitch, from $MIN_PITCH to $MAX_PITCH.",
-            "Enter a pitch from $MIN_PITCH to $MAX_PITCH, such as 1.0.",
+            which.pitchKey,
+            "messages.gui.ask.animation.pitch_invalid",
+            mapOf("min" to MIN_PITCH, "max" to MAX_PITCH),
             initial = shown.toString(),
         ) {
             parseNumber(it)?.takeIf { pitch -> pitch in MIN_PITCH..MAX_PITCH }
@@ -215,12 +245,12 @@ internal object AnimationMutationSupport {
     }
 
     suspend fun promptPitchRise(context: GuiClickContext, crateId: String): Boolean {
-        val current = EditorCrateAccess.findCrate(crateId)?.animation ?: CrateAnimationConfig()
         val parsed = EditorPromptSupport.promptValue(
             context,
-            "Enter the pitch the tick sound rises by over the slowdown, from -$PITCH_SPAN to $PITCH_SPAN.",
-            "Enter a pitch rise from -$PITCH_SPAN to $PITCH_SPAN, such as 0.5, or 0 to keep one pitch.",
-            initial = current.soundTickPitchRise.toString(),
+            "messages.gui.ask.animation.pitch_rise",
+            "messages.gui.ask.animation.pitch_rise_invalid",
+            mapOf("span" to PITCH_SPAN),
+            initial = current(crateId).soundTickPitchRise.toString(),
         ) {
             parseNumber(it)?.takeIf { rise -> rise in -PITCH_SPAN..PITCH_SPAN }
         } ?: return false
@@ -235,6 +265,10 @@ internal object AnimationMutationSupport {
         }
     }
 
+    /** The animation of the crate [crateId] in effect, or the default animation when it has none. */
+    private fun current(crateId: String): CrateAnimationConfig =
+        EditorCrateAccess.findCrate(crateId)?.animation ?: CrateAnimationConfig()
+
     /** The finite number [text] holds, or null. */
     private fun parseNumber(text: String): Double? = text.trim().toDoubleOrNull()?.takeIf(Double::isFinite)
 
@@ -247,8 +281,19 @@ internal object AnimationMutationSupport {
     /** Whether [text] is blank, which clears the sound, or names a [Sound] constant. */
     private fun isSound(text: String): Boolean = text.isBlank() || runCatching { Sound.valueOf(text.trim()) }.isSuccess
 
-    enum class SoundField(val label: String) {
-        TICK("tick"),
-        REVEAL("reveal"),
+    /** One of the two sounds of an animation, with [label] naming it and the keys of the questions about it. */
+    enum class SoundField(val label: String, val soundKey: String, val volumeKey: String, val pitchKey: String) {
+        TICK(
+            "tick",
+            "messages.gui.ask.animation.sound_tick",
+            "messages.gui.ask.animation.tick_volume",
+            "messages.gui.ask.animation.tick_pitch",
+        ),
+        REVEAL(
+            "reveal",
+            "messages.gui.ask.animation.sound_reveal",
+            "messages.gui.ask.animation.reveal_volume",
+            "messages.gui.ask.animation.reveal_pitch",
+        ),
     }
 }

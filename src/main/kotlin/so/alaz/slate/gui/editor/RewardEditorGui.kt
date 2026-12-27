@@ -133,20 +133,29 @@ class RewardEditorGui(
     }
 
     private suspend fun promptName(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter reward display name.") ?: return
+        val value = EditorPromptSupport.prompt(
+            context,
+            "messages.gui.ask.reward.name",
+            initial = draft.selectedReward()?.name.orEmpty(),
+        ) ?: return
         applyMutation(context, draft.setSelectedName(value))
     }
 
     private suspend fun promptTier(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter tier id (blank to clear).") ?: return
+        val value = EditorPromptSupport.prompt(
+            context,
+            "messages.gui.ask.reward.tier",
+            initial = draft.selectedReward()?.tier.orEmpty(),
+        ) ?: return
         applyMutation(context, draft.setSelectedTier(value.trim()))
     }
 
     private suspend fun promptWeight(context: GuiClickContext) {
         val parsed = EditorPromptSupport.promptValue(
             context,
-            "Enter positive integer weight.",
-            "Weight must be a positive integer.",
+            "messages.gui.ask.reward.weight",
+            "messages.gui.ask.reward.weight_invalid",
+            initial = draft.selectedReward()?.weight?.toString().orEmpty(),
         ) { raw -> raw.trim().toIntOrNull()?.takeIf { it > 0 } } ?: return
         applyMutation(context, draft.setSelectedWeight(parsed))
     }
@@ -154,9 +163,10 @@ class RewardEditorGui(
     private suspend fun promptChance(context: GuiClickContext) {
         val parsed = EditorPromptSupport.promptValue(
             context,
-            "Enter chance % (0.000001-100).",
-            "Invalid chance value.",
-            check = { if (it > 0.0 && it <= 100.0) null else "Chance must be between 0 and 100." },
+            "messages.gui.ask.reward.chance",
+            "messages.gui.ask.reward.chance_invalid",
+            initial = draft.selectedReward()?.chance?.toString().orEmpty(),
+            check = { if (it > 0.0 && it <= 100.0) null else "messages.gui.ask.reward.chance_range" },
         ) { it.trim().toDoubleOrNull() } ?: return
         applyMutation(context, draft.setSelectedChance(parsed))
     }
@@ -197,26 +207,32 @@ class RewardEditorGui(
     }
 
     private suspend fun addCommand(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter command (no leading slash).") ?: return
+        val value = EditorPromptSupport.prompt(context, "messages.gui.ask.reward.add_command") ?: return
         val existing = draft.selectedReward()?.commands ?: emptyList()
         applyMutation(context, draft.setSelectedCommands(existing + value.trim()))
     }
 
     private suspend fun addMessage(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter message line.") ?: return
+        val value = EditorPromptSupport.prompt(context, "messages.gui.ask.reward.add_message") ?: return
         val existing = draft.selectedReward()?.messages ?: emptyList()
         applyMutation(context, draft.setSelectedMessages(existing + value))
     }
 
     private suspend fun editCommand(context: GuiClickContext, index: Int) {
-        val prompt = GuiText.template(MessageKeys.GUI_REWARD_EDITOR_EDIT_COMMAND_PROMPT)
-        val value = EditorPromptSupport.prompt(context, prompt) ?: return
+        val value = EditorPromptSupport.prompt(
+            context,
+            MessageKeys.GUI_REWARD_EDITOR_EDIT_COMMAND_PROMPT,
+            initial = draft.selectedReward()?.commands?.getOrNull(index).orEmpty(),
+        ) ?: return
         applyMutation(context, draft.setSelectedCommandAt(index, value.trim()))
     }
 
     private suspend fun editMessage(context: GuiClickContext, index: Int) {
-        val prompt = GuiText.template(MessageKeys.GUI_REWARD_EDITOR_EDIT_MESSAGE_PROMPT)
-        val value = EditorPromptSupport.prompt(context, prompt) ?: return
+        val value = EditorPromptSupport.prompt(
+            context,
+            MessageKeys.GUI_REWARD_EDITOR_EDIT_MESSAGE_PROMPT,
+            initial = draft.selectedReward()?.messages?.getOrNull(index).orEmpty(),
+        ) ?: return
         applyMutation(context, draft.setSelectedMessageAt(index, value))
     }
 
@@ -269,7 +285,7 @@ class RewardEditorGui(
     }
 
     private suspend fun addRewardTile(): StaticSlot = actionTile(Material.LIME_DYE, "Add Reward", "messages.gui.reward_editor.add_reward_lore") { context ->
-        val rewardId = EditorPromptSupport.prompt(context, "Enter new reward id.") ?: return@actionTile
+        val rewardId = EditorPromptSupport.prompt(context, "messages.gui.ask.reward.id") ?: return@actionTile
         applyMutation(context, draft.createReward(rewardId.trim()))
     }
 

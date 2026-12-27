@@ -76,20 +76,24 @@ object GuiText {
 class GuiTitle private constructor(
     private val key: String?,
     private val template: String?,
-    private val values: Map<String, Any?>,
+    private val values: () -> Map<String, Any?>,
 ) {
     /** Renders the title for [viewer], or for no viewer when [viewer] is null. Belongs on the thread that owns [viewer]. */
     fun render(viewer: Player?): Component {
         val messages = SlateAPI.messages() ?: return Component.text(key ?: template.orEmpty())
         val resolved = key?.let(messages::template) ?: template.orEmpty()
-        return messages.renderMenuTitle(viewer, resolved, values)
+        return messages.renderMenuTitle(viewer, resolved, values())
     }
 
     companion object {
         /** The title under [key] of the locale files. */
-        fun message(key: String, values: Map<String, Any?> = emptyMap()): GuiTitle = GuiTitle(key, null, values)
+        fun message(key: String, values: Map<String, Any?> = emptyMap()): GuiTitle = GuiTitle(key, null) { values }
+
+        /** The title under [key] of the locale files, with the values [values] gives each time the title renders. */
+        fun message(key: String, values: () -> Map<String, Any?>): GuiTitle = GuiTitle(key, null, values)
 
         /** [template], MiniMessage written in Slate's code. */
-        fun template(template: String, values: Map<String, Any?> = emptyMap()): GuiTitle = GuiTitle(null, template, values)
+        fun template(template: String, values: Map<String, Any?> = emptyMap()): GuiTitle =
+            GuiTitle(null, template) { values }
     }
 }

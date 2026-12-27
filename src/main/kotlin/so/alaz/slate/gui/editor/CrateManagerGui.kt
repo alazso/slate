@@ -111,8 +111,12 @@ open class CrateManagerGui(
     private suspend fun handleCrateClick(context: GuiClickContext, crate: CrateDefinition) {
         when (context.clickType) {
             ClickType.SHIFT_RIGHT -> {
-                EditorPromptSupport.prompt(context, "Type the crate id '${crate.id}' to confirm deletion.") { input ->
-                    if (input == crate.id) null else EditorPromptSupport.reason("Confirmation did not match crate id.")
+                EditorPromptSupport.prompt(
+                    context,
+                    "messages.gui.ask.crate_manager.delete",
+                    mapOf("crate" to crate.id),
+                ) { input ->
+                    if (input == crate.id) null else EditorPromptSupport.reason("messages.gui.ask.crate_manager.delete_mismatch")
                 } ?: return
                 handleResult(context, CrateAdminOperations.delete(crate.id), "Delete")
             }
@@ -128,7 +132,8 @@ open class CrateManagerGui(
     internal suspend fun promptClone(context: GuiClickContext, crate: CrateDefinition) {
         val newId = EditorPromptSupport.prompt(
             context,
-            "Enter a new crate id to clone '${crate.id}' into.",
+            "messages.gui.ask.crate_manager.clone",
+            mapOf("crate" to crate.id),
             refusal = ::crateIdRefusal,
         ) ?: return
         handleResult(context, CrateAdminOperations.clone(crate.id, newId.trim()), "Clone")
@@ -147,8 +152,8 @@ open class CrateManagerGui(
     internal suspend fun promptCreate(context: GuiClickContext) {
         val raw = EditorPromptSupport.prompt(
             context,
-            "Enter the id for the new crate: 1 to ${ProbabilityCommandSupport.MAX_CRATE_ID_LENGTH} letters, digits, _, -, . or +, " +
-                "starting with a letter or a digit.",
+            "messages.gui.ask.crate_manager.create",
+            mapOf("max" to ProbabilityCommandSupport.MAX_CRATE_ID_LENGTH),
             refusal = ::crateIdRefusal,
         ) ?: return
         handleResult(context, CrateAdminOperations.createDefault(raw.trim()), "Create")

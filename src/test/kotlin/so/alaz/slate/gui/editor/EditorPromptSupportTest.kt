@@ -31,10 +31,13 @@ import so.alaz.slate.SlatePlugin
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.gui.GuiClickContext
+import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.message.SlateMessages
 import so.alaz.taffy.gui.MenuTesting
 import so.alaz.taffy.gui.Menus
+import so.alaz.taffy.gui.PromptEnd
 import so.alaz.taffy.gui.Prompts
+import so.alaz.taffy.gui.TextRequest
 import so.alaz.taffy.platform.EntityThread
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Text
@@ -163,16 +166,19 @@ class EditorPromptSupportTest {
         mockkObject(SlateAPI)
         every { SlateAPI.plugin() } returns slate
         every { SlateAPI.messages() } returns messages
-        val context = GuiClickContext(player, mockk(relaxed = true), 29, ClickType.LEFT)
+        val session = GuiSession(playerId = playerId, gui = mockk(relaxed = true), inventory = mockk(relaxed = true))
+        val context = GuiClickContext(player, session, 29, ClickType.LEFT)
         val asked = async(Dispatchers.Unconfined) {
             EditorPromptSupport.promptValue(
                 context,
-                "Enter <white>view range</white> (1-128).",
-                "Invalid view range.",
-                check = { if (it > 0f) null else "View range must be positive." },
+                "messages.gui.ask.display.view_range",
+                "messages.gui.ask.display.view_range_invalid",
+                initial = "16.0",
+                check = { if (it > 0f) null else "messages.gui.ask.display.view_range_positive" },
             ) { it.toFloatOrNull() }
         }
-        assertEquals("[Slate] Enter view range (1-128).", sentText().first())
+        assertEquals("[Slate] Enter view range (1 to 128).", sentText().first())
+        assertTrue(session.reopenRequested, "an ask from a click opens its menu again")
         sent.clear()
 
         assertTrue(testing.chat(player, "far"))
@@ -184,15 +190,93 @@ class EditorPromptSupportTest {
     }
 
     @Test
+    fun `prompt renders the question and refusal keys with their values`() = runBlocking {
+        val slate = mockk<SlatePlugin> { every { prompts } returns this@EditorPromptSupportTest.prompts }
+        mockkObject(SlateAPI)
+        every { SlateAPI.plugin() } returns slate
+        every { SlateAPI.messages() } returns messages
+        val context = GuiClickContext(player, mockk(relaxed = true), 29, ClickType.LEFT)
+        val asked = async(Dispatchers.Unconfined) {
+            EditorPromptSupport.promptValue(
+                context,
+                "messages.gui.ask.tier.weight",
+                "messages.gui.ask.tier.weight_invalid",
+                mapOf("tier" to "rare"),
+                initial = "5",
+            ) { it.toIntOrNull() }
+        }
+        assertEquals("[Slate] Enter positive integer weight for 'rare'.", sentText().first())
+        sent.clear()
+
+        assertTrue(testing.chat(player, "many"))
+        assertTrue(testing.chat(player, "7"))
+
+        assertEquals(7, asked.await())
+        assertEquals(listOf("Invalid weight. Use a positive integer."), sentText())
+    }
+
+    @Test
+    fun `a current value longer than an answer can hold is not shown and the player is told`() = runBlocking {
+        val requests = CopyOnWriteArrayList<TextRequest>()
+        val dialogs = mockk<Prompts> {
+            every { askLater(player, any<TextRequest>()) } answers { requests += secondArg<TextRequest>() }
+        }
+        val slate = mockk<SlatePlugin> { every { prompts } returns dialogs }
+        mockkObject(SlateAPI)
+        every { SlateAPI.plugin() } returns slate
+        every { SlateAPI.messages() } returns messages
+        val context = GuiClickContext(player, mockk(relaxed = true), 29, ClickType.LEFT)
+        val command = "tellraw @a " + "x".repeat(Prompts.MAX_LENGTH)
+        val asked = async(Dispatchers.Unconfined) {
+            EditorPromptSupport.prompt(context, "messages.gui.reward_editor.edit_command_prompt", initial = command)
+        }
+
+        assertEquals("", requests.single().initial(), "the answer starts empty")
+        assertEquals(
+            listOf(
+                "[Slate] The current value is longer than 256 characters, so the answer starts empty and replaces " +
+                    "all of it. Cancel to keep it, or edit the crate file to change it.",
+            ),
+            sentText(),
+        )
+        requests.single().ended().accept(PromptEnd.CANCELLED)
+        assertNull(asked.await())
+    }
+
+    @Test
+    fun `a current value an answer can hold is where the answer starts`() = runBlocking {
+        val requests = CopyOnWriteArrayList<TextRequest>()
+        val dialogs = mockk<Prompts> {
+            every { askLater(player, any<TextRequest>()) } answers { requests += secondArg<TextRequest>() }
+        }
+        val slate = mockk<SlatePlugin> { every { prompts } returns dialogs }
+        mockkObject(SlateAPI)
+        every { SlateAPI.plugin() } returns slate
+        every { SlateAPI.messages() } returns messages
+        val context = GuiClickContext(player, mockk(relaxed = true), 29, ClickType.LEFT)
+        val command = "x".repeat(Prompts.MAX_LENGTH)
+        val asked = async(Dispatchers.Unconfined) {
+            EditorPromptSupport.prompt(context, "messages.gui.reward_editor.edit_command_prompt", initial = command)
+        }
+
+        assertEquals(command, requests.single().initial())
+        assertTrue(sent.isEmpty(), "nothing is sent before a dialog ask")
+        requests.single().accepted().accept("say hi")
+        assertEquals("say hi", asked.await())
+    }
+
+    @Test
     fun `prompt asks nothing and tells the player while Slate is not enabled`() = runBlocking {
         mockkObject(SlateAPI)
         every { SlateAPI.plugin() } returns null
         every { SlateAPI.messages() } returns null
-        val context = GuiClickContext(player, mockk(relaxed = true), 29, ClickType.LEFT)
+        val session = GuiSession(playerId = playerId, gui = mockk(relaxed = true), inventory = mockk(relaxed = true))
+        val context = GuiClickContext(player, session, 29, ClickType.LEFT)
 
-        assertNull(EditorPromptSupport.prompt(context, "Enter new crate name."))
+        assertNull(EditorPromptSupport.prompt(context, "messages.gui.ask.general.name"))
 
         assertFalse(testing.chat(player, "Gold"))
+        assertFalse(session.reopenRequested, "a menu asked nothing stays open")
     }
 
     private fun sentText(): List<String> = sent.map(plain::serialize)

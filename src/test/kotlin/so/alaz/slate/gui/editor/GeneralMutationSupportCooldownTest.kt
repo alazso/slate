@@ -80,7 +80,15 @@ class GeneralMutationSupportCooldownTest {
 
         GeneralMutationSupport.promptCooldown(clickContext(), "alpha")
 
-        coVerify { EditorPromptSupport.prompt(any(), "Enter cooldown as ${Durations.EXPECTED}.", any(), any()) }
+        coVerify {
+            EditorPromptSupport.prompt(
+                any(),
+                "messages.gui.ask.general.cooldown",
+                mapOf("expected" to Durations.EXPECTED),
+                "0s",
+                any(),
+            )
+        }
     }
 
     @Test
@@ -92,7 +100,8 @@ class GeneralMutationSupportCooldownTest {
 
             assertFalse(GeneralMutationSupport.promptCooldown(clickContext(), "alpha"), input)
 
-            assertEquals(listOf("Invalid duration: expected ${Durations.EXPECTED}."), refusals, input)
+            assertEquals(listOf("messages.gui.ask.general.cooldown_invalid"), refusals, input)
+            verify { EditorPromptSupport.reason("messages.gui.ask.general.cooldown_invalid", mapOf("expected" to Durations.EXPECTED)) }
             assertEquals(before, crateFile.readText(), input)
             assertEquals(Duration.ZERO, manager.byId("alpha")?.cooldown, input)
         }
@@ -136,8 +145,8 @@ class GeneralMutationSupportCooldownTest {
         every { SlateAPI.messages() } returns messages
         mockCrateWrites(manager, tempDir)
         refusals.clear()
-        coEvery { EditorPromptSupport.prompt(any(), any(), any(), any()) } answers {
-            val reason = arg<(String) -> Component?>(3)(input)
+        coEvery { EditorPromptSupport.prompt(any(), any(), any(), any(), any()) } answers {
+            val reason = arg<(String) -> Component?>(4)(input)
             if (reason == null) {
                 input
             } else {

@@ -3,11 +3,6 @@ package so.alaz.slate.gui.editor
 import org.bukkit.Material
 
 internal object KeyEditorInputParser {
-    fun parseLore(raw: String): List<String> =
-        raw.split("|")
-            .map(String::trim)
-            .filter { it.isNotEmpty() }
-
     fun parseCustomModelData(raw: String): List<Float>? {
         val cleaned = raw.trim()
         if (cleaned.isEmpty()) return emptyList()

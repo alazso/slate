@@ -8,6 +8,7 @@ import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.crate.CrateState
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
+import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
 import so.alaz.taffy.platform.Durations
 
@@ -19,7 +20,9 @@ import so.alaz.taffy.platform.Durations
 internal object GeneralMutationSupport {
 
     suspend fun promptName(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter new crate name.") ?: return false
+        val current = EditorCrateAccess.findCrate(crateId)
+        val raw = EditorPromptSupport.prompt(context, "messages.gui.ask.general.name", initial = current?.name.orEmpty())
+            ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -50,7 +53,13 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptRequiredKeys(context: GuiClickContext, crateId: String): Boolean {
-        val parsed = EditorPromptSupport.promptValue(context, "Enter required key count.", "Invalid number.") {
+        val current = EditorCrateAccess.findCrate(crateId)
+        val parsed = EditorPromptSupport.promptValue(
+            context,
+            "messages.gui.ask.general.required_keys",
+            MessageKeys.GUI_ASK_NUMBER_INVALID,
+            initial = current?.requiredKeys?.toString().orEmpty(),
+        ) {
             it.trim().toIntOrNull()?.coerceAtLeast(1)
         } ?: return false
         return EditorMutationSupport.applyMutation(
@@ -65,10 +74,13 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptCooldown(context: GuiClickContext, crateId: String): Boolean {
+        val current = EditorCrateAccess.findCrate(crateId)
         val cooldown = EditorPromptSupport.promptValue(
             context,
-            "Enter cooldown as ${Durations.EXPECTED}.",
-            "Invalid duration: expected ${Durations.EXPECTED}.",
+            "messages.gui.ask.general.cooldown",
+            "messages.gui.ask.general.cooldown_invalid",
+            mapOf("expected" to Durations.EXPECTED),
+            initial = current?.cooldown?.let(::formatCooldown).orEmpty(),
             parse = ::parseCooldown,
         ) ?: return false
         val written = formatCooldown(cooldown)
@@ -84,7 +96,13 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptMaxPulls(context: GuiClickContext, crateId: String): Boolean {
-        val parsed = EditorPromptSupport.promptValue(context, "Enter max pulls (-1 for unlimited).", "Invalid number.") {
+        val current = EditorCrateAccess.findCrate(crateId)
+        val parsed = EditorPromptSupport.promptValue(
+            context,
+            "messages.gui.ask.general.max_pulls",
+            MessageKeys.GUI_ASK_NUMBER_INVALID,
+            initial = current?.maxPulls?.toString().orEmpty(),
+        ) {
             it.trim().toIntOrNull()
         } ?: return false
         return EditorMutationSupport.applyMutation(
@@ -99,7 +117,12 @@ internal object GeneralMutationSupport {
     }
 
     suspend fun promptAllowedWorlds(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter comma-separated world names (blank = all).") ?: return false
+        val current = EditorCrateAccess.findCrate(crateId)
+        val raw = EditorPromptSupport.prompt(
+            context,
+            "messages.gui.ask.general.allowed_worlds",
+            initial = current?.let { declaredWorlds(it.allowedWorlds).joinToString(", ") }.orEmpty(),
+        ) ?: return false
         val worlds = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         return EditorMutationSupport.applyMutation(
             context.player,
@@ -169,4 +192,27 @@ internal object GeneralMutationSupport {
     fun parseCooldown(raw: String): Duration? = Durations.parseOrNull(raw)?.toKotlinDuration()
 
     fun formatCooldown(cooldown: Duration): String = Durations.format(cooldown.toJavaDuration())
+
+    /**
+     * The allowed worlds of a crate by their world names: [worlds], as [so.alaz.slate.crate.CrateManager] reads them
+     * with a `minecraft:` alias for each world name, without each `minecraft:` alias of a world name [worlds] also
+     * holds. A vanilla dimension is named by its world name however the file names it, so `minecraft:overworld` and
+     * `minecraft:the_nether` are given as `world` and `world_nether`. Keeps the order of [worlds].
+     */
+    fun declaredWorlds(worlds: Set<String>): List<String> {
+        val names = worlds.filterNot { ':' in it }.map { it.lowercase() }.toSet()
+        return worlds.filterNot { world ->
+            val lower = world.lowercase()
+            lower.startsWith(MINECRAFT) && (VANILLA_ALIASES[lower] ?: lower.removePrefix(MINECRAFT)) in names
+        }
+    }
+
+    private const val MINECRAFT = "minecraft:"
+
+    /** The world name each `minecraft:` alias of a vanilla dimension stands for, as the crate parser reads it. */
+    private val VANILLA_ALIASES = mapOf(
+        "minecraft:overworld" to "world",
+        "minecraft:the_nether" to "world_nether",
+        "minecraft:the_end" to "world_the_end",
+    )
 }

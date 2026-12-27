@@ -3,6 +3,7 @@ package so.alaz.slate.gui
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.time.Duration
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
@@ -19,6 +20,7 @@ import org.bukkit.event.entity.EntityPickupItemEvent
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryDragEvent
+import org.bukkit.event.inventory.InventoryType
 import org.bukkit.event.player.PlayerDropItemEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerSwapHandItemsEvent
@@ -45,6 +47,11 @@ import so.alaz.taffy.platform.Scheduler
  * the region thread owning the player: through [dispatcher] where a coroutine waits for it, and through the entity
  * tasks of [scheduler] where nothing waits. A menu whose player's thread takes no task is left as it is, without an
  * error.
+ *
+ * A click whose handler asked the player through Taffy's prompts, which set [GuiSession.reopenRequested], opens its
+ * menu again once the handler returns, the same [SlateGui] with what it holds, unless another menu of Slate opened for
+ * the player meanwhile, even one closed since, the player is dead or [ownScreen] tells, on the player's thread, that
+ * another inventory is open, or [closeAll] ran.
  */
 class GuiService(
     private val plugin: Plugin,
@@ -52,6 +59,7 @@ class GuiService(
     private val dispatcher: Dispatcher,
     private val pluginScope: CoroutineScope,
     private val prizeDisplay: (Prize, List<Prize>) -> PrizeDisplay = PrizeDisplay::build,
+    private val ownScreen: (Player) -> Boolean = ::onOwnScreen,
     private val pluginConfigProvider: () -> PluginConfig,
 ) : Listener, OpeningAnimator {
     private val sessionsByPlayer = ConcurrentHashMap<UUID, GuiSession>()
@@ -61,26 +69,72 @@ class GuiService(
     private val shuttingDown = AtomicBoolean(false)
     private val playingAnimations = ConcurrentHashMap<UUID, PlayingAnimation>()
 
+    /** The session of the menu of Slate opened last for each online player, kept after that menu closes. */
+    private val lastOpenedByPlayer = ConcurrentHashMap<UUID, GuiSession>()
+
+    /** Counts the calls of [refreshOpen], each counted before it looks for the menus it redraws. */
+    private val refreshes = AtomicLong()
+
+    /** Set for good by [closeAll], after which no menu opens again for a click whose ask ends. */
+    @Volatile
+    private var closed = false
+
     /**
      * Opens [gui] for [player] in place of the menu [player] has open. Opens nothing when the player's thread takes no
      * task, because the player quit or Slate is disabling.
      */
     suspend fun openGui(player: Player, gui: SlateGui) {
-        val mutex = openMutexByPlayer.computeIfAbsent(player.uniqueId) { Mutex() }
+        openMutexByPlayer.computeIfAbsent(player.uniqueId) { Mutex() }.withLock {
+            sessionsByPlayer[player.uniqueId]?.let { closeSession(player, it) }
+            openLocked(player, gui) { true }
+        }
+    }
+
+    /**
+     * Opens the menu of [session] again for [player] after an ask of its click closed it. Gives false, opening
+     * nothing, when [session] is still the player's open menu, so the caller redraws it. Gives true otherwise, having
+     * opened it unless [closeAll] ran, the player is offline, another menu of Slate opened for the player after
+     * [session] did, or, on the player's thread, the player is dead or [ownScreen] tells that the player sees another
+     * inventory.
+     */
+    private suspend fun reopen(player: Player, session: GuiSession): Boolean {
+        val playerId = player.uniqueId
+        if (closed || !player.isOnline) return true
+        val mutex = openMutexByPlayer.computeIfAbsent(playerId) { Mutex() }
         mutex.withLock {
-            val existing = sessionsByPlayer[player.uniqueId]
-            if (existing != null) {
-                closeSession(player, existing)
+            val current = sessionsByPlayer[playerId]
+            if (current === session) return false
+            if (current == null && lastOpenedByPlayer[playerId] === session && !closed) {
+                openLocked(player, session.gui) { !it.isDead && ownScreen(it) }
             }
-            val session = try {
-                gui.open(player, dispatcher)
+        }
+        if (!player.isOnline) openMutexByPlayer.remove(playerId, mutex)
+        return true
+    }
+
+    /**
+     * Opens [gui] for [player] when [opens] takes the player on the player's thread, and records its session. Opens
+     * nothing when the player's thread takes no task. Draws the menu again once it is recorded when [refreshOpen] ran
+     * while it opened, which found no session of it to redraw. Runs under the player's open lock.
+     */
+    private suspend fun openLocked(player: Player, gui: SlateGui, opens: (Player) -> Boolean) {
+        val refreshesBefore = refreshes.get()
+        val session = try {
+            gui.open(player, dispatcher, opens)
+        } catch (_: EntityUnavailableException) {
+            null
+        } ?: return
+        val holder = session.inventory.holder as? GuiInventoryHolder
+        sessionsByPlayer[player.uniqueId] = session
+        lastOpenedByPlayer[player.uniqueId] = session
+        if (holder != null) {
+            sessionsByHolderId[holder.holderId] = session
+        }
+        if (gui !is AnimationGui && refreshes.get() != refreshesBefore) {
+            try {
+                gui.rebuildAndRefresh(player, dispatcher, session.inventory)
             } catch (_: EntityUnavailableException) {
                 return
-            }
-            val holder = session.inventory.holder as? GuiInventoryHolder
-            sessionsByPlayer[player.uniqueId] = session
-            if (holder != null) {
-                sessionsByHolderId[holder.holderId] = session
             }
         }
     }
@@ -153,6 +207,7 @@ class GuiService(
      * of the plugin scope.
      */
     fun refreshOpen(shows: (SlateGui) -> Boolean) {
+        refreshes.incrementAndGet()
         sessionsByPlayer.values.toList().forEach { session ->
             val gui = session.gui
             if (gui is AnimationGui || !shows(gui)) return@forEach
@@ -174,10 +229,12 @@ class GuiService(
     }
 
     /**
-     * Ends every running animation, so the openings waiting on one resume, then closes every open menu. Slate calls
-     * this while it disables, before [Scheduler.close], which stops an animation without ending it.
+     * Ends every running animation, so the openings waiting on one resume, then closes every open menu, and opens no
+     * menu again afterwards for a click whose ask ends. Slate calls this while it disables, before [Scheduler.close],
+     * which stops an animation without ending it.
      */
     fun closeAll() {
+        closed = true
         shuttingDown.set(true)
         playingAnimations.forEach { (sessionId, playing) -> playing.gui.abort(sessionId) }
         sessionsByPlayer.values.toList().forEach { session ->
@@ -187,6 +244,7 @@ class GuiService(
         }
         sessionsByPlayer.clear()
         sessionsByHolderId.clear()
+        lastOpenedByPlayer.clear()
         openMutexByPlayer.clear()
         clickInFlightByPlayer.clear()
         shuttingDown.set(false)
@@ -231,6 +289,10 @@ class GuiService(
                 }
                 if (session.gui is AnimationGui) {
                     return@runCatching
+                }
+                if (session.reopenRequested) {
+                    session.reopenRequested = false
+                    if (reopen(player, session)) return@runCatching
                 }
                 session.gui.refresh(player, dispatcher, session.inventory)
             }.onFailure {
@@ -320,13 +382,14 @@ class GuiService(
         playingAnimations.forEach { (sessionId, playing) ->
             if (playing.playerId == playerId) playing.gui.playerLeft(sessionId)
         }
-        val session = sessionsByPlayer.remove(event.player.uniqueId) ?: return
+        clickInFlightByPlayer.remove(playerId)
+        openMutexByPlayer.remove(playerId)
+        lastOpenedByPlayer.remove(playerId)
+        val session = sessionsByPlayer.remove(playerId) ?: return
         val holder = session.inventory.holder as? GuiInventoryHolder
         if (holder != null) {
             sessionsByHolderId.remove(holder.holderId)
         }
-        clickInFlightByPlayer.remove(event.player.uniqueId)
-        openMutexByPlayer.remove(event.player.uniqueId)
     }
 
     private fun closeSession(player: Player, session: GuiSession) {
@@ -356,6 +419,15 @@ class GuiService(
     companion object {
         /** The [so.alaz.taffy.platform.ErrorReports] source of an animation item that cannot be built. */
         const val ITEMS_ERROR_SOURCE = "animation.items"
+
+        /**
+         * Whether [player] sees their own crafting or creative screen and no other inventory. Runs on the player's
+         * thread, on a running server, where [InventoryType] loads.
+         */
+        internal fun onOwnScreen(player: Player): Boolean {
+            val type = player.openInventory.type
+            return type == InventoryType.CRAFTING || type == InventoryType.CREATIVE
+        }
     }
 
     internal fun templateFor(config: CrateAnimationConfig): AnimationTemplate = when (config.template.lowercase()) {

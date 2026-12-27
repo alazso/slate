@@ -13,6 +13,13 @@ data class GuiSession(
     val openedAtMs: Long = System.currentTimeMillis(),
     @Volatile var closeRequested: Boolean = false,
 ) {
+    /**
+     * Set by a click handler that asks the player through Taffy's prompts, which close this menu for the ask, so that
+     * [GuiService] opens [gui] again once the click is handled.
+     */
+    @Volatile
+    var reopenRequested: Boolean = false
+
     private val lastClickMs = AtomicLong(0L)
 
     fun passesDebounce(cooldownMs: Long): Boolean {

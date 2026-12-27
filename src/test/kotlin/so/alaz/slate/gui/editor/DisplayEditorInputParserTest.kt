@@ -19,9 +19,4 @@ class DisplayEditorInputParserTest {
         assertEquals(Display.Billboard.FIXED, DisplayEditorInputParser.parseBillboard("fixed"))
         assertNull(DisplayEditorInputParser.parseBillboard("bad"))
     }
-
-    @Test
-    fun `parse lines splits by pipe`() {
-        assertEquals(listOf("one", "two"), DisplayEditorInputParser.parseLines(" one | two | "))
-    }
 }

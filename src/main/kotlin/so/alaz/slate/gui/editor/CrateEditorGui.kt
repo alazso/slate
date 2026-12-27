@@ -1,5 +1,7 @@
 package so.alaz.slate.gui.editor
 
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.JoinConfiguration
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
@@ -42,10 +44,10 @@ class CrateEditorGui(
     private var rewardsPage: Int = 0,
     private var tiersPage: Int = 0,
 ) : SlateGui(
-    title = GuiTitle.message(
-        MessageKeys.GUI_EDITOR_TITLE,
-        mapOf("crate" to OwnerText(crate.name), "name" to OwnerText(crate.name)),
-    ),
+    title = GuiTitle.message(MessageKeys.GUI_EDITOR_TITLE) {
+        val name = SlateAPI.crateManager()?.byId(crate.id)?.name ?: crate.name
+        mapOf("crate" to OwnerText(name), "name" to OwnerText(name))
+    },
     rows = 6,
 ) {
     private val crateId: String = crate.id
@@ -153,21 +155,21 @@ class CrateEditorGui(
     }
 
     private fun renderGeneralTab(crate: CrateDefinition) {
-        slot(27, fieldTile(Material.PAPER, "Name", OwnerText(crate.name)) { ctx -> GeneralMutationSupport.promptName(ctx, crateId) })
-        slot(28, fieldTile(stateDye(crate), "Status", crate.lifecycle.state.name) { ctx -> GeneralMutationSupport.cycleState(ctx, crateId) })
-        slot(29, fieldTile(Material.TRIPWIRE_HOOK, "Required Keys", crate.requiredKeys.toString()) { ctx -> GeneralMutationSupport.promptRequiredKeys(ctx, crateId) })
-        slot(30, fieldTile(Material.CLOCK, "Cooldown", GeneralMutationSupport.formatCooldown(crate.cooldown)) { ctx -> GeneralMutationSupport.promptCooldown(ctx, crateId) })
-        slot(31, fieldTile(Material.ENDER_PEARL, "Max Pulls", if (crate.maxPulls < 0) "∞" else crate.maxPulls.toString()) { ctx -> GeneralMutationSupport.promptMaxPulls(ctx, crateId) })
-        slot(32, fieldTile(Material.GRASS_BLOCK, "Allowed Worlds", crate.allowedWorlds.joinToString(", ").ifBlank { "all" }) { ctx -> GeneralMutationSupport.promptAllowedWorlds(ctx, crateId) })
-        slot(33, fieldTile(Material.STONE_BUTTON, "Left Click", GeneralMutationSupport.leftClickName(crate.interaction.leftClickAction)) { ctx -> GeneralMutationSupport.cycleLeftClick(ctx, crateId) })
+        slot(27, fieldTile(Material.PAPER, label("messages.gui.editor.label.name"), OwnerText(crate.name)) { ctx -> GeneralMutationSupport.promptName(ctx, crateId) })
+        slot(28, fieldTile(stateDye(crate), label("messages.gui.editor.label.status"), crate.lifecycle.state.name) { ctx -> GeneralMutationSupport.cycleState(ctx, crateId) })
+        slot(29, fieldTile(Material.TRIPWIRE_HOOK, label("messages.gui.editor.label.required_keys"), crate.requiredKeys.toString()) { ctx -> GeneralMutationSupport.promptRequiredKeys(ctx, crateId) })
+        slot(30, fieldTile(Material.CLOCK, label("messages.gui.editor.label.cooldown"), GeneralMutationSupport.formatCooldown(crate.cooldown)) { ctx -> GeneralMutationSupport.promptCooldown(ctx, crateId) })
+        slot(31, fieldTile(Material.ENDER_PEARL, label("messages.gui.editor.label.max_pulls"), if (crate.maxPulls < 0) label("messages.gui.editor.label.unlimited") else crate.maxPulls.toString()) { ctx -> GeneralMutationSupport.promptMaxPulls(ctx, crateId) })
+        slot(32, fieldTile(Material.GRASS_BLOCK, label("messages.gui.editor.label.allowed_worlds"), GeneralMutationSupport.declaredWorlds(crate.allowedWorlds).joinToString(", ").ifBlank { null } ?: label("messages.gui.editor.label.all_worlds")) { ctx -> GeneralMutationSupport.promptAllowedWorlds(ctx, crateId) })
+        slot(33, fieldTile(Material.STONE_BUTTON, label("messages.gui.editor.label.left_click"), GeneralMutationSupport.leftClickName(crate.interaction.leftClickAction)) { ctx -> GeneralMutationSupport.cycleLeftClick(ctx, crateId) })
     }
 
     private fun renderKeysTab(crate: CrateDefinition) {
-        slot(27, summaryTile(crate.keyDefinition.material, "Material", crate.keyDefinition.material.name))
-        slot(28, summaryTile(Material.NAME_TAG, "Name", OwnerText(crate.keyDefinition.name)))
-        slot(29, summaryTile(Material.PAPER, "Provider", crate.keyDefinition.provider.name))
-        slot(30, summaryTile(Material.ENCHANTED_BOOK, "Glow", crate.keyDefinition.glowing.toString()))
-        slot(31, openDedicatedTile("Open Key Editor", Material.WRITABLE_BOOK) { ctx ->
+        slot(27, summaryTile(crate.keyDefinition.material, label("messages.gui.editor.label.material"), crate.keyDefinition.material.name))
+        slot(28, summaryTile(Material.NAME_TAG, label("messages.gui.editor.label.name"), OwnerText(crate.keyDefinition.name)))
+        slot(29, summaryTile(Material.PAPER, label("messages.gui.editor.label.provider"), crate.keyDefinition.provider.name))
+        slot(30, summaryTile(Material.ENCHANTED_BOOK, label("messages.gui.editor.label.glow"), crate.keyDefinition.glowing.toString()))
+        slot(31, openDedicatedTile(label("messages.gui.editor.label.open_key_editor"), Material.WRITABLE_BOOK) { ctx ->
             EditorNavigationSupport.openGui(ctx, KeyEditorGui(crate))
         })
     }
@@ -175,7 +177,7 @@ class CrateEditorGui(
     private fun renderTiersTab(crate: CrateDefinition) {
         val tiers = crate.tiers.values.toList()
         if (tiers.isEmpty()) {
-            slot(35, emptyTile("No tiers configured"))
+            slot(35, emptyTile(label("messages.gui.editor.label.tiers_empty")))
         } else {
             val pageSize = 14
             val totalPages = ((tiers.size + pageSize - 1) / pageSize).coerceAtLeast(1)
@@ -183,10 +185,10 @@ class CrateEditorGui(
             val items = tiers.drop(tiersPage * pageSize).take(pageSize)
             val targetSlots = listOf(27, 28, 29, 30, 31, 32, 33, 36, 37, 38, 39, 40, 41, 42)
             for ((i, tier) in items.withIndex()) {
-                slot(targetSlots[i], summaryTile(Material.EXPERIENCE_BOTTLE, tier.id, "weight ${tier.weight}"))
+                slot(targetSlots[i], summaryTile(Material.EXPERIENCE_BOTTLE, tier.id, label("messages.gui.editor.label.tier_weight", mapOf("weight" to tier.weight))))
             }
         }
-        slot(43, openDedicatedTile("Open Tier Editor", Material.WRITABLE_BOOK) { ctx ->
+        slot(43, openDedicatedTile(label("messages.gui.editor.label.open_tier_editor"), Material.WRITABLE_BOOK) { ctx ->
             EditorNavigationSupport.openGui(ctx, TierEditorGui(crate))
         })
     }
@@ -194,7 +196,7 @@ class CrateEditorGui(
     private fun renderRewardsTab(crate: CrateDefinition) {
         val prizes = crate.prizes
         if (prizes.isEmpty()) {
-            slot(35, emptyTile("No rewards configured"))
+            slot(35, emptyTile(label("messages.gui.editor.label.rewards_empty")))
         } else {
             val pageSize = 14
             val totalPages = ((prizes.size + pageSize - 1) / pageSize).coerceAtLeast(1)
@@ -205,7 +207,7 @@ class CrateEditorGui(
                 slot(targetSlots[i], rewardSummaryTile(crate, prize))
             }
         }
-        slot(43, openDedicatedTile("New Reward", Material.LIME_DYE) { ctx ->
+        slot(43, openDedicatedTile(label("messages.gui.editor.label.new_reward"), Material.LIME_DYE) { ctx ->
             EditorNavigationSupport.openGui(ctx, RewardEditorGui(crate))
         })
     }
@@ -213,7 +215,7 @@ class CrateEditorGui(
     private fun renderCostsTab(crate: CrateDefinition) {
         val costs = CostMutationSupport.currencyCosts(crate.costs)
         if (costs.isEmpty()) {
-            slot(35, emptyTile("No costs configured"))
+            slot(35, emptyTile(label("messages.gui.editor.label.costs_empty")))
         } else {
             val pageSize = 14
             val totalPages = ((costs.size + pageSize - 1) / pageSize).coerceAtLeast(1)
@@ -225,69 +227,69 @@ class CrateEditorGui(
                 slot(targetSlots[i], costTile(cost, index))
             }
         }
-        slot(43, fieldTile(Material.LIME_DYE, "Add Cost", "amount of money, such as 12.50") { ctx ->
+        slot(43, fieldTile(Material.LIME_DYE, label("messages.gui.editor.label.add_cost"), label("messages.gui.editor.label.add_cost_hint")) { ctx ->
             CostMutationSupport.promptAddCurrency(ctx, crateId)
         })
     }
 
     private fun renderDisplayTab(crate: CrateDefinition) {
-        slot(27, summaryTile(Material.ITEM_FRAME, "Enabled", crate.display.enabled.toString()))
-        slot(28, summaryTile(crate.display.item.material, "Material", crate.display.item.material.name))
-        slot(29, summaryTile(Material.PAPER, "Billboard", crate.display.billboard.name))
-        slot(30, summaryTile(Material.PAPER, "View Range", crate.display.viewRange.toString()))
-        slot(31, summaryTile(Material.PAPER, "Lines", crate.display.lines.size.toString()))
-        slot(32, openDedicatedTile("Open Display Editor", Material.WRITABLE_BOOK) { ctx ->
+        slot(27, summaryTile(Material.ITEM_FRAME, label("messages.gui.editor.label.enabled"), crate.display.enabled.toString()))
+        slot(28, summaryTile(crate.display.item.material, label("messages.gui.editor.label.material"), crate.display.item.material.name))
+        slot(29, summaryTile(Material.PAPER, label("messages.gui.editor.label.billboard"), crate.display.billboard.name))
+        slot(30, summaryTile(Material.PAPER, label("messages.gui.editor.label.view_range"), crate.display.viewRange.toString()))
+        slot(31, summaryTile(Material.PAPER, label("messages.gui.editor.label.lines"), crate.display.lines.size.toString()))
+        slot(32, openDedicatedTile(label("messages.gui.editor.label.open_display_editor"), Material.WRITABLE_BOOK) { ctx ->
             EditorNavigationSupport.openGui(ctx, DisplayEditorGui(crate))
         })
     }
 
     private fun renderAnimationTab(crate: CrateDefinition) {
         val animation: CrateAnimationConfig = crate.animation ?: CrateAnimationConfig()
-        slot(27, fieldTile(if (animation.enabled) Material.LIME_DYE else Material.GRAY_DYE, "Enabled", animation.enabled.toString()) { ctx ->
+        slot(27, fieldTile(if (animation.enabled) Material.LIME_DYE else Material.GRAY_DYE, label("messages.gui.editor.label.enabled"), animation.enabled.toString()) { ctx ->
             AnimationMutationSupport.toggleEnabled(ctx, crateId)
         })
-        slot(28, fieldTile(Material.JUKEBOX, "Template", animation.template) { ctx ->
+        slot(28, fieldTile(Material.JUKEBOX, label("messages.gui.editor.label.template"), animation.template) { ctx ->
             AnimationMutationSupport.cycleTemplate(ctx, crateId)
         })
-        slot(29, fieldTile(Material.CLOCK, "Duration (ticks)", animation.durationTicks.toString()) { ctx ->
+        slot(29, fieldTile(Material.CLOCK, label("messages.gui.editor.label.duration"), animation.durationTicks.toString()) { ctx ->
             AnimationMutationSupport.promptDurationTicks(ctx, crateId)
         })
-        slot(30, fieldTile(Material.REPEATER, "Tick Interval", animation.tickInterval.toString()) { ctx ->
+        slot(30, fieldTile(Material.REPEATER, label("messages.gui.editor.label.tick_interval"), animation.tickInterval.toString()) { ctx ->
             AnimationMutationSupport.promptTickInterval(ctx, crateId)
         })
-        slot(31, fieldTile(Material.NOTE_BLOCK, "Spin Speed", animation.spinSpeedMultiplier.toString()) { ctx ->
+        slot(31, fieldTile(Material.NOTE_BLOCK, label("messages.gui.editor.label.spin_speed"), animation.spinSpeedMultiplier.toString()) { ctx ->
             AnimationMutationSupport.promptSpinSpeed(ctx, crateId)
         })
-        slot(32, fieldTile(Material.BEACON, "Decoys", animation.decoyCount.toString()) { ctx ->
+        slot(32, fieldTile(Material.BEACON, label("messages.gui.editor.label.decoys"), animation.decoyCount.toString()) { ctx ->
             AnimationMutationSupport.promptDecoyCount(ctx, crateId)
         })
-        slot(33, fieldTile(Material.HOPPER, "Reveal Tail (ticks)", animation.revealTailTicks.toString()) { ctx ->
+        slot(33, fieldTile(Material.HOPPER, label("messages.gui.editor.label.reveal_tail"), animation.revealTailTicks.toString()) { ctx ->
             AnimationMutationSupport.promptRevealTail(ctx, crateId)
         })
-        slot(34, fieldTile(Material.FEATHER, "Skip Permission", animation.skipPermission) { ctx ->
+        slot(34, fieldTile(Material.FEATHER, label("messages.gui.editor.label.skip_permission"), animation.skipPermission) { ctx ->
             AnimationMutationSupport.promptSkipPermission(ctx, crateId)
         })
         val tick = AnimationMutationSupport.SoundField.TICK
         val reveal = AnimationMutationSupport.SoundField.REVEAL
-        slot(36, fieldTile(Material.MUSIC_DISC_CAT, "Sound Tick", animation.soundTick ?: "none") { ctx ->
+        slot(36, fieldTile(Material.MUSIC_DISC_CAT, label("messages.gui.editor.label.sound_tick"), animation.soundTick ?: label("messages.gui.editor.label.none")) { ctx ->
             AnimationMutationSupport.promptSound(ctx, crateId, tick)
         })
-        slot(37, fieldTile(Material.MUSIC_DISC_CAT, "Tick Volume", animation.soundTickVolume.toString()) { ctx ->
+        slot(37, fieldTile(Material.MUSIC_DISC_CAT, label("messages.gui.editor.label.tick_volume"), animation.soundTickVolume.toString()) { ctx ->
             AnimationMutationSupport.promptVolume(ctx, crateId, tick)
         })
-        slot(38, fieldTile(Material.MUSIC_DISC_CAT, "Tick Pitch", animation.soundTickPitch.toString()) { ctx ->
+        slot(38, fieldTile(Material.MUSIC_DISC_CAT, label("messages.gui.editor.label.tick_pitch"), animation.soundTickPitch.toString()) { ctx ->
             AnimationMutationSupport.promptPitch(ctx, crateId, tick)
         })
-        slot(39, fieldTile(Material.MUSIC_DISC_CAT, "Tick Pitch Rise", animation.soundTickPitchRise.toString()) { ctx ->
+        slot(39, fieldTile(Material.MUSIC_DISC_CAT, label("messages.gui.editor.label.tick_pitch_rise"), animation.soundTickPitchRise.toString()) { ctx ->
             AnimationMutationSupport.promptPitchRise(ctx, crateId)
         })
-        slot(41, fieldTile(Material.MUSIC_DISC_FAR, "Sound Reveal", animation.soundReveal ?: "none") { ctx ->
+        slot(41, fieldTile(Material.MUSIC_DISC_FAR, label("messages.gui.editor.label.sound_reveal"), animation.soundReveal ?: label("messages.gui.editor.label.none")) { ctx ->
             AnimationMutationSupport.promptSound(ctx, crateId, reveal)
         })
-        slot(42, fieldTile(Material.MUSIC_DISC_FAR, "Reveal Volume", animation.soundRevealVolume.toString()) { ctx ->
+        slot(42, fieldTile(Material.MUSIC_DISC_FAR, label("messages.gui.editor.label.reveal_volume"), animation.soundRevealVolume.toString()) { ctx ->
             AnimationMutationSupport.promptVolume(ctx, crateId, reveal)
         })
-        slot(43, fieldTile(Material.MUSIC_DISC_FAR, "Reveal Pitch", animation.soundRevealPitch.toString()) { ctx ->
+        slot(43, fieldTile(Material.MUSIC_DISC_FAR, label("messages.gui.editor.label.reveal_pitch"), animation.soundRevealPitch.toString()) { ctx ->
             AnimationMutationSupport.promptPitch(ctx, crateId, reveal)
         })
     }
@@ -295,48 +297,51 @@ class CrateEditorGui(
     private fun renderEligibilityTab(crate: CrateDefinition) {
         val perms = crate.requirements.permissions
         val regions = crate.requirements.regions
-        slot(27, fieldTile(Material.SHIELD, "Open Perms", perms.open.joinToString().ifBlank { "none" }) { ctx ->
+        slot(27, fieldTile(Material.SHIELD, label("messages.gui.editor.label.open_perms"), listOrNone(perms.open)) { ctx ->
             EligibilityMutationSupport.promptSetPermissions(ctx, crateId, EligibilityMutationSupport.PermissionScope.OPEN)
         })
-        slot(28, fieldTile(Material.SHIELD, "Preview Perms", perms.preview.joinToString().ifBlank { "none" }) { ctx ->
+        slot(28, fieldTile(Material.SHIELD, label("messages.gui.editor.label.preview_perms"), listOrNone(perms.preview)) { ctx ->
             EligibilityMutationSupport.promptSetPermissions(ctx, crateId, EligibilityMutationSupport.PermissionScope.PREVIEW)
         })
-        slot(29, fieldTile(Material.SHIELD, "List Perms", perms.list.joinToString().ifBlank { "none" }) { ctx ->
+        slot(29, fieldTile(Material.SHIELD, label("messages.gui.editor.label.list_perms"), listOrNone(perms.list)) { ctx ->
             EligibilityMutationSupport.promptSetPermissions(ctx, crateId, EligibilityMutationSupport.PermissionScope.LIST)
         })
-        slot(30, fieldTile(Material.GRASS_BLOCK, "Allowed Regions", regions.allow.joinToString().ifBlank { "none" }) { ctx ->
+        slot(30, fieldTile(Material.GRASS_BLOCK, label("messages.gui.editor.label.allowed_regions"), listOrNone(regions.allow)) { ctx ->
             EligibilityMutationSupport.promptSetRegions(ctx, crateId, EligibilityMutationSupport.RegionScope.ALLOW)
         })
-        slot(31, fieldTile(Material.GRASS_BLOCK, "Denied Regions", regions.deny.joinToString().ifBlank { "none" }) { ctx ->
+        slot(31, fieldTile(Material.GRASS_BLOCK, label("messages.gui.editor.label.denied_regions"), listOrNone(regions.deny)) { ctx ->
             EligibilityMutationSupport.promptSetRegions(ctx, crateId, EligibilityMutationSupport.RegionScope.DENY)
         })
-        slot(32, fieldTile(if (regions.requireWorldGuard) Material.LIME_DYE else Material.GRAY_DYE, "Require WorldGuard", regions.requireWorldGuard.toString()) { ctx ->
+        slot(32, fieldTile(if (regions.requireWorldGuard) Material.LIME_DYE else Material.GRAY_DYE, label("messages.gui.editor.label.require_worldguard"), regions.requireWorldGuard.toString()) { ctx ->
             EligibilityMutationSupport.toggleRequireWorldGuard(ctx, crateId)
         })
     }
 
     private fun renderPreviewTab(crate: CrateDefinition) {
         val preview = crate.preview ?: CratePreviewConfig()
-        slot(27, commandTile(crate, Material.SPYGLASS, "Enabled", preview.enabled.toString(), "preview.enabled"))
-        slot(28, commandTile(crate, Material.PAPER, "Rows", preview.rows.toString(), "preview.rows"))
-        slot(29, commandTile(crate, Material.PAPER, "Slots", preview.contentSlots.size.toString(), "preview.content-slots"))
-        slot(30, commandTile(crate, Material.PAPER, "Show Chances", preview.showChances.toString(), "preview.show-chances"))
-        slot(31, commandTile(crate, Material.PAPER, "Show Tiers", preview.showTiers.toString(), "preview.show-tiers"))
+        slot(27, commandTile(crate, Material.SPYGLASS, label("messages.gui.editor.label.enabled"), preview.enabled.toString(), "preview.enabled"))
+        slot(28, commandTile(crate, Material.PAPER, label("messages.gui.editor.label.rows"), preview.rows.toString(), "preview.rows"))
+        slot(29, commandTile(crate, Material.PAPER, label("messages.gui.editor.label.slots"), preview.contentSlots.size.toString(), "preview.content-slots"))
+        slot(30, commandTile(crate, Material.PAPER, label("messages.gui.editor.label.show_chances"), preview.showChances.toString(), "preview.show-chances"))
+        slot(31, commandTile(crate, Material.PAPER, label("messages.gui.editor.label.show_tiers"), preview.showTiers.toString(), "preview.show-tiers"))
     }
 
     /** The settings only `/slate crate set` changes, each with the path the command takes. */
     private fun renderInfoTab(crate: CrateDefinition) {
         val pity = crate.pityConfig
         val selection = crate.selection
-        val windows = crate.lifecycle.seasonalWindows
-        slot(27, commandTile(crate, Material.TOTEM_OF_UNDYING, "Pity", (pity?.enabled ?: false).toString(), "pity.enabled"))
-        slot(28, commandTile(crate, Material.TOTEM_OF_UNDYING, "Pity Opens", (pity?.opensRequired ?: 0).toString(), "pity.opens-required"))
-        slot(29, commandTile(crate, Material.TOTEM_OF_UNDYING, "Pity Tier", pity?.guaranteedTier?.ifBlank { null } ?: "none", "pity.guaranteed-tier"))
-        slot(30, commandTile(crate, Material.CLOCK, "Seasonal Windows", windows.joinToString(", ") { "${it.startsAt} to ${it.endsAt}" }.ifBlank { "none" }, "seasonal.windows"))
-        slot(31, commandTile(crate, Material.COMPARATOR, "Selection Mode", selection.mode.name.lowercase(), "selection.mode"))
-        slot(32, commandTile(crate, Material.COMPARATOR, "Selection Structure", selection.structure.name.lowercase(), "selection.structure"))
-        slot(33, commandTile(crate, Material.STRUCTURE_VOID, "Allow Empty", selection.allowEmpty.toString(), "selection.allow-empty"))
-        slot(34, commandTile(crate, Material.STRUCTURE_VOID, "Empty Weight", selection.emptyWeight.toString(), "selection.empty-weight"))
+        val windows = crate.lifecycle.seasonalWindows.map { window ->
+            label("messages.gui.editor.label.seasonal_window", mapOf("start" to window.startsAt, "end" to window.endsAt))
+        }
+        val windowList = if (windows.isEmpty()) label("messages.gui.editor.label.none") else Component.join(JoinConfiguration.commas(true), windows)
+        slot(27, commandTile(crate, Material.TOTEM_OF_UNDYING, label("messages.gui.editor.label.pity"), (pity?.enabled ?: false).toString(), "pity.enabled"))
+        slot(28, commandTile(crate, Material.TOTEM_OF_UNDYING, label("messages.gui.editor.label.pity_opens"), (pity?.opensRequired ?: 0).toString(), "pity.opens-required"))
+        slot(29, commandTile(crate, Material.TOTEM_OF_UNDYING, label("messages.gui.editor.label.pity_tier"), pity?.guaranteedTier?.ifBlank { null } ?: label("messages.gui.editor.label.none"), "pity.guaranteed-tier"))
+        slot(30, commandTile(crate, Material.CLOCK, label("messages.gui.editor.label.seasonal_windows"), windowList, "seasonal.windows"))
+        slot(31, commandTile(crate, Material.COMPARATOR, label("messages.gui.editor.label.selection_mode"), selection.mode.name.lowercase(), "selection.mode"))
+        slot(32, commandTile(crate, Material.COMPARATOR, label("messages.gui.editor.label.selection_structure"), selection.structure.name.lowercase(), "selection.structure"))
+        slot(33, commandTile(crate, Material.STRUCTURE_VOID, label("messages.gui.editor.label.allow_empty"), selection.allowEmpty.toString(), "selection.allow-empty"))
+        slot(34, commandTile(crate, Material.STRUCTURE_VOID, label("messages.gui.editor.label.empty_weight"), selection.emptyWeight.toString(), "selection.empty-weight"))
         val info = ItemStack(Material.COMMAND_BLOCK)
         info.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_EDITOR_INFO_NAME))
@@ -346,8 +351,12 @@ class CrateEditorGui(
     }
 
     private fun renderBottomBar(crate: CrateDefinition) {
-        slot(45, fieldTile(Material.HOPPER, "Simulate", "Click to roll N times") { ctx ->
-            val rolls = EditorPromptSupport.promptValue(ctx, "How many rolls to simulate?", "Invalid roll count.") {
+        slot(45, fieldTile(Material.HOPPER, label("messages.gui.editor.label.simulate"), label("messages.gui.editor.label.simulate_hint")) { ctx ->
+            val rolls = EditorPromptSupport.promptValue(
+                ctx,
+                "messages.gui.ask.editor.simulate",
+                "messages.gui.ask.editor.simulate_invalid",
+            ) {
                 it.trim().toIntOrNull()?.coerceIn(1, 100_000)
             } ?: return@fieldTile false
             val dispatcher = SlateAPI.scheduler() ?: return@fieldTile false
@@ -357,7 +366,7 @@ class CrateEditorGui(
             GuiSounds.success(ctx.player)
             true
         })
-        slot(46, fieldTile(Material.COMPARATOR, "Chances", "Show probability table") { ctx ->
+        slot(46, fieldTile(Material.COMPARATOR, label("messages.gui.editor.label.chances"), label("messages.gui.editor.label.chances_hint")) { ctx ->
             val dispatcher = SlateAPI.scheduler() ?: return@fieldTile false
             if (!EditorCommands.perform(dispatcher, ctx.player, EditorCommands.chances(crate.id))) {
                 return@fieldTile false
@@ -365,8 +374,8 @@ class CrateEditorGui(
             GuiSounds.success(ctx.player)
             true
         })
-        slot(48, summaryTile(Material.LIME_WOOL, "Saved", "each change is saved when you make it"))
-        slot(50, fieldTile(Material.COMPASS, "Reload from Disk", "load the crate file as it is on disk") { ctx ->
+        slot(48, summaryTile(Material.LIME_WOOL, label("messages.gui.editor.label.saved"), label("messages.gui.editor.label.saved_hint")))
+        slot(50, fieldTile(Material.COMPASS, label("messages.gui.editor.label.reload"), label("messages.gui.editor.label.reload_hint")) { ctx ->
             if (!EditorCrateAccess.reloadFromDisk(ctx.player, crateId)) {
                 GuiSounds.denied(ctx.player)
                 return@fieldTile false
@@ -375,13 +384,19 @@ class CrateEditorGui(
             SlateAPI.messages()?.sendActionBar(ctx.player, MessageKeys.GUI_EDITOR_RELOAD_OK, mapOf("crate" to crate.id))
             true
         })
-        slot(53, fieldTile(Material.ARROW, "Back", "Return to Crate Manager") { ctx ->
+        slot(53, fieldTile(Material.ARROW, label("messages.gui.editor.label.back"), label("messages.gui.editor.label.back_hint")) { ctx ->
             EditorNavigationSupport.openGui(ctx, CrateManagerGui())
             true
         })
     }
 
-    private fun fieldTile(material: Material, label: String, value: Any, action: suspend (GuiClickContext) -> Boolean): StaticSlot {
+    /** The message under [key], such as the label or value of a field, with [values] filled in. */
+    private fun label(key: String, values: Map<String, Any?> = emptyMap()): Component = GuiText.component(key, values)
+
+    /** [values] joined by commas, or the label for none when there are none. */
+    private fun listOrNone(values: Collection<String>): Any = values.joinToString().ifBlank { null } ?: label("messages.gui.editor.label.none")
+
+    private fun fieldTile(material: Material, label: Any, value: Any, action: suspend (GuiClickContext) -> Boolean): StaticSlot {
         val item = ItemStack(material)
         val placeholders = mapOf("label" to label, "value" to value)
         item.editMeta { meta ->
@@ -391,7 +406,7 @@ class CrateEditorGui(
         return StaticSlot(item) { ctx -> action(ctx) }
     }
 
-    private fun summaryTile(material: Material, label: String, value: Any): StaticSlot {
+    private fun summaryTile(material: Material, label: Any, value: Any): StaticSlot {
         val item = ItemStack(material)
         val placeholders = mapOf("label" to label, "value" to value)
         item.editMeta { meta ->
@@ -402,7 +417,7 @@ class CrateEditorGui(
     }
 
     /** A tile that shows [value] and names the `/slate crate set` command that sets [path] of [crate]. */
-    private fun commandTile(crate: CrateDefinition, material: Material, label: String, value: Any, path: String): StaticSlot {
+    private fun commandTile(crate: CrateDefinition, material: Material, label: Any, value: Any, path: String): StaticSlot {
         val item = ItemStack(material)
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_EDITOR_FIELD_NAME, mapOf("label" to label, "value" to value)))
@@ -411,7 +426,7 @@ class CrateEditorGui(
         return StaticSlot(item)
     }
 
-    private fun openDedicatedTile(label: String, material: Material, action: suspend (GuiClickContext) -> Unit): StaticSlot {
+    private fun openDedicatedTile(label: Any, material: Material, action: suspend (GuiClickContext) -> Unit): StaticSlot {
         val item = ItemStack(material)
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_EDITOR_OPEN_DEDICATED_NAME, mapOf("label" to label)))
@@ -423,7 +438,7 @@ class CrateEditorGui(
         }
     }
 
-    private fun emptyTile(text: String): StaticSlot {
+    private fun emptyTile(text: Any): StaticSlot {
         val item = ItemStack(Material.BARRIER)
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_EDITOR_EMPTY_NAME, mapOf("text" to text)))
@@ -474,7 +489,7 @@ class CrateEditorGui(
 
     private fun blank(): ItemStack {
         val item = ItemStack(Material.GRAY_STAINED_GLASS_PANE)
-        item.editMeta { meta -> meta.displayName(net.kyori.adventure.text.Component.empty()) }
+        item.editMeta { meta -> meta.displayName(Component.empty()) }
         return item
     }
 

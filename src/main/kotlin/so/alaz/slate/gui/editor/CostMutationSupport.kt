@@ -17,7 +17,7 @@ import so.alaz.slate.gui.GuiClickContext
 internal object CostMutationSupport {
 
     suspend fun promptAddCurrency(context: GuiClickContext, crateId: String): Boolean {
-        val amount = promptAmount(context, "Enter the cost in money, such as 12.50.") ?: return false
+        val amount = promptAmount(context, "messages.gui.ask.costs.add", "") ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -49,7 +49,9 @@ internal object CostMutationSupport {
     }
 
     suspend fun promptEditAmount(context: GuiClickContext, crateId: String, index: Int): Boolean {
-        val amount = promptAmount(context, "Enter the new cost in money, such as 12.50.") ?: return false
+        val shown = EditorCrateAccess.findCrate(crateId)?.let { currencyCosts(it.costs).getOrNull(index) }
+        val initial = shown?.amount?.stripTrailingZeros()?.toPlainString().orEmpty()
+        val amount = promptAmount(context, "messages.gui.ask.costs.edit", initial) ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -69,11 +71,17 @@ internal object CostMutationSupport {
     }
 
     /**
-     * Asks [question] for an amount of money: a number above zero at [MoneyAmounts.CHECK_SCALE] decimal places. Any
-     * other answer is refused and asked again. Gives null when the ask ended without an answer.
+     * Asks the message under the key [question] for an amount of money, starting from [initial]: a number above zero
+     * at [MoneyAmounts.CHECK_SCALE] decimal places. Any other answer is refused and asked again. Gives null when the
+     * ask ended without an answer.
      */
-    private suspend fun promptAmount(context: GuiClickContext, question: String): java.math.BigDecimal? =
-        EditorPromptSupport.promptValue(context, question, "Enter an amount of money above 0, such as 12.50.") { raw ->
+    private suspend fun promptAmount(context: GuiClickContext, question: String, initial: String): java.math.BigDecimal? =
+        EditorPromptSupport.promptValue(
+            context,
+            question,
+            "messages.gui.ask.costs.amount_invalid",
+            initial = initial,
+        ) { raw ->
             MoneyAmounts.parse(raw.trim())?.takeIf(MoneyAmounts::isPositive)
         }
 

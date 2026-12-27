@@ -12,12 +12,13 @@ import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
+import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateText
 
 class DisplayEditorGui(
     private val crate: CrateDefinition,
 ) : SlateGui(GuiTitle.template("Display: <crate>", mapOf("crate" to crate.id)), 6) {
-    private val draft = DisplayEditorDraft.fromCrate(crate)
+    internal val draft = DisplayEditorDraft.fromCrate(crate)
 
     override suspend fun onBeforeOpen(player: org.bukkit.entity.Player) {
         val stateCard = ItemStack(Material.ITEM_FRAME)
@@ -47,31 +48,34 @@ class DisplayEditorGui(
         slot(20, EditorTileFactory.actionTile(Material.SPYGLASS, "<yellow>Edit View Range</yellow>", "<gray>${draft.state.viewRange}</gray>") { context ->
             val value = EditorPromptSupport.promptValue(
                 context,
-                "Enter view range (1-128).",
-                "Invalid view range.",
-                check = { if (it > 0f) null else "View range must be positive." },
+                "messages.gui.ask.display.view_range",
+                "messages.gui.ask.display.view_range_invalid",
+                initial = draft.state.viewRange.toString(),
+                check = { if (it > 0f) null else "messages.gui.ask.display.view_range_positive" },
             ) { DisplayEditorInputParser.parseFloat(it) } ?: return@actionTile
             draft.setViewRange(value)
         })
         slot(21, EditorTileFactory.actionTile(Material.ENDER_EYE, "<yellow>Edit Billboard</yellow>", "<gray>${draft.state.billboard.name}</gray>") { context ->
             val billboard = EditorPromptSupport.promptValue(
                 context,
-                "Enter billboard: fixed|vertical|horizontal|center.",
-                "Invalid billboard mode.",
+                "messages.gui.ask.display.billboard",
+                "messages.gui.ask.display.billboard_invalid",
+                initial = draft.state.billboard.name.lowercase(),
             ) { DisplayEditorInputParser.parseBillboard(it) } ?: return@actionTile
             draft.setBillboard(billboard)
         })
         slot(22, EditorTileFactory.actionTile(Material.BOOKSHELF, "<yellow>Edit Lines</yellow>", "<gray>${draft.state.lines.size} lines</gray>") { context ->
-            val raw = EditorPromptSupport.prompt(context, "Enter display lines separated by | (blank clears).")
+            val lines = EditorPromptSupport.promptLines(context, "messages.gui.ask.display.lines", draft.state.lines)
                 ?: return@actionTile
-            draft.setLines(DisplayEditorInputParser.parseLines(raw))
+            draft.setLines(lines)
         })
         slot(23, EditorTileFactory.actionTile(Material.STRING, "<yellow>Edit Line Spacing</yellow>", "<gray>${draft.state.lineSpacing}</gray>") { context ->
             val value = EditorPromptSupport.promptValue(
                 context,
-                "Enter line spacing (>0).",
-                "Invalid line spacing.",
-                check = { if (it > 0.0) null else "Line spacing must be positive." },
+                "messages.gui.ask.display.line_spacing",
+                "messages.gui.ask.display.line_spacing_invalid",
+                initial = draft.state.lineSpacing.toString(),
+                check = { if (it > 0.0) null else "messages.gui.ask.display.line_spacing_positive" },
             ) { DisplayEditorInputParser.parseDouble(it) } ?: return@actionTile
             draft.setLineSpacing(value)
         })
@@ -80,13 +84,23 @@ class DisplayEditorGui(
             draft.setItemEnabled(!draft.state.item.enabled)
         })
         slot(29, EditorTileFactory.actionTile(Material.CHEST, "<yellow>Edit Item Material</yellow>", "<gray>${draft.state.item.material.name}</gray>") { context ->
-            val material = EditorPromptSupport.promptValue(context, "Enter item material.", "Invalid material.") {
+            val material = EditorPromptSupport.promptValue(
+                context,
+                "messages.gui.ask.display.item_material",
+                "messages.gui.ask.display.item_material_invalid",
+                initial = draft.state.item.material.name,
+            ) {
                 DisplayEditorInputParser.parseMaterial(it)
             } ?: return@actionTile
             draft.setItemMaterial(material)
         })
         slot(30, EditorTileFactory.actionTile(Material.FEATHER, "<yellow>Edit Item Height Offset</yellow>", "<gray>${draft.state.item.heightOffset}</gray>") { context ->
-            val value = EditorPromptSupport.promptValue(context, "Enter item height offset.", "Invalid number.") {
+            val value = EditorPromptSupport.promptValue(
+                context,
+                "messages.gui.ask.display.item_offset",
+                MessageKeys.GUI_ASK_NUMBER_INVALID,
+                initial = draft.state.item.heightOffset.toString(),
+            ) {
                 DisplayEditorInputParser.parseDouble(it)
             } ?: return@actionTile
             draft.setItemHeightOffset(value)
@@ -94,17 +108,20 @@ class DisplayEditorGui(
         slot(31, EditorTileFactory.actionTile(Material.LIGHT_GRAY_DYE, "<yellow>Edit Item Scale</yellow>", "<gray>${draft.state.item.scale}</gray>") { context ->
             val value = EditorPromptSupport.promptValue(
                 context,
-                "Enter item scale (>0).",
-                "Invalid scale.",
-                check = { if (it > 0f) null else "Scale must be positive." },
+                "messages.gui.ask.display.item_scale",
+                "messages.gui.ask.display.item_scale_invalid",
+                initial = draft.state.item.scale.toString(),
+                check = { if (it > 0f) null else "messages.gui.ask.display.item_scale_positive" },
             ) { DisplayEditorInputParser.parseFloat(it) } ?: return@actionTile
             draft.setItemScale(value)
         })
         slot(32, EditorTileFactory.actionTile(Material.COMPASS, "<yellow>Edit Item Transform</yellow>", "<gray>${draft.state.item.transform.name}</gray>") { context ->
             val transform = EditorPromptSupport.promptValue(
                 context,
-                "Enter transform (${ItemDisplay.ItemDisplayTransform.entries.joinToString(",") { it.name.lowercase() }}).",
-                "Invalid transform.",
+                "messages.gui.ask.display.item_transform",
+                "messages.gui.ask.display.item_transform_invalid",
+                mapOf("transforms" to ItemDisplay.ItemDisplayTransform.entries.joinToString(", ") { it.name.lowercase() }),
+                initial = draft.state.item.transform.name.lowercase(),
             ) { DisplayEditorInputParser.parseTransform(it) } ?: return@actionTile
             draft.setItemTransform(transform)
         })
