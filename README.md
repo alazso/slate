@@ -31,6 +31,8 @@ Slate builds with Gradle 9.9.3 (through the wrapper) on Java 25.
 
 `.\gradlew databaseTest` runs the storage suites on SQLite and, in Docker containers, on MySQL 8.4, MariaDB 11.4 and PostgreSQL 17, so it needs a running Docker engine. `build` runs the SQLite suites but not the MySQL, MariaDB and PostgreSQL ones. CI runs both tasks on every push and pull request.
 
+Among those suites, the upgrade suites (`src/test/kotlin/so/alaz/slate/upgrade`) start the current build on the data folder and database of each released version. Each version keeps an upgrade snapshot in `src/test/resources/upgrade/<version>/`: `config.yml`, `crates/`, `locales/` and, when the version wrote one, `server-id.txt` as that version left them, its SQLite database `slate.db`, the dumps `postgres.sql`, `mysql.sql` and `mariadb.sql`, and `snapshot.yml`, the key balances, pity counts, cooldowns, pending prizes with their snapshots, open history, receipts with their delivery steps and server, anchors, key gives and queued key gives the database holds. Every snapshot folder with a `snapshot.yml` runs, on each database it holds, with no change to the suites, and each start checks that those values, the receipt steps, the store deliveries and the crate files stay as they were. `0.6.0` holds no MySQL or MariaDB dump, so it runs on SQLite and PostgreSQL. `build` fails when a folder under `upgrade/` other than the config-only `0.8.0` has no `snapshot.yml`, or a snapshot from `0.7.0` on lacks one of the four databases. `.\gradlew upgradeSnapshot` writes the snapshot of the current build to `build/upgrade-snapshot/<version>/`, with its data written through the storage calls the plugin makes and its dumps taken in Docker containers. It fails when the snapshot of that version is already stored.
+
 Build outputs:
 
 - `build/libs/slate-<version>.jar`: the shaded plugin jar to install, with `<version>` taken from `gradle.properties`
@@ -42,6 +44,8 @@ The jar does not bundle HikariCP or the SQLite, PostgreSQL, MySQL and MariaDB JD
 Pushing a tag `v<version>` runs the Release workflow (`.github/workflows/release.yml`). It fails when the tag differs from `version` in `gradle.properties` or that version ends in `-SNAPSHOT`, and does nothing when the GitHub Release of the tag already exists. Otherwise it runs `./gradlew build`, checks the jar contents and creates a GitHub Release titled `Slate <version>` with `slate-<version>.jar` attached. 0.x versions and versions with a pre-release suffix such as `1.0.0-beta.1` are marked as pre-releases.
 
 The release notes are the section of `CHANGELOG.md` headed `## [<version>]`. Before tagging, rename `## [Unreleased]` to `## [<version>] - <YYYY-MM-DD>`; a tag without that section fails before the build.
+
+Each release gate, a pre-release included, adds the upgrade snapshot of the version it releases. On the commit to tag, run `.\gradlew upgradeSnapshot`, copy `build/upgrade-snapshot/<version>/` to `src/test/resources/upgrade/<version>/`, run `.\gradlew databaseTest` and commit the snapshot before pushing the tag. A stored snapshot is never rewritten: it stays as the released version left its data, so later builds keep starting on it.
 
 Running the workflow by hand with `dry_run` on (the default) resolves the version, builds and uploads the jar and the release notes as a workflow artifact without creating a release, and warns instead of failing when the CHANGELOG section is missing. With `dry_run` off it creates the release of the tag `v<version>`, which must point at the commit the run is on.
 

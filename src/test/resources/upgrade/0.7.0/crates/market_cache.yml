@@ -1,0 +1,89 @@
+id: market_cache
+config-version: 1
+state: active
+language: en
+name: <green><bold>Market Cache</bold></green>
+requiredKeys: 1
+maxPulls: 50
+cooldown: 5s
+allowedWorlds:
+  - world
+  - minecraft:overworld
+
+requirements:
+  permissions:
+    open: []
+    preview: []
+    list: []
+  regions:
+    allow: []
+    deny: []
+    requireWorldGuard: false
+
+costs:
+  - type: currency
+    provider: vault
+    amount: 12.5
+
+selection:
+  mode: weighted
+  structure: tiers
+  allow-empty: false
+  empty-weight: 0
+
+key:
+  provider: vanilla
+  name: <green>Market Key</green>
+  material: TRIPWIRE_HOOK
+  customModelData:
+    - 41001
+  glowing: true
+
+pity:
+  enabled: true
+  opensRequired: 10
+  guaranteedTier: rare
+
+tiers:
+  common:
+    name: <gray>Stall</gray>
+    weight: 90
+  rare:
+    name: <gold>Vault</gold>
+    weight: 10
+
+prizes:
+  coin_purse:
+    name: <yellow>Coin Purse</yellow>
+    tier: common
+    weight: 70
+    broadcast: false
+    broadcastMessage: ''
+    grants:
+      - type: currency
+        provider: vault
+        amount: 2.5
+  trader_bundle:
+    name: <aqua>Trader Bundle</aqua>
+    tier: common
+    weight: 30
+    broadcast: false
+    broadcastMessage: ''
+    items:
+      - material: EMERALD
+        amount: 8
+      - material: PAPER
+        amount: 1
+        customModelData:
+          - 41002
+  golden_ledger:
+    name: <gold>Golden Ledger</gold>
+    tier: rare
+    weight: 1
+    broadcast: true
+    broadcastMessage: <gold>%player% found the Golden Ledger</gold>
+    items:
+      - material: WRITABLE_BOOK
+        amount: 1
+    commands:
+      - give %player% minecraft:gold_ingot 16

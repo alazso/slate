@@ -1,0 +1,112 @@
+# The values the database of this snapshot holds, each list in the order the version below wrote
+# it. The upgrade suite checks them once the current build has started on this snapshot.
+
+version: 0.7.0
+virtual-keys:
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: nebula_vault
+  amount: 7
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: inferno_cache
+  amount: 3
+- player: d2e3f4a5-b6c7-4d8e-9f01-23456789abcd
+  crate: nebula_vault
+  amount: 12
+- player: 80000000-0000-4000-8000-000000000001
+  crate: market_cache
+  amount: 4
+pity:
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: nebula_vault
+  count: 3
+- player: d2e3f4a5-b6c7-4d8e-9f01-23456789abcd
+  crate: inferno_cache
+  count: 9
+- player: 80000000-0000-4000-8000-000000000001
+  crate: market_cache
+  count: 6
+cooldowns:
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: nebula_vault
+  at: '2026-12-17T12:00:00Z'
+- player: d2e3f4a5-b6c7-4d8e-9f01-23456789abcd
+  crate: inferno_cache
+  at: '2026-12-17T08:30:15.250Z'
+pending-prizes:
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: nebula_vault
+  prize: echo_compass
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: inferno_cache
+  prize: blaze_fuel
+- player: 80000000-0000-4000-8000-000000000001
+  crate: nebula_vault
+  prize: starfall_trident
+- player: 80000000-0000-4000-8000-000000000001
+  crate: market_cache
+  prize: golden_ledger
+opens:
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: nebula_vault
+  prize: chorus_snack
+  name: <gray>Chorus Snack Pack</gray>
+  key: physical
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: nebula_vault
+  prize: echo_compass
+  name: <aqua>Echo Compass</aqua>
+  key: virtual
+- player: d2e3f4a5-b6c7-4d8e-9f01-23456789abcd
+  crate: inferno_cache
+  prize: blaze_fuel
+  name: Blaze Fuel
+  key: virtual
+- player: 80000000-0000-4000-8000-000000000001
+  crate: market_cache
+  prize: coin_purse
+  name: <yellow>Coin Purse</yellow>
+  key: virtual
+receipts:
+- operation: cmd:6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b:nebula_vault:1:0
+  request: cmd:6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b:nebula_vault:1:0
+  player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: nebula_vault
+  key: virtual
+  state: DELIVERED
+  prize: echo_compass
+- operation: 5d8e9f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a
+  player: d2e3f4a5-b6c7-4d8e-9f01-23456789abcd
+  crate: inferno_cache
+  key: physical
+  state: FAILED
+  error: inventory full
+- operation: interact:80000000-0000-4000-8000-000000000001:nebula_vault:73500000000
+  request: interact:80000000-0000-4000-8000-000000000001:nebula_vault:73500000000
+  player: 80000000-0000-4000-8000-000000000001
+  crate: nebula_vault
+  key: virtual
+  state: RECOVERABLE
+  prize: starfall_trident
+  error: delivery failed, queued pending
+- operation: cmd:80000000-0000-4000-8000-000000000001:market_cache:3:0
+  request: cmd:80000000-0000-4000-8000-000000000001:market_cache:3:0
+  player: 80000000-0000-4000-8000-000000000001
+  crate: market_cache
+  key: virtual
+  state: KEY_CONSUMED
+anchors:
+- crate: nebula_vault
+  world: minecraft:overworld
+  x: 10
+  y: 64
+  z: -20
+- crate: inferno_cache
+  world: minecraft:the_nether
+  x: -5
+  y: 70
+  z: 3
+- crate: market_cache
+  world: minecraft:overworld
+  x: 0
+  y: 70
+  z: 0
