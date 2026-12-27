@@ -1,5 +1,8 @@
 package so.alaz.slate.crate
 
+import java.lang.reflect.Modifier
+import org.bukkit.Sound
+
 data class CrateAnimationConfig(
     val enabled: Boolean = false,
     val template: String = "csgo",
@@ -25,6 +28,23 @@ data class CrateAnimationConfig(
 
         /** The values `animation.template` takes, the first of them its default. */
         val TEMPLATES: List<String> = listOf("csgo", "slot-machine", "agency-pick")
+
+        /**
+         * Whether [name] names a sound an animation plays: the name of a constant of [Sound], such as
+         * `BLOCK_NOTE_BLOCK_HAT`, or a name [Sound.valueOf] finds in the server's sound registry, such as
+         * `block.note_block.hat`.
+         */
+        fun isSound(name: String): Boolean = name in SOUND_CONSTANTS || runCatching { Sound.valueOf(name) }.isSuccess
+
+        /**
+         * The names of the constants [Sound] declares, read through reflection that does not initialize [Sound], whose
+         * initialization needs the server's sound registry.
+         */
+        private val SOUND_CONSTANTS: Set<String> by lazy {
+            Sound::class.java.fields
+                .filter { Modifier.isStatic(it.modifiers) && it.type == Sound::class.java }
+                .mapTo(HashSet()) { it.name }
+        }
     }
 }
 

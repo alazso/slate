@@ -208,7 +208,9 @@ class CrateEditorGui(
             }
         }
         slot(43, openDedicatedTile(label("messages.gui.editor.label.new_reward"), Material.LIME_DYE) { ctx ->
-            EditorNavigationSupport.openGui(ctx, RewardEditorGui(crate))
+            val rewardId = RewardEditorGui.askRewardId(ctx, crate.prizes.mapTo(HashSet()) { it.id })
+                ?: return@openDedicatedTile
+            EditorNavigationSupport.openGui(ctx, RewardEditorGui(crate, newRewardId = rewardId))
         })
     }
 

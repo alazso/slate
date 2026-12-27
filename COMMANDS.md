@@ -120,7 +120,7 @@ Aggregate access accepted by this namespace:
 | `/sla tier list <crate>` | `slate.tier.list` | Lists tier ids and weights. |
 | `/sla tier create <crate> <tier>` | `slate.tier.create` | Creates tier with default `name=tier`, `weight=1`. |
 | `/sla tier delete <crate> <tier>` | `slate.tier.delete` | Fails if any rewards still reference tier. |
-| `/sla tier rename <crate> <old-tier> <new-tier>` | `slate.tier.rename` | Renames tier and rewrites reward tier references. |
+| `/sla tier rename <crate> <old-tier> <new-tier>` | `slate.tier.rename` | Renames tier and rewrites reward tier references, and `pity.guaranteed-tier` when it names the tier. |
 | `/sla tier weight <crate> <tier> <weight>` | `slate.tier.weight` | Updates tier weight. |
 | `/sla tier info <crate> <tier>` | `slate.tier.info` | Shows name, weight, computed tier chance, reward count. |
 | `/sla tier rewards <crate> <tier>` | `slate.tier.rewards` | Shows rewards in tier with local/effective chance. |

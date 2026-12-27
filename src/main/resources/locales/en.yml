@@ -839,6 +839,10 @@ messages:
       save_lore: "<gray>Writes draft to YAML and reloads.</gray>"
       save_ok: "<green>Reward saved & reloaded ({crate}).</green>"
 
+    tier_editor:
+      # Sent when the Move Reward Here tile of the tier editor puts the reward {reward} in the tier {tier}.
+      reward_moved: "<green>Moved reward '{reward}' to tier '{tier}'. Save Tier Changes writes it.</green>"
+
     key_editor:
       provider:
         lore: "<gray>Providers:</gray> <white>{providers}</white>\n<gray>Item id:</gray> <white>{form}</white>"
@@ -932,8 +936,12 @@ messages:
         name: "Enter new display name for '{tier}'."
         weight: "Enter positive integer weight for '{tier}'."
         weight_invalid: "Invalid weight. Use a positive integer."
+        move_reward: "Enter the id of the reward to move into '{tier}': {rewards}."
+        reward_invalid: "No reward of this crate has that id. Its rewards are {rewards}."
       reward:
-        id: "Enter new reward id."
+        id: "Enter the id of the new reward: letters, digits, _ and -."
+        id_invalid: "A reward id is made of letters, digits, _ and -."
+        id_taken: "The crate already has a reward with that id."
         name: "Enter reward display name."
         tier: "Enter tier id (blank to clear)."
         weight: "Enter positive integer weight."

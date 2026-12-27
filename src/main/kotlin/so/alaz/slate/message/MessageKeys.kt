@@ -548,6 +548,7 @@ object MessageKeys {
     const val GUI_REWARD_EDITOR_EDIT_COMMAND_PROMPT = "messages.gui.reward_editor.edit_command_prompt"
     const val GUI_REWARD_EDITOR_EDIT_MESSAGE_PROMPT = "messages.gui.reward_editor.edit_message_prompt"
     const val GUI_REWARD_EDITOR_SAVE_OK = "messages.gui.reward_editor.save_ok"
+    const val GUI_TIER_EDITOR_REWARD_MOVED = "messages.gui.tier_editor.reward_moved"
 
     // ---- GUI: questions the editors and managers ask -----------------------------------------
     const val GUI_ASK_NUMBER_INVALID = "messages.gui.ask.number_invalid"

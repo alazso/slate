@@ -7,7 +7,6 @@ import org.bukkit.NamespacedKey
 import org.bukkit.Material
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.ItemDisplay
-import org.bukkit.Sound
 import so.alaz.slate.economy.MoneyAmounts
 import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.item.InvalidItemReferenceException
@@ -836,7 +835,7 @@ class ConfigValidator {
         warnings: MutableList<ValidationWarning>,
     ) {
         if (raw.isNullOrBlank()) return
-        if (runCatching { Sound.valueOf(raw) }.isFailure) {
+        if (!CrateAnimationConfig.isSound(raw)) {
             warnings += ValidationWarning(file.path, path, "unknown sound '$raw'; sound will be ignored")
         }
     }

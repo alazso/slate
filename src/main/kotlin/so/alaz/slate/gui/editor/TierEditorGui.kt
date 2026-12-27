@@ -12,6 +12,7 @@ import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
+import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
 import so.alaz.slate.message.SlateText
 import so.alaz.slate.probability.ChanceFormatter
@@ -174,6 +175,34 @@ class TierEditorGui(
             },
         )
 
+        slot(
+            36,
+            EditorTileFactory.actionTile(
+                material = Material.HOPPER,
+                title = "<yellow>Move Reward Here</yellow>",
+                subtitle = "<gray>${draft.selectedTierId ?: "Select a tier first"}</gray>",
+            ) { context ->
+                val tierId = requireSelectedTier(context) ?: return@actionTile
+                val rewards = draft.state.rewardTierAssignments.keys
+                val values = mapOf("tier" to tierId, "rewards" to rewards.joinToString(", "))
+                val rewardId = EditorPromptSupport.promptValue(
+                    context,
+                    "messages.gui.ask.tier.move_reward",
+                    "messages.gui.ask.tier.reward_invalid",
+                    values,
+                ) { raw -> raw.trim().takeIf { it in rewards } } ?: return@actionTile
+
+                val result = draft.moveRewardToSelectedTier(rewardId)
+                handleMutationResult(context, result, fallbackTierId = tierId) {
+                    CommandMessages.chat(
+                        context.player,
+                        MessageKeys.GUI_TIER_EDITOR_REWARD_MOVED,
+                        mapOf("reward" to rewardId, "tier" to tierId),
+                    )
+                }
+            },
+        )
+
         slot(32, StaticSlot(buildStateCard()))
         slot(33, StaticSlot(buildProbabilityCard()))
         slot(34, EditorTileFactory.actionTile(Material.EMERALD, "<green>Save Tier Changes</green>", "<gray>Writes tiers.* and prizes.*.tier</gray>") {
@@ -303,7 +332,7 @@ class TierEditorGui(
             TierMutationSupport.Error.INVALID_TIER_ID -> {
                 CommandMessages.raw(context.player, "<red>Tier id format is invalid.</red>", withPrefix = true)
             }
-            null -> {
+            TierMutationSupport.Error.UNKNOWN_REWARD, null -> {
                 CommandMessages.raw(context.player, "<red>Tier edit failed.</red>", withPrefix = true)
             }
         }

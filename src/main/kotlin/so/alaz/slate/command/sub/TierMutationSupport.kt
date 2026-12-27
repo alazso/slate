@@ -10,9 +10,14 @@ internal object TierMutationSupport {
         var weight: Int,
     )
 
+    /**
+     * The tiers of a crate, the tier of each of its rewards, and [guaranteedTier], the `pity.guaranteed-tier` of the
+     * crate, null when it sets none.
+     */
     data class TierState(
         val tiers: LinkedHashMap<String, TierEntry>,
         val rewardTierAssignments: LinkedHashMap<String, String?>,
+        var guaranteedTier: String? = null,
     )
 
     enum class Error {
@@ -21,6 +26,7 @@ internal object TierMutationSupport {
         TIER_REFERENCED,
         INVALID_WEIGHT,
         INVALID_TIER_ID,
+        UNKNOWN_REWARD,
     }
 
     data class MutationResult(
@@ -41,6 +47,7 @@ internal object TierMutationSupport {
                     .sortedBy { it.id }
                     .associate { it.id to it.tier },
             ),
+            guaranteedTier = crate.pityConfig?.guaranteedTier?.ifBlank { null },
         )
 
     fun fromYaml(yaml: YamlConfiguration): TierState {
@@ -63,7 +70,11 @@ internal object TierMutationSupport {
                 rewardAssignments[rewardId] = yaml.getString("prizes.$rewardId.tier")
             }
 
-        return TierState(tiers = tiers, rewardTierAssignments = rewardAssignments)
+        return TierState(
+            tiers = tiers,
+            rewardTierAssignments = rewardAssignments,
+            guaranteedTier = yaml.getString("pity.guaranteed-tier")?.ifBlank { null },
+        )
     }
 
     fun createTier(
@@ -100,6 +111,21 @@ internal object TierMutationSupport {
                 state.rewardTierAssignments[rewardId] = newTierId
             }
         }
+        if (state.guaranteedTier == oldTierId) state.guaranteedTier = newTierId
+        return MutationResult(success = true)
+    }
+
+    /** Puts the reward [rewardId] in the tier [tierId]. */
+    fun assignReward(
+        state: TierState,
+        rewardId: String,
+        tierId: String,
+    ): MutationResult {
+        if (!state.tiers.containsKey(tierId)) return MutationResult(success = false, error = Error.UNKNOWN_TIER)
+        if (!state.rewardTierAssignments.containsKey(rewardId)) {
+            return MutationResult(success = false, error = Error.UNKNOWN_REWARD)
+        }
+        state.rewardTierAssignments[rewardId] = tierId
         return MutationResult(success = true)
     }
 
@@ -160,6 +186,10 @@ internal object TierMutationSupport {
         val prizeKeys = yaml.getConfigurationSection("prizes")?.getKeys(false).orEmpty()
         prizeKeys.forEach { rewardId ->
             yaml.set("prizes.$rewardId.tier", state.rewardTierAssignments[rewardId])
+        }
+        val guaranteedTier = state.guaranteedTier
+        if (guaranteedTier != null && yaml.getString("pity.guaranteed-tier") != guaranteedTier) {
+            yaml.set("pity.guaranteed-tier", guaranteedTier)
         }
     }
 }

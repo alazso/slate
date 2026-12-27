@@ -1,6 +1,5 @@
 package so.alaz.slate.gui.editor
 
-import org.bukkit.Sound
 import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.message.MessageKeys
@@ -278,8 +277,8 @@ internal object AnimationMutationSupport {
     /** The most the tick sound pitch rises or falls by: the width of the pitch range. */
     private val PITCH_SPAN = MAX_PITCH - MIN_PITCH
 
-    /** Whether [text] is blank, which clears the sound, or names a [Sound] constant. */
-    private fun isSound(text: String): Boolean = text.isBlank() || runCatching { Sound.valueOf(text.trim()) }.isSuccess
+    /** Whether [text] is blank, which clears the sound, or names a sound as [CrateAnimationConfig.isSound] reads it. */
+    private fun isSound(text: String): Boolean = text.isBlank() || CrateAnimationConfig.isSound(text.trim())
 
     /** One of the two sounds of an animation, with [label] naming it and the keys of the questions about it. */
     enum class SoundField(val label: String, val soundKey: String, val volumeKey: String, val pitchKey: String) {

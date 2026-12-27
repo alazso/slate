@@ -13,7 +13,6 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.toKotlinDuration
 import org.bukkit.Material
-import org.bukkit.Sound
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
@@ -821,8 +820,8 @@ class CrateManager(
             durationTicks = yaml.getInt("animation.duration-ticks", 80).coerceAtLeast(1),
             spinSpeedMultiplier = yaml.getDouble("animation.spin-speed-multiplier", 1.0).coerceAtLeast(0.1),
             revealTailTicks = yaml.getInt("animation.reveal-tail-ticks", 5).coerceAtLeast(1),
-            soundTick = yaml.getString("animation.sound-tick")?.takeIf { runCatching { Sound.valueOf(it) }.isSuccess },
-            soundReveal = yaml.getString("animation.sound-reveal")?.takeIf { runCatching { Sound.valueOf(it) }.isSuccess },
+            soundTick = yaml.getString("animation.sound-tick")?.takeIf { CrateAnimationConfig.isSound(it) },
+            soundReveal = yaml.getString("animation.sound-reveal")?.takeIf { CrateAnimationConfig.isSound(it) },
             soundTickVolume = yaml.getDouble("animation.sound-tick-volume", 1.0).toFloat().coerceAtLeast(0f),
             soundTickPitch = yaml.getDouble("animation.sound-tick-pitch", 1.0).toFloat().coerceIn(CrateAnimationConfig.MIN_PITCH, CrateAnimationConfig.MAX_PITCH),
             soundTickPitchRise = yaml.getDouble("animation.sound-tick-pitch-rise", 0.0).toFloat()

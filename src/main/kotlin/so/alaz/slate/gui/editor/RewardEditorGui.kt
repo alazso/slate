@@ -38,11 +38,13 @@ import so.alaz.taffy.platform.ItemBuilder
  *   - Row 4: ADD-ITEM(36), ADD-CMD(37), ADD-MSG(38), ADD-GRANT(39), BACK(40), DELETE(43), SAVE(44)
  *
  * Uses an in-memory draft (`RewardEditorDraft`) so all mutations are previewed before Save
- * writes through to YAML and reloads the crate.
+ * writes through to YAML and reloads the crate. With [newRewardId] the draft starts with a new reward of that id,
+ * selected, which Save writes.
  */
 class RewardEditorGui(
     private val crate: CrateDefinition,
     selectedRewardId: String? = null,
+    newRewardId: String? = null,
 ) : SlateGui(
     title = GuiTitle.message(MessageKeys.GUI_REWARD_EDITOR_TITLE, mapOf("crate" to crate.id)),
     rows = 5,
@@ -50,6 +52,10 @@ class RewardEditorGui(
     private val draft: RewardEditorDraft = RewardEditorDraft.fromCrate(crate, selectedRewardId)
     private var partsPage: Int = 0
     private var pagedRewardId: String? = null
+
+    init {
+        if (newRewardId != null) draft.createReward(newRewardId)
+    }
 
     override suspend fun onBeforeOpen(player: Player) {
         val border = StaticSlot(blank())
@@ -285,8 +291,8 @@ class RewardEditorGui(
     }
 
     private suspend fun addRewardTile(): StaticSlot = actionTile(Material.LIME_DYE, "Add Reward", "messages.gui.reward_editor.add_reward_lore") { context ->
-        val rewardId = EditorPromptSupport.prompt(context, "messages.gui.ask.reward.id") ?: return@actionTile
-        applyMutation(context, draft.createReward(rewardId.trim()))
+        val rewardId = askRewardId(context, draft.state.rewards.keys) ?: return@actionTile
+        applyMutation(context, draft.createReward(rewardId))
     }
 
     private fun blank(): ItemStack {
@@ -452,7 +458,20 @@ class RewardEditorGui(
         CommandMessages.raw(context.player, "<red>{error}</red>", mapOf("error" to message), withPrefix = true)
     }
 
-    private companion object {
-        val PART_SLOTS = (27..35).toList()
+    companion object {
+        private val PART_SLOTS = (27..35).toList()
+        private val REWARD_ID = Regex("^[A-Za-z0-9_-]+$")
+
+        /**
+         * Asks the player of [context] for the id of a new reward: letters, digits, `_` and `-`, and none of [taken].
+         * Gives the id, or null when the ask ended without one.
+         */
+        internal suspend fun askRewardId(context: GuiClickContext, taken: Set<String>): String? =
+            EditorPromptSupport.promptValue(
+                context,
+                "messages.gui.ask.reward.id",
+                "messages.gui.ask.reward.id_invalid",
+                check = { if (it in taken) "messages.gui.ask.reward.id_taken" else null },
+            ) { raw -> raw.trim().takeIf(REWARD_ID::matches) }
     }
 }
