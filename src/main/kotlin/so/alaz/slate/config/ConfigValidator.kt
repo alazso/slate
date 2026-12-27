@@ -718,7 +718,7 @@ class ConfigValidator {
     ) {
         if (config.getBoolean("animation.enabled", false)) {
             val template = config.getString("animation.template", "csgo").orEmpty()
-            if (template !in setOf("csgo", "slot-machine", "agency-pick")) {
+            if (template !in CrateAnimationConfig.TEMPLATES) {
                 errors += ValidationError(file.path, "animation.template", "animation.template must be csgo, slot-machine, or agency-pick")
             }
             val tickInterval = config.getInt("animation.tick-interval", 1)

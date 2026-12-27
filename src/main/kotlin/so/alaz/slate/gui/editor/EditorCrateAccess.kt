@@ -61,11 +61,12 @@ internal object EditorCrateAccess {
     }
 
     /**
-     * Reads the crate file of the crate [crateId] in effect again from disk through the crate writer, which drops the
-     * edits not saved, and returns whether the file is in effect afterwards. When it is not, [player] is told why, as
-     * [reportReloaded] tells it. False with nothing told when Slate is not enabled or no such crate is in effect.
+     * Reads the crate file of the crate [crateId] in effect again from disk through the crate writer, which puts a
+     * change made to the file outside Slate in effect, and returns whether the file is in effect afterwards. When it
+     * is not, [player] is told why, as [reportReloaded] tells it. False with nothing told when Slate is not enabled or
+     * no such crate is in effect.
      */
-    suspend fun discard(player: Player, crateId: String): Boolean {
+    suspend fun reloadFromDisk(player: Player, crateId: String): Boolean {
         val writer = SlateAPI.crateWriter() ?: return false
         val file = File(SlateAPI.crateManager()?.filePath(crateId) ?: return false)
         return reportReloaded(player, crateId, file, writer.reload(listOf(file)))

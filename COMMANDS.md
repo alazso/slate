@@ -84,6 +84,18 @@ Aggregate access accepted by this namespace:
 
 Every command that writes a crate file (`create`, `clone`, `rename`, `delete`, `set`, `unset`, `addreward`, and the reward and tier commands below) writes it off the server threads and replies once the write is done. The new text must load as a crate, or the file is left as it was and the reply tells why. `delete`, `clone` and `rename` refuse a crate file that is not saved as UTF-8. `set`, `unset`, `addreward` and the reward and tier commands start from the crate file as Slate last loaded it, and write nothing when the file changed on disk since: run `/sla reload` and the command again. When the file on disk does not load, the reload keeps the crate as it was and the command keeps refusing: fix the file by hand, or make the change in the editor and overwrite the file from its conflict menu. The file as it was is kept in `plugins/Slate/backups/crates`, the newest `backups.crate-versions` versions of each file. The editor writes crate files the same way, and when a file changed on disk after its edit started, it offers to reload the file from disk or to overwrite it.
 
+#### Settings only `set` changes
+
+The editor has no field for the settings below. Change them with `/sla crate set <crate> <path> <value>`, and remove one with `/sla crate unset <crate> <path>`, or edit the crate file and run `/sla reload`. The editor's Info tab, which a click on the crate at the top of the editor opens, shows the pity, seasonal window, selection and empty chance settings with the path of each, and its Preview tab names the path of each preview setting it shows.
+
+| Setting | Paths | Values |
+|---|---|---|
+| Pity | `pity.enabled`, `pity.opens-required`, `pity.guaranteed-tier` | `true` or `false`, a number of opens, and a tier of the crate that has at least one reward. Pity needs `selection.structure: tiers`, and a crate with `pity.enabled: true` does not load without a `pity.guaranteed-tier`, so set the tier before you turn pity on. |
+| Seasonal windows | `seasonal.windows` | A list of windows, each with a `starts` and an `ends` instant, in quotes: `/sla crate set gold seasonal.windows [{starts: "2026-12-01T00:00:00Z", ends: "2027-01-06T00:00:00Z"}]`. An instant without quotes is not read as one. A crate with `state: seasonal` opens only inside a window, and the editor's Status field offers `seasonal` only on a crate that has a window. |
+| Selection mode and structure | `selection.mode`, `selection.structure` | `weighted` or `percent`, and `flat` or `tiers`. A tiered crate is weighted. |
+| Empty chance | `selection.allow-empty`, `selection.empty-weight` | `true` or `false`, and the weight of no reward, 0 or more. On a weighted flat crate with `allow-empty: true`, `empty-weight` is the weight of drawing no reward, beside the weights of the rewards. On a percent crate with `allow-empty: true`, the chance the rewards leave below 100 is the chance of no reward. A tiered crate takes no empty chance. |
+| Preview menu | `preview.enabled`, `preview.rows`, `preview.content-slots`, `preview.show-chances`, `preview.show-tiers`, `preview.border-material`, `preview.nav-prev-slot`, `preview.nav-next-slot`, `preview.nav-close-slot`, `preview.info-slot` | As the bundled crate files write them. |
+
 ### Probability: Reward Commands
 
 Aggregate access accepted by this namespace:

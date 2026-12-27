@@ -668,6 +668,7 @@ messages:
       no_changes: "<gray>Nothing to save.</gray>"
       save_ok: "<green>Saved & reloaded {crate}.</green>"
       discard_ok: "<gray>Discarded edits for {crate}.</gray>"
+      reload_ok: "<green>Loaded {crate} from disk.</green>"
       conflict:
         title: "<red>{crate} changed on disk</red>"
         info:
@@ -685,6 +686,12 @@ messages:
       header:
         name: "<gold>{name}</gold> <dark_gray>({id})</dark_gray>"
         lore: "<gray>State:</gray> <yellow>{state}</yellow>\n<gray>Tiers:</gray> <yellow>{tiers}</yellow>\n<gray>Rewards:</gray> <yellow>{rewards}</yellow>\n<gray>Costs:</gray> <yellow>{costs}</yellow>"
+        info: "<dark_gray>Click for the settings set by command</dark_gray>"
+      info:
+        name: "<aqua>Set by command</aqua>"
+        lore: "<gray>Pity, seasonal windows, the selection mode</gray>\n<gray>and the empty chance are not edited here.</gray>\n<gray>Set them with</gray> <yellow>/sla crate set {crate} [path] [value]</yellow>\n<gray>or in the crate file.</gray>"
+      command_field:
+        lore: "<gray>Set with</gray> <yellow>/sla crate set {crate} {path} [value]</yellow>"
       field:
         name: "<yellow>{label}:</yellow> <white>{value}</white>"
         lore: "<dark_gray>Click to edit</dark_gray>"
@@ -708,6 +715,7 @@ messages:
         cooldown_updated: "<green>Cooldown set to {duration}.</green>"
         max_pulls_updated: "<green>Max pulls set to {amount}.</green>"
         allowed_worlds_updated: "<green>Allowed worlds set to {worlds}.</green>"
+        left_click_updated: "<green>Left click set to {action}.</green>"
       costs:
         added: "<green>Cost added: {entry}.</green>"
         edited: "<green>Cost {index} set to {amount}.</green>"
@@ -724,6 +732,11 @@ messages:
         decoys: "<green>Decoy count set to {count}.</green>"
         spin_speed: "<green>Spin speed set to {speed}.</green>"
         sound: "<green>{which} sound set to {sound}.</green>"
+        volume: "<green>Volume of the {which} sound set to {volume}.</green>"
+        pitch: "<green>Pitch of the {which} sound set to {pitch}.</green>"
+        pitch_rise: "<green>Pitch rise of the tick sound set to {rise}.</green>"
+        reveal_tail: "<green>Reveal tail set to {ticks} ticks.</green>"
+        skip_permission: "<green>Skip permission set to {permission}.</green>"
 
     reward_editor:
       title: "<gold>Reward Editor</gold> <dark_gray>({crate})</dark_gray>"

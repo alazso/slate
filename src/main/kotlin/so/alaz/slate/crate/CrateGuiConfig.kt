@@ -22,6 +22,9 @@ data class CrateAnimationConfig(
         /** The pitch range the Minecraft client plays; values outside it are clamped by the client. */
         const val MIN_PITCH = 0.5f
         const val MAX_PITCH = 2.0f
+
+        /** The values `animation.template` takes, the first of them its default. */
+        val TEMPLATES: List<String> = listOf("csgo", "slot-machine", "agency-pick")
     }
 }
 

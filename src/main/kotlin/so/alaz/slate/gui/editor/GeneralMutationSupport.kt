@@ -3,6 +3,8 @@ package so.alaz.slate.gui.editor
 import kotlin.time.Duration
 import kotlin.time.toJavaDuration
 import kotlin.time.toKotlinDuration
+import so.alaz.slate.crate.CrateDefinition
+import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.crate.CrateState
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
@@ -35,8 +37,7 @@ internal object GeneralMutationSupport {
             GuiSounds.denied(context.player)
             return false
         }
-        val states = CrateState.values()
-        val nextState = states[(crate.lifecycle.state.ordinal + 1) % states.size]
+        val nextState = nextState(crate)
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -111,6 +112,59 @@ internal object GeneralMutationSupport {
             EditorMutationSupport.MutationDecision.Apply
         }
     }
+
+    /**
+     * Sets `left-click` to the action after the one [crateId] has, `none` and `open-preview` in turn, and removes
+     * `interaction.left-click` and `left-click-preview`, which the crate would otherwise read in its place.
+     */
+    suspend fun cycleLeftClick(context: GuiClickContext, crateId: String): Boolean {
+        val crate = EditorCrateAccess.findCrate(crateId)
+        if (crate == null) {
+            GuiSounds.denied(context.player)
+            return false
+        }
+        val actions = CrateLeftClickAction.entries
+        val next = actions[(crate.interaction.leftClickAction.ordinal + 1) % actions.size]
+        val written = leftClickName(next)
+        return EditorMutationSupport.applyMutation(
+            context.player,
+            crateId,
+            successHotbarKey = "messages.gui.editor.general.left_click_updated",
+            successPlaceholders = mapOf("action" to written),
+        ) { _, yaml ->
+            yaml.set("left-click", written)
+            yaml.set("left-click-preview", null)
+            if (yaml.contains("interaction.left-click")) {
+                yaml.set("interaction.left-click", null)
+                if (yaml.getConfigurationSection("interaction")?.getKeys(false)?.isEmpty() == true) {
+                    yaml.set("interaction", null)
+                }
+            }
+            EditorMutationSupport.MutationDecision.Apply
+        }
+    }
+
+    /**
+     * The state the Status field gives [crate] next, in the order of [STATE_CYCLE]. [CrateState.SEASONAL] is left out
+     * while the crate has no seasonal window, since a seasonal crate without one does not load.
+     */
+    fun nextState(crate: CrateDefinition): CrateState {
+        val offered = STATE_CYCLE.filter { it != CrateState.SEASONAL || crate.lifecycle.seasonalWindows.isNotEmpty() }
+        val current = offered.indexOf(crate.lifecycle.state)
+        return offered[(current + 1) % offered.size]
+    }
+
+    /** The value `left-click` takes for [action]. */
+    fun leftClickName(action: CrateLeftClickAction): String = action.name.lowercase().replace('_', '-')
+
+    /** The order the Status field goes through the states in. */
+    private val STATE_CYCLE = listOf(
+        CrateState.ACTIVE,
+        CrateState.DISABLED,
+        CrateState.HIDDEN,
+        CrateState.SEASONAL,
+        CrateState.ARCHIVED,
+    )
 
     fun parseCooldown(raw: String): Duration? = Durations.parseOrNull(raw)?.toKotlinDuration()
 

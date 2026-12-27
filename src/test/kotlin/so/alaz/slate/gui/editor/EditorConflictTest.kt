@@ -124,11 +124,11 @@ class EditorConflictTest {
     }
 
     @Test
-    fun `discard loads the crate file from disk and drops nothing written`() = runTest {
+    fun `reload from disk loads the crate file from disk and writes nothing`() = runTest {
         val manager = editorWithInput("Editor")
         Files.writeString(crateFile, crateYaml("Hand"))
 
-        assertTrue(EditorCrateAccess.discard(player, "alpha"))
+        assertTrue(EditorCrateAccess.reloadFromDisk(player, "alpha"))
 
         assertEquals("Hand", manager.byId("alpha")?.name)
         assertEquals(emptyList<String>(), versions())
@@ -136,11 +136,11 @@ class EditorConflictTest {
     }
 
     @Test
-    fun `discard of a crate file that no longer loads says it did not load and not that it was written`() = runTest {
+    fun `reload from disk of a crate file that no longer loads says it did not load and not that it was written`() = runTest {
         val manager = editorWithInput("Editor")
         Files.writeString(crateFile, "name: [unclosed\n")
 
-        assertFalse(EditorCrateAccess.discard(player, "alpha"))
+        assertFalse(EditorCrateAccess.reloadFromDisk(player, "alpha"))
 
         assertEquals("Alpha", manager.byId("alpha")?.name)
         assertEquals("name: [unclosed\n", Files.readString(crateFile))
