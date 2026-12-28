@@ -57,6 +57,14 @@ dependencies:
       load: BEFORE
       required: false
       join-classpath: true
+    floodgate:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    Geyser-Spigot:
+      load: BEFORE
+      required: false
+      join-classpath: true
 
 # slate.open.<crate> and slate.preview.<crate> are checked per crate id and are not declared here: Slate grants each
 # one unless a permission plugin sets it, and refuses it when it is set to false.

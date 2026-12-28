@@ -1,13 +1,13 @@
 # Agency-pick demo crate — nature / druid grove theme.
 id: verdant_choice
-config-version: 1
+config-version: 2
 state: active
 language: en
 name: <gradient:#15803d:#84cc16><bold>Verdant Choice</bold></gradient>
-requiredKeys: 1
-maxPulls: 350
+required-keys: 1
+max-pulls: 350
 cooldown: 1s
-allowedWorlds:
+allowed-worlds:
   - world
   - minecraft:overworld
 
@@ -19,7 +19,7 @@ requirements:
   regions:
     allow: []
     deny: []
-    requireWorldGuard: false
+    require-worldguard: false
 
 animation:
   enabled: true
@@ -62,7 +62,7 @@ key:
     - ''
     - <green>Right-click the anchored crate to choose.</green>
   material: OAK_SAPLING
-  customModelData:
+  custom-model-data:
     - 26601
   glowing: true
 
@@ -86,8 +86,8 @@ display:
 
 pity:
   enabled: true
-  opensRequired: 42
-  guaranteedTier: legendary
+  opens-required: 42
+  guaranteed-tier: legendary
 
 tiers:
   common:
@@ -109,7 +109,7 @@ prizes:
     tier: common
     weight: 158
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: WHEAT_SEEDS
         amount: 32
@@ -125,7 +125,7 @@ prizes:
     tier: common
     weight: 142
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: MOSS_BLOCK
         amount: 24
@@ -139,7 +139,7 @@ prizes:
     tier: common
     weight: 128
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: HONEYCOMB
         amount: 8
@@ -155,7 +155,7 @@ prizes:
     tier: common
     weight: 112
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: RED_MUSHROOM
         amount: 16
@@ -171,7 +171,7 @@ prizes:
     tier: rare
     weight: 86
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: BONE_MEAL
         amount: 48
@@ -187,7 +187,7 @@ prizes:
     tier: rare
     weight: 72
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: CHERRY_SAPLING
         amount: 8
@@ -201,7 +201,7 @@ prizes:
     tier: rare
     weight: 56
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: TORCHFLOWER_SEEDS
         amount: 4
@@ -215,11 +215,11 @@ prizes:
     tier: epic
     weight: 30
     broadcast: true
-    broadcastMessage: <green>%player%</green> <gray>was chosen by the</gray> <dark_green>Druid Staff</dark_green><gray>.</gray>
+    broadcast-message: <green>%player%</green> <gray>was chosen by the</gray> <dark_green>Druid Staff</dark_green><gray>.</gray>
     items:
       - material: STICK
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26630
         pdc:
           slate:demo_reward: druid_staff
@@ -235,7 +235,7 @@ prizes:
     tier: epic
     weight: 22
     broadcast: true
-    broadcastMessage: <green>%player%</green> <gray>unearthed a</gray> <dark_green>Living Armor Trim</dark_green><gray>.</gray>
+    broadcast-message: <green>%player%</green> <gray>unearthed a</gray> <dark_green>Living Armor Trim</dark_green><gray>.</gray>
     items:
       - material: WILD_ARMOR_TRIM_SMITHING_TEMPLATE
         amount: 1
@@ -249,11 +249,11 @@ prizes:
     tier: legendary
     weight: 10
     broadcast: true
-    broadcastMessage: <gold><bold>%player%</bold></gold> <green>received the World Tree Gift from the Verdant Choice!</green>
+    broadcast-message: <gold><bold>%player%</bold></gold> <green>received the World Tree Gift from the Verdant Choice!</green>
     items:
       - material: OAK_SAPLING
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26660
         pdc:
           slate:demo_reward: world_tree_sapling
@@ -270,7 +270,7 @@ prizes:
     tier: legendary
     weight: 5
     broadcast: true
-    broadcastMessage: <gold>%player%</gold> <yellow>invoked the Bloom Blessing!</yellow>
+    broadcast-message: <gold>%player%</gold> <yellow>invoked the Bloom Blessing!</yellow>
     commands:
       - give %player% minecraft:azalea 16
       - give %player% minecraft:flowering_azalea 16

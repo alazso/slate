@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug. Run `/slate debug dump` on the server first: it writes a support file to `plugins/Slate/diagnostics` and replies with its path. The [support file section of COMMANDS.md](https://github.com/alazso/slate/blob/master/COMMANDS.md#support-file-sla-debug-dump) lists what it holds.
+        Thanks for reporting a bug. Run `/slate debug dump` on the server first: it writes a support file to `plugins/Slate/diagnostics` and replies with its path. The [support file section of COMMANDS.md](https://github.com/alazso/slate/blob/master/COMMANDS.md#support-file-sla-debug-dump) lists what it holds. When Slate fails to enable, the command does not exist: attach the server's `logs/latest.log` from that start instead.
   - type: textarea
     id: what-happened
     attributes:
@@ -29,7 +29,7 @@ body:
     attributes:
       label: Support file
       description: |
-        Drag the newest file of `plugins/Slate/diagnostics` here, written by `/slate debug dump` after the bug happened. It holds the versions, plugins, storage and integration states, your Slate config, crate and locale files and Slate's recent log, with passwords, tokens and addresses hidden. Read it before you attach it: a player name in a log line stays.
+        Drag the newest file of `plugins/Slate/diagnostics` here, written by `/slate debug dump` after the bug happened. It holds the versions, plugins, storage and integration states, your Slate config, crate and locale files and Slate's recent log, with passwords, tokens and addresses hidden. Read it before you attach it: a player name in a log line stays. When Slate fails to enable, attach the server's `logs/latest.log` from that start instead.
     validations:
       required: true
   - type: input

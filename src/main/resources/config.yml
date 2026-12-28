@@ -1,9 +1,9 @@
-config-version: 3
+config-version: 6
 debug: false
 language: en
-broadcastPrefix: "<gold>[Slate]</gold> "
-crateScanRecursive: false
-maxBulkOpenAmount: 10
+broadcast-prefix: "<gold>[Slate]</gold> "
+crate-scan-recursive: false
+max-bulk-open-amount: 10
 locales:
   # When Slate starts, every message locales/en.yml lacks is added at the end of the file with its
   # shipped text, so each message can be edited there while language is en. The files of other
@@ -26,6 +26,10 @@ gui:
     crate-slots: "10-16,19-25"
 
 anchors:
+  # A player with slate.admin.anchor.set or slate.admin.anchor.remove who sneaks while breaking an
+  # anchored block removes its anchor and hologram. A left click without sneaking breaks nothing.
+  # When enabled, that first break is refused, and a break of the same block started again within
+  # window-seconds removes the anchor, however long the block takes to mine.
   break-confirmation:
     enabled: false
     window-seconds: 5
@@ -57,10 +61,10 @@ database:
   # checks that the certificate is trusted by Java and names the host.
   ssl-mode: prefer
   # The most connections Slate keeps open to the server.
-  poolSize: 10
+  pool-size: 10
   # How long database work waits for a free connection before it fails, in milliseconds (250 or more).
-  connectionTimeoutMs: 30000
-  # The threads that run database work, 1 to poolSize. Each holds one connection while it runs.
+  connection-timeout-ms: 30000
+  # The threads that run database work, 1 to pool-size. Each holds one connection while it runs.
   async-threads: 2
 
 currency:
@@ -69,6 +73,21 @@ currency:
     # with Vault, such as EssentialsX. Amounts in crate files are written in that economy's money,
     # such as 12.50, and shown as the economy formats them. Slate reads this when the server starts.
     enabled: true
+
+backups:
+  # How many earlier versions of each crate file Slate keeps in backups/crates, 1 to 1000. Each
+  # time the editor or a command writes a crate file, the file as it was is kept there, and the
+  # oldest versions beyond this number are deleted. backups/crates/last-good holds the last
+  # version of each crate file that loaded, which Slate loads at startup in place of a crate file
+  # that does not load.
+  crate-versions: 20
+  # How many copies of each kind Slate keeps of the backups it takes on its own in backups, 1 to
+  # 100: slate.db before Slate upgrades its layout (data-<version>-<time>.db), and before a start
+  # or /slate reload upgrades config.yml or a crate file, slate.db (manual-before-config-<time>.db)
+  # and config.yml with the crates folder (before-config-<time>). The console names each copy and
+  # the command that restores the database from it. The oldest copies beyond this number are
+  # deleted.
+  automatic-copies: 5
 
 metrics:
   # Whether Slate sends anonymous usage statistics and the errors it catches to FastStats

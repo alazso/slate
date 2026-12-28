@@ -96,7 +96,7 @@ class ConfigYmlStartTest {
         val manager = ConfigManager(configPlugin())
         val result = manager.load()
         assertTrue(result.isValid, result.errors.toString())
-        return manager.current.database.toStorageSettings()
+        return manager.startup.database.toStorageSettings()
     }
 
     /** Starts storage with [settings], stores a key balance and checks that [database] holds it. */

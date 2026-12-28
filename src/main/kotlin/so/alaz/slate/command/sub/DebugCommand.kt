@@ -198,7 +198,7 @@ object DebugCommand {
                 Commands.literal("database")
                     .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_DATABASE))
                     .executes { context ->
-                        val cfg = SlateAPI.configManager()?.current
+                        val cfg = SlateAPI.configManager()?.startup
                         if (cfg == null) {
                             CommandMessages.notInitialized(context.source.sender)
                             return@executes 0
@@ -274,13 +274,13 @@ object DebugCommand {
                 Commands.literal("toggle")
                     .requires(CommandHelpers.permission(SlatePermissions.ADMIN_DEBUG_TOGGLE))
                     .executes { context ->
-                        val config = SlateAPI.configManager()?.current
-                        if (config == null) {
+                        val configManager = SlateAPI.configManager()
+                        if (configManager == null) {
                             CommandMessages.notInitialized(context.source.sender)
                             return@executes 0
                         }
-                        config.debug = !config.debug
-                        CommandMessages.chat(context.source.sender, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "Debug is now ${config.debug}"))
+                        val on = configManager.debug.toggle()
+                        CommandMessages.chat(context.source.sender, MessageKeys.DEBUG_KEY_LINE, mapOf("line" to "Debug is now $on"))
                         Command.SINGLE_SUCCESS
                     },
             )
@@ -303,6 +303,7 @@ object DebugCommand {
             integrations = { plugin.integrations.lines() },
             metrics = { plugin.metrics?.diagnostics() },
             crateCount = { checkNotNull(SlateAPI.crateManager()) { "crates are not loaded" }.all().size },
+            restartPending = { checkNotNull(SlateAPI.configManager()) { "config.yml is not loaded" }.restartPending() },
         )
         val report = SupportFile.report(plugin, scheduler.mode(), sources)
         CommandMessages.chat(sender, MessageKeys.DEBUG_DUMP_WRITING)

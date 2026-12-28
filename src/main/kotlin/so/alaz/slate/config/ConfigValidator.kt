@@ -1,26 +1,25 @@
 package so.alaz.slate.config
 
 import java.io.File
-import java.time.Instant
 import kotlin.math.abs
 import org.bukkit.NamespacedKey
 import org.bukkit.Material
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.ItemDisplay
-import org.bukkit.Sound
 import so.alaz.slate.economy.MoneyAmounts
 import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.item.InvalidItemReferenceException
 import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.PrizeItems
+import so.alaz.slate.crate.SeasonalWindow
 import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
 import so.alaz.taffy.hooks.CustomItemPlugin
 import so.alaz.taffy.platform.Durations
 
-/** The shortest `database.connectionTimeoutMs` Taffy's connection pool accepts. */
+/** The shortest `database.connection-timeout-ms` Taffy's connection pool accepts. */
 private const val MIN_CONNECTION_TIMEOUT_MS = 250L
 
 class ConfigValidator {
@@ -54,11 +53,11 @@ class ConfigValidator {
             errors += ValidationError(file.path, "language", "language must not be blank")
         }
 
-        val requiredKeys = config.getInt("requiredKeys", 1)
-        if (requiredKeys < 1) errors += ValidationError(file.path, "requiredKeys", "requiredKeys must be >= 1")
+        val requiredKeys = config.getInt("required-keys", 1)
+        if (requiredKeys < 1) errors += ValidationError(file.path, "required-keys", "required-keys must be >= 1")
 
-        val maxPulls = config.getInt("maxPulls", -1)
-        if (maxPulls < -1) errors += ValidationError(file.path, "maxPulls", "maxPulls must be -1 or greater")
+        val maxPulls = config.getInt("max-pulls", -1)
+        if (maxPulls < -1) errors += ValidationError(file.path, "max-pulls", "max-pulls must be -1 or greater")
 
         if (Durations.parseOrNull(config.getString("cooldown", "0s")) == null) {
             errors += ValidationError(file.path, "cooldown", "cooldown must be ${Durations.EXPECTED}")
@@ -238,7 +237,7 @@ class ConfigValidator {
 
     /**
      * Rejects enabled pity on a crate whose selection.structure is flat, and enabled pity on a tiered crate whose
-     * pity.guaranteedTier is not a declared tier with at least one reward. Each error message ends with the fix.
+     * pity.guaranteed-tier is not a declared tier with at least one reward. Each error message ends with the fix.
      */
     private fun validatePity(
         file: File,
@@ -254,11 +253,11 @@ class ConfigValidator {
                 file.path,
                 "pity.enabled",
                 "pity needs tiers and this crate's selection.structure is flat; " +
-                    "set selection.structure to tiers and give pity.guaranteedTier, or set pity.enabled to false",
+                    "set selection.structure to tiers and give pity.guaranteed-tier, or set pity.enabled to false",
             )
 
             SelectionStructure.TIERS -> {
-                val guaranteedTier = config.getString("pity.guaranteedTier")?.trim().orEmpty()
+                val guaranteedTier = config.getString("pity.guaranteed-tier")?.trim().orEmpty()
                 val tiersWithRewards = prizeKeys
                     .mapNotNull { config.getString("prizes.$it.tier") }
                     .filter { it in tierIds }
@@ -267,15 +266,15 @@ class ConfigValidator {
                 val choices = if (tiersWithRewards.isEmpty()) "a tier with rewards" else "one of ${tiersWithRewards.joinToString(", ")}"
                 val message = when {
                     guaranteedTier.isBlank() ->
-                        "pity.guaranteedTier is required when pity is enabled; set it to $choices"
+                        "pity.guaranteed-tier is required when pity is enabled; set it to $choices"
                     guaranteedTier !in tierIds ->
-                        "pity.guaranteedTier '$guaranteedTier' is not a tier of this crate; set it to $choices, " +
+                        "pity.guaranteed-tier '$guaranteedTier' is not a tier of this crate; set it to $choices, " +
                             "or add '$guaranteedTier' under tiers with at least one reward"
                     else ->
-                        "pity.guaranteedTier '$guaranteedTier' has no rewards; add a reward with tier: $guaranteedTier, " +
+                        "pity.guaranteed-tier '$guaranteedTier' has no rewards; add a reward with tier: $guaranteedTier, " +
                             "or set it to $choices"
                 }
-                errors += ValidationError(file.path, "pity.guaranteedTier", message)
+                errors += ValidationError(file.path, "pity.guaranteed-tier", message)
             }
 
             null -> Unit
@@ -287,9 +286,9 @@ class ConfigValidator {
         config: YamlConfiguration,
         errors: MutableList<ValidationError>,
     ) {
-        val maxBulkOpenAmount = config.getInt("maxBulkOpenAmount", 10)
+        val maxBulkOpenAmount = config.getInt("max-bulk-open-amount", 10)
         if (maxBulkOpenAmount < 1) {
-            errors += ValidationError(file.path, "maxBulkOpenAmount", "maxBulkOpenAmount must be >= 1")
+            errors += ValidationError(file.path, "max-bulk-open-amount", "max-bulk-open-amount must be >= 1")
         }
 
         val configVersion = config.getInt("config-version", 1)
@@ -349,13 +348,40 @@ class ConfigValidator {
                 "keys.inventory-full must be ${InventoryFull.entries.joinToString(" or ") { it.id }}",
             )
         }
+
+        val crateVersions = config.get("backups.crate-versions")
+        if (crateVersions != null &&
+            (crateVersions !is Int || crateVersions !in BackupsConfig.MIN_CRATE_VERSIONS..BackupsConfig.MAX_CRATE_VERSIONS)
+        ) {
+            errors += ValidationError(
+                file.path,
+                "backups.crate-versions",
+                "backups.crate-versions must be a whole number from ${BackupsConfig.MIN_CRATE_VERSIONS} to " +
+                    "${BackupsConfig.MAX_CRATE_VERSIONS}",
+            )
+        }
+
+        val automaticCopies = config.get("backups.automatic-copies")
+        if (automaticCopies != null &&
+            (
+                automaticCopies !is Int ||
+                    automaticCopies !in BackupsConfig.MIN_AUTOMATIC_COPIES..BackupsConfig.MAX_AUTOMATIC_COPIES
+                )
+        ) {
+            errors += ValidationError(
+                file.path,
+                "backups.automatic-copies",
+                "backups.automatic-copies must be a whole number from ${BackupsConfig.MIN_AUTOMATIC_COPIES} to " +
+                    "${BackupsConfig.MAX_AUTOMATIC_COPIES}",
+            )
+        }
     }
 
     /**
      * Checks that `database.type` names a [DatabaseType]. For a server type it also checks that the host, the
      * database name and the user are set, the port is 0 to 65535, `ssl-mode` names a [DatabaseSslMode], the pool
      * holds 1 or more connections, the connection timeout is 250 milliseconds or more and `async-threads` is 1 to
-     * `poolSize`. SQLite reads none of those keys, so they are not checked for it.
+     * `pool-size`. SQLite reads none of those keys, so they are not checked for it.
      */
     private fun validateDatabase(
         file: File,
@@ -390,15 +416,15 @@ class ConfigValidator {
                 "database.ssl-mode must be one of: ${DatabaseSslMode.IDS.joinToString()}",
             )
         }
-        val poolSize = config.getInt("database.poolSize", 10)
+        val poolSize = config.getInt("database.pool-size", 10)
         if (poolSize < 1) {
-            errors += ValidationError(file.path, "database.poolSize", "database.poolSize must be >= 1")
+            errors += ValidationError(file.path, "database.pool-size", "database.pool-size must be >= 1")
         }
-        if (config.getLong("database.connectionTimeoutMs", 30_000L) < MIN_CONNECTION_TIMEOUT_MS) {
+        if (config.getLong("database.connection-timeout-ms", 30_000L) < MIN_CONNECTION_TIMEOUT_MS) {
             errors += ValidationError(
                 file.path,
-                "database.connectionTimeoutMs",
-                "database.connectionTimeoutMs must be >= $MIN_CONNECTION_TIMEOUT_MS",
+                "database.connection-timeout-ms",
+                "database.connection-timeout-ms must be >= $MIN_CONNECTION_TIMEOUT_MS",
             )
         }
         val asyncThreads = config.getInt("database.async-threads", 2)
@@ -408,7 +434,7 @@ class ConfigValidator {
             errors += ValidationError(
                 file.path,
                 "database.async-threads",
-                "database.async-threads must not be above database.poolSize ($poolSize)",
+                "database.async-threads must not be above database.pool-size ($poolSize)",
             )
         }
     }
@@ -420,7 +446,8 @@ class ConfigValidator {
         warnings: MutableList<ValidationWarning>,
     ) {
         val providerRaw = config.getString("key.provider")
-        val provider = KeyProvider.parse(providerRaw)
+        val itemId = config.getString("key.item-id")?.trim().orEmpty()
+        val provider = KeyProvider.of(providerRaw, itemId)
         if (provider == null) {
             errors += ValidationError(
                 file.path,
@@ -428,50 +455,51 @@ class ConfigValidator {
                 "key.provider must be one of: ${KeyProvider.accepted()}",
             )
         }
-        val providerItemId = config.getString("key.providerItemId")?.trim().orEmpty()
         val keyPlugin = provider?.plugin
-        if (keyPlugin != null && providerItemId.isBlank()) {
+        if (keyPlugin != null && itemId.isBlank()) {
             errors += ValidationError(
                 file.path,
-                "key.providerItemId",
-                "key.providerItemId is required when key.provider is '${provider.providerId}'; expected ${CustomItemReference.expectedForm(keyPlugin)}",
+                "key.item-id",
+                "key.item-id is required when key.provider is '${provider.providerId}'; expected ${CustomItemReference.expectedForm(keyPlugin)}",
             )
         } else if (keyPlugin != null) {
             try {
-                CustomItemReference.of(keyPlugin, providerItemId)
+                CustomItemReference.of(keyPlugin, itemId)
             } catch (invalid: InvalidItemReferenceException) {
-                errors += ValidationError(file.path, "key.providerItemId", "key.providerItemId: ${invalid.message}")
+                errors += ValidationError(file.path, "key.item-id", "key.item-id: ${invalid.message}")
             }
         }
-        if (provider == KeyProvider.Vanilla && providerItemId.isNotBlank()) {
-            warnings += ValidationWarning(
-                file.path,
-                "key.providerItemId",
-                "key.providerItemId is ignored when key.provider is vanilla",
-            )
+        if (provider == KeyProvider.Vanilla && itemId.isNotBlank()) {
+            val reason = if (providerRaw.isNullOrBlank()) {
+                "key.item-id '$itemId' names no item plugin and is ignored; write it as <plugin>:<id>, such as " +
+                    "nexo:ruby, or set key.provider"
+            } else {
+                "key.item-id is ignored when key.provider is vanilla"
+            }
+            warnings += ValidationWarning(file.path, "key.item-id", reason)
         }
 
-        if (config.contains("key.customModelData")) {
-            val raw = config.get("key.customModelData")
+        if (config.contains("key.custom-model-data")) {
+            val raw = config.get("key.custom-model-data")
             when (raw) {
                 is Number -> {
                     val value = raw.toFloat()
                     if (!value.isFinite()) {
-                        errors += ValidationError(file.path, "key.customModelData", "customModelData must be finite numbers")
+                        errors += ValidationError(file.path, "key.custom-model-data", "custom-model-data must be finite numbers")
                     }
                 }
 
                 is List<*> -> {
                     if (raw.isEmpty()) {
-                        warnings += ValidationWarning(file.path, "key.customModelData", "customModelData list is empty; strict key matching may reject keys without explicit model data")
+                        warnings += ValidationWarning(file.path, "key.custom-model-data", "custom-model-data list is empty; strict key matching may reject keys without explicit model data")
                     }
                     raw.forEachIndexed { index, value ->
                         val number = value as? Number
                         if (number == null || !number.toFloat().isFinite()) {
                             errors += ValidationError(
                                 file.path,
-                                "key.customModelData[$index]",
-                                "customModelData entries must be finite numbers",
+                                "key.custom-model-data[$index]",
+                                "custom-model-data entries must be finite numbers",
                             )
                         }
                     }
@@ -480,19 +508,19 @@ class ConfigValidator {
                 else -> {
                     errors += ValidationError(
                         file.path,
-                        "key.customModelData",
-                        "customModelData must be a number or list of numbers",
+                        "key.custom-model-data",
+                        "custom-model-data must be a number or list of numbers",
                     )
                 }
             }
         }
 
-        val customItemIdRaw = config.getString("key.customItemId")?.trim().orEmpty()
-        if (customItemIdRaw.isNotBlank() && NamespacedKey.fromString(customItemIdRaw) == null) {
+        val itemModel = config.getString("key.item-model")?.trim().orEmpty()
+        if (itemModel.isNotBlank() && NamespacedKey.fromString(itemModel) == null) {
             warnings += ValidationWarning(
                 file.path,
-                "key.customItemId",
-                "customItemId should be a valid namespaced key (e.g. namespace:item_id); strict key matching may reject malformed ids",
+                "key.item-model",
+                "item-model should be a valid namespaced key (e.g. namespace:item_id); strict key matching may reject malformed ids",
             )
         }
     }
@@ -515,8 +543,8 @@ class ConfigValidator {
 
                 is Map<*, *> -> {
                     val material = (entry["material"] as? String).orEmpty()
-                    val adapter = (entry["adapter"] as? String).orEmpty()
-                    val itemId = (entry["itemId"] as? String).orEmpty()
+                    val provider = (entry["provider"] as? String).orEmpty()
+                    val itemId = (entry["item-id"] as? String).orEmpty()
                     val serialized = (entry["serialized"] as? String).orEmpty()
                     val amount = (entry["amount"] as? Number)?.toInt() ?: 1
                     if (amount <= 0) {
@@ -524,28 +552,44 @@ class ConfigValidator {
                     }
                     var refused = false
                     val customItem = try {
-                        PrizeItems.customItemOf(adapter, itemId)
+                        PrizeItems.customItemOf(provider, itemId)
                     } catch (invalid: InvalidItemReferenceException) {
-                        val unknownAdapter = adapter.isNotBlank() &&
-                            !adapter.trim().equals("vanilla", ignoreCase = true) &&
-                            CustomItemPlugin.byKey(adapter) == null
-                        val keyPath = if (unknownAdapter) "$path.adapter" else "$path.itemId"
+                        val unknownProvider = provider.isNotBlank() &&
+                            !provider.trim().equals("vanilla", ignoreCase = true) &&
+                            CustomItemPlugin.byKey(provider) == null
+                        val keyPath = if (unknownProvider) "$path.provider" else "$path.item-id"
                         errors += ValidationError(filePath, keyPath, "$keyPath: ${invalid.message}")
                         refused = true
                         null
                     }
-                    if (!refused && customItem == null && itemId.isNotBlank() && adapter.isBlank()) {
+                    if (!refused && customItem == null && itemId.isNotBlank() && provider.isBlank()) {
                         warnings += ValidationWarning(
                             filePath,
-                            "$path.itemId",
-                            "itemId '$itemId' names no item plugin and is ignored; write it as <plugin>:<id>, such as nexo:ruby",
+                            "$path.item-id",
+                            "item-id '$itemId' names no item plugin and is ignored; write it as <plugin>:<id>, such as nexo:ruby",
                         )
                     }
                     if (!refused && material.isBlank() && serialized.isBlank() && customItem == null) {
                         errors += ValidationError(
                             filePath,
                             path,
-                            "item map requires serialized, material, or itemId as <plugin>:<id>",
+                            "item map requires serialized, material, or item-id as <plugin>:<id>",
+                        )
+                    }
+                    val modelData = entry["custom-model-data"]
+                    if (modelData != null && modelData !is Number && (modelData !is List<*> || modelData.any { it !is Number })) {
+                        warnings += ValidationWarning(
+                            filePath,
+                            "$path.custom-model-data",
+                            "custom-model-data must be a number or a list of numbers; what is not a number is ignored",
+                        )
+                    }
+                    val itemModel = (entry["item-model"] as? String)?.trim().orEmpty()
+                    if (itemModel.isNotEmpty() && NamespacedKey.fromString(itemModel) == null) {
+                        warnings += ValidationWarning(
+                            filePath,
+                            "$path.item-model",
+                            "item-model '$itemModel' is not a namespaced key, such as minecraft:diamond, and is ignored",
                         )
                     }
                     if (material.isNotBlank() && Material.matchMaterial(material) == null) {
@@ -575,10 +619,8 @@ class ConfigValidator {
         }
         windows.forEachIndexed { index, raw ->
             val path = "seasonal.windows[$index]"
-            val startsRaw = raw["starts"]?.toString()
-            val endsRaw = raw["ends"]?.toString()
-            val starts = runCatching { startsRaw?.let(Instant::parse) }.getOrNull()
-            val ends = runCatching { endsRaw?.let(Instant::parse) }.getOrNull()
+            val starts = SeasonalWindow.instantOf(raw["starts"])
+            val ends = SeasonalWindow.instantOf(raw["ends"])
             if (starts == null) {
                 errors += ValidationError(file.path, "$path.starts", "starts must be an ISO-8601 instant")
             }
@@ -673,7 +715,7 @@ class ConfigValidator {
     ) {
         if (config.getBoolean("animation.enabled", false)) {
             val template = config.getString("animation.template", "csgo").orEmpty()
-            if (template !in setOf("csgo", "slot-machine", "agency-pick")) {
+            if (template !in CrateAnimationConfig.TEMPLATES) {
                 errors += ValidationError(file.path, "animation.template", "animation.template must be csgo, slot-machine, or agency-pick")
             }
             val tickInterval = config.getInt("animation.tick-interval", 1)
@@ -791,7 +833,7 @@ class ConfigValidator {
         warnings: MutableList<ValidationWarning>,
     ) {
         if (raw.isNullOrBlank()) return
-        if (runCatching { Sound.valueOf(raw) }.isFailure) {
+        if (!CrateAnimationConfig.isSound(raw)) {
             warnings += ValidationWarning(file.path, path, "unknown sound '$raw'; sound will be ignored")
         }
     }

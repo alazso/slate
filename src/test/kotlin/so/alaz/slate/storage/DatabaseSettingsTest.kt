@@ -109,7 +109,7 @@ class DatabaseSettingsTest {
         }
 
         assertTrue(failure.message!!.contains("database.async-threads")) { failure.message }
-        assertTrue(failure.message!!.contains("database.poolSize")) { failure.message }
+        assertTrue(failure.message!!.contains("database.pool-size")) { failure.message }
     }
 
     @Test

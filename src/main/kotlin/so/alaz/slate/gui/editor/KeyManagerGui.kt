@@ -1,8 +1,8 @@
 package so.alaz.slate.gui.editor
 
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.launch
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.entity.Player
@@ -11,6 +11,7 @@ import org.bukkit.inventory.ItemStack
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.gui.GuiClickContext
+import so.alaz.slate.gui.GuiService
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
 import so.alaz.slate.gui.GuiSounds
@@ -22,24 +23,30 @@ import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.storage.KeyGiveSource
 import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.platform.CommandHelpers
+import so.alaz.taffy.platform.SkullBuilder
 
 /**
  * Admin Key Manager.
  *
- *   - Slot 10: player selector (chat prompt for a name or UUID, resolved through Taffy's CommandHelpers.target)
+ *   - Slot 10: player selector (asks for a name or UUID, resolved through Taffy's CommandHelpers.target)
  *   - Slot 12: crate selector (left-click cycles forwards, right-click cycles backwards)
- *   - Slots 19/21/23/25: give/take/set/clear actions (chat prompt amount; clear is shift-click)
+ *   - Slots 19/21/23/25: give/take/set/clear actions (each but clear asks for an amount)
  *   - Slot 31: live balance for the selected player+crate
  *   - Slot 40: back
  *
- * All mutations go through `keyService` directly, so the GUI shares the same code path as `/sla key`.
+ * All mutations go through `keyService` directly, so the GUI shares the same code path as `/sla key`. The player
+ * selector shows the selected player's head once [head] has looked up its skin, and is drawn again then.
  */
-class KeyManagerGui(
-    private val backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() },
+class KeyManagerGui internal constructor(
+    private val backFactory: ((Player) -> SlateGui)?,
+    private val head: ManagedPlayerHead,
 ) : SlateGui(
     title = GuiTitle.message(MessageKeys.GUI_KEY_MANAGER_TITLE),
     rows = 5,
 ) {
+    constructor(backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() }) :
+        this(backFactory, ManagedPlayerHead { SlateAPI.plugin()?.skulls })
+
     private var selectedPlayerId: UUID? = null
     private var selectedPlayerName: String? = null
     private var crateIndex: Int = 0
@@ -94,19 +101,24 @@ class KeyManagerGui(
     }
 
     private fun playerTile(): StaticSlot {
-        val item = ItemStack(Material.PLAYER_HEAD)
+        val item = selectedPlayerId?.let(head::of) ?: ItemStack(Material.PLAYER_HEAD)
         val name = selectedPlayerName ?: "—"
         item.editMeta { meta ->
             meta.displayName(GuiText.component(MessageKeys.GUI_KEY_MANAGER_PLAYER_NAME, mapOf("player" to name)))
             meta.lore(GuiText.lore(MessageKeys.GUI_KEY_MANAGER_PLAYER_LORE))
-            if (meta is org.bukkit.inventory.meta.SkullMeta && selectedPlayerId != null) {
-                val offline = Bukkit.getOfflinePlayer(selectedPlayerId!!)
-                meta.owningPlayer = offline
-            }
         }
         return StaticSlot(item) { context ->
-            val raw = EditorPromptSupport.prompt(context, "Enter player name to manage.")
-                ?: return@StaticSlot
+            val raw = EditorPromptSupport.prompt(
+                context,
+                "messages.gui.ask.key_manager.player",
+                initial = selectedPlayerName.orEmpty(),
+            ) { text ->
+                if (CommandHelpers.target(Bukkit.getServer(), text) == null) {
+                    GuiText.component(MessageKeys.KEYS_PLAYER_NOT_FOUND)
+                } else {
+                    null
+                }
+            } ?: return@StaticSlot
             val target = CommandHelpers.target(Bukkit.getServer(), raw.trim())
             if (target == null) {
                 GuiSounds.denied(context.player)
@@ -114,9 +126,18 @@ class KeyManagerGui(
             } else {
                 selectedPlayerId = target.uniqueId
                 selectedPlayerName = target.name ?: raw.trim()
+                head.lookUp(target.uniqueId) { redraw() }
                 GuiSounds.click(context.player)
             }
         }
+    }
+
+    /**
+     * Draws this menu again where it is open, which after an ask is the inventory [GuiService] opened it in again,
+     * not the one of the click.
+     */
+    private fun redraw() {
+        SlateAPI.guiService()?.refreshOpen { it === this }
     }
 
     private fun crateTile(crateId: String): StaticSlot {
@@ -158,63 +179,57 @@ class KeyManagerGui(
         val crateId = crate.id
         val keyService = SlateAPI.keyService() ?: return
         val playerName = selectedPlayerName
-        val scope = SlateAPI.pluginScope() ?: return
 
-        val amount = when (kind) {
-            MutationKind.CLEAR -> 0
+        val amount = when (val question = kind.questionKey) {
+            null -> 0
             else -> {
-                val raw = EditorPromptSupport.prompt(
+                EditorPromptSupport.promptValue(
                     context,
-                    "Enter ${kind.label.lowercase()} amount for $crateId.",
-                ) ?: return
-                raw.trim().toIntOrNull()?.takeIf { kind != MutationKind.GIVE || it > 0 } ?: run {
-                    GuiSounds.denied(context.player)
-                    CommandMessages.raw(context.player, "<red>Invalid number.</red>", withPrefix = true)
-                    return
-                }
+                    question,
+                    MessageKeys.GUI_ASK_NUMBER_INVALID,
+                    mapOf("crate" to crateId),
+                    initial = if (kind == MutationKind.SET) balanceCache.toString() else "",
+                ) { raw -> raw.trim().toIntOrNull()?.takeIf { kind != MutationKind.GIVE || it > 0 } } ?: return
             }
         }
 
-        scope.launch {
-            val result = runCatching {
-                when (kind) {
-                    MutationKind.GIVE -> {
-                        val keyGives = checkNotNull(SlateAPI.plugin()?.keyGives) { "Slate is not initialized" }
-                        keyGives.giveVirtual(playerId, playerName, crate, amount, silent = true, KeyGiveSource.EDITOR)
-                    }
-                    MutationKind.TAKE -> keyService.takeVirtualKeys(playerId, crateId, amount)
-                    MutationKind.SET -> keyService.setVirtualKeys(playerId, crateId, amount)
-                    MutationKind.CLEAR -> keyService.setVirtualKeys(playerId, crateId, 0)
+        val result = runCatching {
+            when (kind) {
+                MutationKind.GIVE -> {
+                    val keyGives = checkNotNull(SlateAPI.plugin()?.keyGives) { "Slate is not initialized" }
+                    keyGives.giveVirtual(playerId, playerName, crate, amount, silent = true, KeyGiveSource.EDITOR)
                 }
-            }.onFailure {
+                MutationKind.TAKE -> keyService.takeVirtualKeys(playerId, crateId, amount)
+                MutationKind.SET -> keyService.setVirtualKeys(playerId, crateId, amount)
+                MutationKind.CLEAR -> keyService.setVirtualKeys(playerId, crateId, 0)
+            }
+        }.onFailure {
+            if (it !is CancellationException) {
+                LogUtil.error("storage", "Failed to ${kind.label.lowercase()} virtual keys of crate $crateId", it)
+            }
+        }
+        val finalAmount = runCatching { keyService.getVirtualKeys(playerId, crateId) }
+            .onFailure {
                 if (it !is CancellationException) {
-                    LogUtil.error("storage", "Failed to ${kind.label.lowercase()} virtual keys of crate $crateId", it)
+                    LogUtil.error("storage", "Failed to read virtual keys of crate $crateId", it)
                 }
             }
-            val finalAmount = runCatching { keyService.getVirtualKeys(playerId, crateId) }
-                .onFailure {
-                    if (it !is CancellationException) {
-                        LogUtil.error("storage", "Failed to read virtual keys of crate $crateId", it)
-                    }
-                }
-                .getOrDefault(0)
-            rebuildAndRefresh(context.player, context.session.inventory)
-            CommandMessages.dispatchForSender(context.player) {
-                result.onSuccess {
-                    GuiSounds.success(context.player)
-                    CommandMessages.chat(
-                        context.player,
-                        MessageKeys.GUI_KEY_MANAGER_RESULT,
-                        mapOf("action" to kind.label, "result" to "$crateId now $finalAmount"),
-                    )
-                }.onFailure { err ->
-                    GuiSounds.denied(context.player)
-                    CommandMessages.chat(
-                        context.player,
-                        MessageKeys.KEYS_OPERATION_FAILED,
-                        mapOf("operation" to kind.label.lowercase(), "error" to (err.message ?: "error")),
-                    )
-                }
+            .getOrDefault(0)
+        CommandMessages.dispatchForSender(context.player) {
+            result.onSuccess {
+                GuiSounds.success(context.player)
+                CommandMessages.chat(
+                    context.player,
+                    MessageKeys.GUI_KEY_MANAGER_RESULT,
+                    mapOf("action" to kind.label, "result" to "$crateId now $finalAmount"),
+                )
+            }.onFailure { err ->
+                GuiSounds.denied(context.player)
+                CommandMessages.chat(
+                    context.player,
+                    MessageKeys.KEYS_OPERATION_FAILED,
+                    mapOf("operation" to kind.label.lowercase(), "error" to (err.message ?: "error")),
+                )
             }
         }
     }
@@ -255,10 +270,44 @@ class KeyManagerGui(
         }
     }
 
-    private enum class MutationKind(val label: String) {
-        GIVE("Give"),
-        TAKE("Take"),
-        SET("Set"),
-        CLEAR("Clear"),
+    /** A change of a player's virtual keys, with the key of the question that asks its amount, or null for none. */
+    private enum class MutationKind(val label: String, val questionKey: String?) {
+        GIVE("Give", "messages.gui.ask.key_manager.give"),
+        TAKE("Take", "messages.gui.ask.key_manager.take"),
+        SET("Set", "messages.gui.ask.key_manager.set"),
+        CLEAR("Clear", null),
+    }
+}
+
+/**
+ * The head of the player a [KeyManagerGui] manages, built by [SkullBuilder.fromUuid] with the player's skin. The
+ * lookup runs on the executor of the [SkullBuilder] [skulls] gives, or not at all when it gives none. Thread-safe.
+ */
+internal class ManagedPlayerHead(private val skulls: () -> SkullBuilder?) {
+    @Volatile
+    private var wanted: UUID? = null
+
+    @Volatile
+    private var looked: Pair<UUID, ItemStack>? = null
+
+    /** A copy of the head of [playerId], or null until its lookup has completed. */
+    fun of(playerId: UUID): ItemStack? = looked?.takeIf { it.first == playerId }?.second?.clone()
+
+    /**
+     * Starts the lookup of the head of [playerId] in place of any lookup before. When it completes, unless another
+     * lookup started since, [of] gives the head, and [redraw] runs on the thread that completed it if this call has
+     * returned by then. A lookup that completes within this call, as one of a cached skin does, runs no [redraw], so
+     * the caller draws the head. A lookup that completes exceptionally leaves no head.
+     */
+    fun lookUp(playerId: UUID, redraw: () -> Unit) {
+        wanted = playerId
+        val builder = skulls() ?: return
+        val settled = AtomicBoolean()
+        builder.fromUuid(playerId).thenAccept { built ->
+            if (wanted != playerId) return@thenAccept
+            looked = playerId to built
+            if (!settled.compareAndSet(false, true)) redraw()
+        }
+        settled.compareAndSet(false, true)
     }
 }

@@ -8,7 +8,9 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.command.sub.RewardMutationSupport
 import so.alaz.slate.crate.CrateDefinition
+import so.alaz.slate.crate.PrizeGrant
 import so.alaz.slate.crate.PrizeItem
+import so.alaz.slate.economy.MoneyAmounts
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
@@ -21,8 +23,10 @@ import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
+import so.alaz.slate.probability.SelectionStructure
 import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.taffy.platform.EntityUnavailableException
+import so.alaz.taffy.platform.ItemBuilder
 
 /**
  * Reward Editor.
@@ -30,21 +34,29 @@ import so.alaz.taffy.platform.EntityUnavailableException
  * 5-row layout:
  *   - Row 0 (slot 4): prize header
  *   - Row 1: NAME(9), TIER(10), WEIGHT(11), CHANCE(12), BROADCAST(14)
- *   - Row 2: separator
- *   - Row 3: items (27-29), commands (30-31), messages (32-33), grant summary (34)
+ *   - Row 2: separator, with PREVIOUS(18), PAGE(22) and NEXT(26) of the parts in row 3
+ *   - Row 3 (27-35): a page of the reward's parts: its items, then its commands, its messages and its currency grants
  *   - Row 4: ADD-ITEM(36), ADD-CMD(37), ADD-MSG(38), ADD-GRANT(39), BACK(40), DELETE(43), SAVE(44)
  *
  * Uses an in-memory draft (`RewardEditorDraft`) so all mutations are previewed before Save
- * writes through to YAML and reloads the crate.
+ * writes through to YAML and reloads the crate. With [newRewardId] the draft starts with a new reward of that id,
+ * selected, which Save writes.
  */
 class RewardEditorGui(
     private val crate: CrateDefinition,
     selectedRewardId: String? = null,
+    newRewardId: String? = null,
 ) : SlateGui(
     title = GuiTitle.message(MessageKeys.GUI_REWARD_EDITOR_TITLE, mapOf("crate" to crate.id)),
     rows = 5,
 ) {
     private val draft: RewardEditorDraft = RewardEditorDraft.fromCrate(crate, selectedRewardId)
+    private var partsPage: Int = 0
+    private var pagedRewardId: String? = null
+
+    init {
+        if (newRewardId != null) draft.createReward(newRewardId)
+    }
 
     override suspend fun onBeforeOpen(player: Player) {
         val border = StaticSlot(blank())
@@ -65,7 +77,7 @@ class RewardEditorGui(
         slot(12, fieldTile(Material.CLOCK, "Chance", reward.chance?.let { "${it}%" } ?: "(auto)") { promptChance(it) })
         slot(14, fieldTile(if (reward.broadcast) Material.BELL else Material.GRAY_DYE, "Broadcast", reward.broadcast.toString()) { toggleBroadcast(it) })
 
-        renderRow3(reward)
+        renderParts(reward)
         renderRow4()
     }
 
@@ -95,20 +107,26 @@ class RewardEditorGui(
         return StaticSlot(stack)
     }
 
-    private fun renderRow3(reward: RewardMutationSupport.RewardEntry) {
-        val itemSlots = listOf(27, 28, 29)
-        for ((i, prizeItem) in reward.items.take(itemSlots.size).withIndex()) {
-            slot(itemSlots[i], itemTile(prizeItem, i))
+    private fun renderParts(reward: RewardMutationSupport.RewardEntry) {
+        if (reward.id != pagedRewardId) {
+            pagedRewardId = reward.id
+            partsPage = 0
         }
-        val cmdSlots = listOf(30, 31)
-        for ((i, cmd) in reward.commands.take(cmdSlots.size).withIndex()) {
-            slot(cmdSlots[i], commandTile(cmd, i))
+        val parts = draft.selectedParts()
+        val totalPages = ((parts.size + PART_SLOTS.size - 1) / PART_SLOTS.size).coerceAtLeast(1)
+        partsPage = partsPage.coerceIn(0, totalPages - 1)
+        for ((i, part) in parts.drop(partsPage * PART_SLOTS.size).take(PART_SLOTS.size).withIndex()) {
+            val tile = when (part) {
+                is RewardPart.Item -> itemTile(part.item, part.index)
+                is RewardPart.Command -> commandTile(part.command, part.index)
+                is RewardPart.Message -> messageTile(part.message, part.index)
+                is RewardPart.Grant -> grantTile(reward, part.grant, part.index)
+            }
+            slot(PART_SLOTS[i], tile)
         }
-        val msgSlots = listOf(32, 33)
-        for ((i, msg) in reward.messages.take(msgSlots.size).withIndex()) {
-            slot(msgSlots[i], messageTile(msg, i))
-        }
-        slot(34, grantSummaryTile(reward))
+        slot(18, previousPageTile())
+        slot(22, pageIndicatorTile(totalPages, parts.size))
+        slot(26, nextPageTile(totalPages))
     }
 
     private fun renderRow4() {
@@ -122,34 +140,54 @@ class RewardEditorGui(
     }
 
     private suspend fun promptName(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter reward display name.") ?: return
+        val value = EditorPromptSupport.prompt(
+            context,
+            "messages.gui.ask.reward.name",
+            initial = draft.selectedReward()?.name.orEmpty(),
+        ) ?: return
         applyMutation(context, draft.setSelectedName(value))
     }
 
+    /**
+     * Asks for a tier of the crate to put the selected reward in, and refuses any other answer, a blank one included,
+     * since every reward of a tiered crate has a tier. On a crate that is not tiered, refuses without asking.
+     */
     private suspend fun promptTier(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter tier id (blank to clear).") ?: return
+        if (crate.selection.structure != SelectionStructure.TIERS) {
+            applyMutation(context, RewardMutationSupport.MutationResult(false, RewardMutationSupport.Error.INVALID_MODE))
+            return
+        }
+        val tiers = crate.tiers.keys
+        val values = mapOf("tiers" to tiers.joinToString(", "))
+        val value = EditorPromptSupport.prompt(
+            context,
+            "messages.gui.ask.reward.tier",
+            values,
+            initial = draft.selectedReward()?.tier.orEmpty(),
+        ) { answer ->
+            if (answer.trim() in tiers) null else EditorPromptSupport.reason("messages.gui.ask.reward.tier_invalid", values)
+        } ?: return
         applyMutation(context, draft.setSelectedTier(value.trim()))
     }
 
     private suspend fun promptWeight(context: GuiClickContext) {
-        val raw = EditorPromptSupport.prompt(context, "Enter positive integer weight.") ?: return
-        val parsed = raw.trim().toIntOrNull()
-        if (parsed == null || parsed <= 0) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Weight must be a positive integer.</red>", withPrefix = true)
-            return
-        }
+        val parsed = EditorPromptSupport.promptValue(
+            context,
+            "messages.gui.ask.reward.weight",
+            "messages.gui.ask.reward.weight_invalid",
+            initial = draft.selectedReward()?.weight?.toString().orEmpty(),
+        ) { raw -> raw.trim().toIntOrNull()?.takeIf { it > 0 } } ?: return
         applyMutation(context, draft.setSelectedWeight(parsed))
     }
 
     private suspend fun promptChance(context: GuiClickContext) {
-        val raw = EditorPromptSupport.prompt(context, "Enter chance % (0.000001-100).") ?: return
-        val parsed = raw.trim().toDoubleOrNull()
-        if (parsed == null) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>Invalid chance value.</red>", withPrefix = true)
-            return
-        }
+        val parsed = EditorPromptSupport.promptValue(
+            context,
+            "messages.gui.ask.reward.chance",
+            "messages.gui.ask.reward.chance_invalid",
+            initial = draft.selectedReward()?.chance?.toString().orEmpty(),
+            check = { if (it > 0.0 && it <= 100.0) null else "messages.gui.ask.reward.chance_range" },
+        ) { it.trim().toDoubleOrNull() } ?: return
         applyMutation(context, draft.setSelectedChance(parsed))
     }
 
@@ -159,32 +197,63 @@ class RewardEditorGui(
     }
 
     private suspend fun addItemFromHand(context: GuiClickContext) {
-        val dispatcher = SlateAPI.scheduler() ?: return
+        val held = heldItem(context) ?: return
+        val existing = draft.selectedReward()?.items ?: emptyList()
+        applyMutation(context, draft.setSelectedItems(existing + held))
+    }
+
+    private suspend fun replaceItemFromHand(context: GuiClickContext, index: Int) {
+        val held = heldItem(context) ?: return
+        applyMutation(context, draft.setSelectedItemAt(index, held))
+    }
+
+    /**
+     * The item in the main hand of the clicking player, read on the player's thread, or null after telling the player
+     * to hold one when the hand is empty.
+     */
+    private suspend fun heldItem(context: GuiClickContext): PrizeItem? {
+        val dispatcher = SlateAPI.scheduler() ?: return null
         val held = try {
             dispatcher.runForPlayer(context.player) { context.player.inventory.itemInMainHand.clone() }
         } catch (_: EntityUnavailableException) {
-            return
+            return null
         }
-        if (held.type == Material.AIR) {
+        if (held.isEmpty) {
             GuiSounds.denied(context.player)
             CommandMessages.raw(context.player, "<red>Hold an item in your main hand first.</red>", withPrefix = true)
-            return
+            return null
         }
-        val existing = draft.selectedReward()?.items ?: emptyList()
-        val newItems = existing + PrizeItem(serialized = serializeItemStack(held))
-        applyMutation(context, draft.setSelectedItems(newItems))
+        return PrizeItem(serialized = ItemBuilder.serialize(held))
     }
 
     private suspend fun addCommand(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter command (no leading slash).") ?: return
+        val value = EditorPromptSupport.prompt(context, "messages.gui.ask.reward.add_command") ?: return
         val existing = draft.selectedReward()?.commands ?: emptyList()
         applyMutation(context, draft.setSelectedCommands(existing + value.trim()))
     }
 
     private suspend fun addMessage(context: GuiClickContext) {
-        val value = EditorPromptSupport.prompt(context, "Enter message line.") ?: return
+        val value = EditorPromptSupport.prompt(context, "messages.gui.ask.reward.add_message") ?: return
         val existing = draft.selectedReward()?.messages ?: emptyList()
         applyMutation(context, draft.setSelectedMessages(existing + value))
+    }
+
+    private suspend fun editCommand(context: GuiClickContext, index: Int) {
+        val value = EditorPromptSupport.prompt(
+            context,
+            MessageKeys.GUI_REWARD_EDITOR_EDIT_COMMAND_PROMPT,
+            initial = draft.selectedReward()?.commands?.getOrNull(index).orEmpty(),
+        ) ?: return
+        applyMutation(context, draft.setSelectedCommandAt(index, value.trim()))
+    }
+
+    private suspend fun editMessage(context: GuiClickContext, index: Int) {
+        val value = EditorPromptSupport.prompt(
+            context,
+            MessageKeys.GUI_REWARD_EDITOR_EDIT_MESSAGE_PROMPT,
+            initial = draft.selectedReward()?.messages?.getOrNull(index).orEmpty(),
+        ) ?: return
+        applyMutation(context, draft.setSelectedMessageAt(index, value))
     }
 
     private suspend fun addGrant(context: GuiClickContext) {
@@ -192,6 +261,7 @@ class RewardEditorGui(
         CommandMessages.raw(
             context.player,
             "<yellow>Currency grants are configured via the YAML <gray>prizes.{id}.grants:</gray> list. Edit the file directly.</yellow>",
+            mapOf("id" to draft.selectedReward()?.let { it.sourceId ?: it.id }.orEmpty()),
             withPrefix = true,
         )
     }
@@ -206,7 +276,7 @@ class RewardEditorGui(
     }
 
     private suspend fun saveDraft(context: GuiClickContext) {
-        val loaded = EditorCrateAccess.loadForEdit(crate.id)
+        val loaded = EditorCrateAccess.edit(crate.id, crate)
         if (loaded == null) {
             GuiSounds.denied(context.player)
             CommandMessages.raw(context.player, "<red>Crate file is missing.</red>", withPrefix = true)
@@ -224,12 +294,8 @@ class RewardEditorGui(
             return
         }
         draft.writeToYaml(loaded.yaml)
-        val result = EditorCrateAccess.saveAndReload(loaded.file, loaded.yaml)
-        if (!result.success) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(context.player, "<red>{error}</red>", mapOf("error" to (result.message ?: "Save failed.")), withPrefix = true)
-            return
-        }
+        val selected = draft.selectedRewardId
+        if (!EditorCrateAccess.save(context.player, loaded) { reopen(it, selected) }) return
         GuiSounds.success(context.player)
         SlateAPI.messages()?.sendActionBar(context.player, MessageKeys.GUI_REWARD_EDITOR_SAVE_OK, mapOf("crate" to crate.id))
         val refreshed = EditorCrateAccess.findCrate(crate.id)
@@ -239,8 +305,8 @@ class RewardEditorGui(
     }
 
     private suspend fun addRewardTile(): StaticSlot = actionTile(Material.LIME_DYE, "Add Reward", "messages.gui.reward_editor.add_reward_lore") { context ->
-        val rewardId = EditorPromptSupport.prompt(context, "Enter new reward id.") ?: return@actionTile
-        applyMutation(context, draft.createReward(rewardId.trim()))
+        val rewardId = askRewardId(context, draft.state.rewards.keys) ?: return@actionTile
+        applyMutation(context, draft.createReward(rewardId))
     }
 
     private fun blank(): ItemStack {
@@ -274,12 +340,10 @@ class RewardEditorGui(
             meta.lore(GuiText.lore(MessageKeys.GUI_REWARD_EDITOR_ITEM_LORE, mapOf("index" to index)))
         }
         return StaticSlot(stack) { ctx ->
-            if (ctx.clickType == ClickType.SHIFT_RIGHT) {
-                val updated = (draft.selectedReward()?.items ?: emptyList()).toMutableList()
-                if (index < updated.size) {
-                    updated.removeAt(index)
-                    applyMutation(ctx, draft.setSelectedItems(updated))
-                }
+            when (ctx.clickType) {
+                ClickType.SHIFT_RIGHT -> applyMutation(ctx, draft.setSelectedItemAt(index, null))
+                ClickType.LEFT -> replaceItemFromHand(ctx, index)
+                else -> Unit
             }
         }
     }
@@ -291,12 +355,10 @@ class RewardEditorGui(
             meta.lore(GuiText.lore(MessageKeys.GUI_REWARD_EDITOR_COMMAND_LORE, mapOf("index" to index)))
         }
         return StaticSlot(item) { ctx ->
-            if (ctx.clickType == ClickType.SHIFT_RIGHT) {
-                val updated = (draft.selectedReward()?.commands ?: emptyList()).toMutableList()
-                if (index < updated.size) {
-                    updated.removeAt(index)
-                    applyMutation(ctx, draft.setSelectedCommands(updated))
-                }
+            when (ctx.clickType) {
+                ClickType.SHIFT_RIGHT -> applyMutation(ctx, draft.setSelectedCommandAt(index, null))
+                ClickType.LEFT -> editCommand(ctx, index)
+                else -> Unit
             }
         }
     }
@@ -308,21 +370,65 @@ class RewardEditorGui(
             meta.lore(GuiText.lore(MessageKeys.GUI_REWARD_EDITOR_MESSAGE_LORE, mapOf("index" to index)))
         }
         return StaticSlot(item) { ctx ->
-            if (ctx.clickType == ClickType.SHIFT_RIGHT) {
-                val updated = (draft.selectedReward()?.messages ?: emptyList()).toMutableList()
-                if (index < updated.size) {
-                    updated.removeAt(index)
-                    applyMutation(ctx, draft.setSelectedMessages(updated))
-                }
+            when (ctx.clickType) {
+                ClickType.SHIFT_RIGHT -> applyMutation(ctx, draft.setSelectedMessageAt(index, null))
+                ClickType.LEFT -> editMessage(ctx, index)
+                else -> Unit
             }
         }
     }
 
-    private fun grantSummaryTile(reward: RewardMutationSupport.RewardEntry): StaticSlot {
+    private fun grantTile(reward: RewardMutationSupport.RewardEntry, grant: PrizeGrant, index: Int): StaticSlot {
         val item = ItemStack(Material.GOLD_NUGGET)
+        val amount = when (grant) {
+            is PrizeGrant.CurrencyGrant -> MoneyAmounts.format(SlateAPI.economy(), grant.amount)
+        }
+        val placeholders = mapOf("amount" to amount, "index" to index, "id" to (reward.sourceId ?: reward.id))
         item.editMeta { meta ->
-            meta.displayName(GuiText.component(MessageKeys.GUI_REWARD_EDITOR_GRANT_NAME))
-            meta.lore(GuiText.lore(MessageKeys.GUI_REWARD_EDITOR_GRANT_LORE))
+            meta.displayName(GuiText.component(MessageKeys.GUI_REWARD_EDITOR_GRANT_NAME, placeholders))
+            meta.lore(GuiText.lore(MessageKeys.GUI_REWARD_EDITOR_GRANT_LORE, placeholders))
+        }
+        return StaticSlot(item)
+    }
+
+    private fun previousPageTile(): StaticSlot {
+        val item = ItemStack(if (partsPage > 0) Material.ARROW else Material.GRAY_DYE)
+        item.editMeta { meta ->
+            meta.displayName(GuiText.component(MessageKeys.GUI_CONTROL_PREV_NAME))
+            meta.lore(GuiText.lore(MessageKeys.GUI_CONTROL_PREV_LORE))
+        }
+        return StaticSlot(item) { ctx ->
+            if (partsPage > 0) {
+                partsPage -= 1
+                GuiSounds.pageTurn(ctx.player)
+            } else {
+                GuiSounds.denied(ctx.player)
+            }
+        }
+    }
+
+    private fun nextPageTile(totalPages: Int): StaticSlot {
+        val item = ItemStack(if (partsPage + 1 < totalPages) Material.ARROW else Material.GRAY_DYE)
+        item.editMeta { meta ->
+            meta.displayName(GuiText.component(MessageKeys.GUI_CONTROL_NEXT_NAME))
+            meta.lore(GuiText.lore(MessageKeys.GUI_CONTROL_NEXT_LORE))
+        }
+        return StaticSlot(item) { ctx ->
+            if (partsPage + 1 < totalPages) {
+                partsPage += 1
+                GuiSounds.pageTurn(ctx.player)
+            } else {
+                GuiSounds.denied(ctx.player)
+            }
+        }
+    }
+
+    private fun pageIndicatorTile(totalPages: Int, count: Int): StaticSlot {
+        val item = ItemStack(Material.PAPER)
+        val placeholders = mapOf("page" to (partsPage + 1), "total" to totalPages, "count" to count)
+        item.editMeta { meta ->
+            meta.displayName(GuiText.component(MessageKeys.GUI_CONTROL_PAGE_INDICATOR_NAME, placeholders))
+            meta.lore(GuiText.lore(MessageKeys.GUI_CONTROL_PAGE_INDICATOR_LORE, placeholders))
         }
         return StaticSlot(item)
     }
@@ -359,14 +465,39 @@ class RewardEditorGui(
             RewardMutationSupport.Error.INVALID_CHANCE -> "Chance must be between 0 and 100."
             RewardMutationSupport.Error.INVALID_MODE -> "Field not valid for current selection mode."
             RewardMutationSupport.Error.INVALID_TIER -> "Unknown tier."
-            RewardMutationSupport.Error.ITEMS_REQUIRED -> "At least one item entry required."
+            RewardMutationSupport.Error.CONTENT_REQUIRED ->
+                "A reward needs at least one item, command, message or currency grant."
             null -> "Reward edit failed."
         }
         CommandMessages.raw(context.player, "<red>{error}</red>", mapOf("error" to message), withPrefix = true)
     }
 
-    private fun serializeItemStack(stack: ItemStack): String {
-        val bytes = stack.serializeAsBytes()
-        return java.util.Base64.getEncoder().encodeToString(bytes)
+    companion object {
+        private val PART_SLOTS = (27..35).toList()
+        private val REWARD_ID = Regex("^[A-Za-z0-9_-]+$")
+
+        /**
+         * The menu a save of the reward [selected] opens for [crate], the crate in effect after the save: the reward
+         * editor on [selected], or on the first reward of [crate] when [crate] has no reward [selected], or the
+         * Rewards tab of the crate editor when [crate] has no reward.
+         */
+        internal fun reopen(crate: CrateDefinition, selected: String?): SlateGui =
+            if (crate.prizes.isEmpty()) {
+                CrateEditorGui(crate, CrateEditorGui.Tab.REWARDS)
+            } else {
+                RewardEditorGui(crate, selected)
+            }
+
+        /**
+         * Asks the player of [context] for the id of a new reward: letters, digits, `_` and `-`, and none of [taken].
+         * Gives the id, or null when the ask ended without one.
+         */
+        internal suspend fun askRewardId(context: GuiClickContext, taken: Set<String>): String? =
+            EditorPromptSupport.promptValue(
+                context,
+                "messages.gui.ask.reward.id",
+                "messages.gui.ask.reward.id_invalid",
+                check = { if (it in taken) "messages.gui.ask.reward.id_taken" else null },
+            ) { raw -> raw.trim().takeIf(REWARD_ID::matches) }
     }
 }

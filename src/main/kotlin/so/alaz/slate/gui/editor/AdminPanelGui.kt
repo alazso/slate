@@ -6,6 +6,7 @@ import org.bukkit.inventory.ItemStack
 import so.alaz.slate.admin.AdminActions
 import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.command.sub.CommandMessages
+import so.alaz.slate.command.sub.ReloadCommand
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSession
 import so.alaz.slate.gui.GuiSlot
@@ -161,6 +162,7 @@ class AdminPanelGui : SlateGui(
                         "failed" to summary.filesFailed,
                     ),
                 )
+                ReloadCommand.reportConfig(context.player, result)
             }
         }
     }

@@ -52,10 +52,11 @@ class CrateAmountUnits internal constructor(
 
     /**
      * Deletes [FILE_NAME] from the crates folder when it is there and no crate file in the folder or in any subfolder,
-     * also when [recursive] is false, still has layout version 0, as [CrateFileUpgrades.olderFiles] reads it, and from
-     * then on converts no amount of a file without `config-version`. Returns whether it deleted the file. When
-     * [recursive] is false, the version 0 files in subfolders are named in a warning, as no load reads them. A folder
-     * that cannot be listed or a file that cannot be deleted is logged as a warning and keeps the conversion running.
+     * also when [recursive] is false, still has a layout version below [CrateFileUpgrades.MAJOR_UNITS_VERSION], as
+     * [CrateFileUpgrades.olderFiles] reads it, and from then on converts no amount of a file without `config-version`.
+     * Returns whether it deleted the file. When [recursive] is false, the version 0 files in subfolders are named in a
+     * warning, as no load reads them. A folder that cannot be listed or a file that cannot be deleted is logged as a
+     * warning and keeps the conversion running.
      */
     @Synchronized
     fun finishWhenDone(recursive: Boolean): Boolean {
@@ -63,7 +64,7 @@ class CrateAmountUnits internal constructor(
         val record = folder.resolve(FILE_NAME)
         if (!Files.exists(record)) return false
         val older = try {
-            CrateFileUpgrades.olderFiles(folder, recursive = true)
+            CrateFileUpgrades.olderFiles(folder, recursive = true, CrateFileUpgrades.MAJOR_UNITS_VERSION)
         } catch (failure: IOException) {
             LogUtil.warn("Could not read the crates folder to check that every crate file is converted: ${failure.message}")
             return false
@@ -72,7 +73,7 @@ class CrateAmountUnits internal constructor(
             val unloaded = if (recursive) emptyList() else older.filter { '/' in it }
             if (unloaded.isNotEmpty()) {
                 LogUtil.warn(
-                    "Crate files in subfolders of the crates folder are not loaded while crateScanRecursive is " +
+                    "Crate files in subfolders of the crates folder are not loaded while crate-scan-recursive is " +
                         "false, so their currency amounts are not yet converted from the minor units of Slate 0.6.0: " +
                         "${unloaded.joinToString()}. The conversion keeps running until they are loaded, moved out " +
                         "of the crates folder or deleted.",
@@ -109,9 +110,9 @@ class CrateAmountUnits internal constructor(
         private val VERSION_TEXT = Regex("\\d{1,9}")
 
         private val RECORD_COMMENT = listOf(
-            "Slate converts the currency amounts of crate files without config-version 1 from the minor",
-            "units of Slate 0.6.0 with these decimal places, and deletes this file once every crate file",
-            "in this folder and its subfolders has config-version 1.",
+            "Slate converts the currency amounts of crate files of config-version 0, or without one, from",
+            "the minor units of Slate 0.6.0 with these decimal places, and deletes this file once every",
+            "crate file in this folder and its subfolders has config-version 1 or later.",
         )
 
         /** Converts no amount but those of a file that writes `config-version: 0`, and writes nothing. */
@@ -155,11 +156,11 @@ class CrateAmountUnits internal constructor(
             if (recorded == null) {
                 LogUtil.warn(
                     "crates/$FILE_NAME does not hold decimal places from 0 to 9 under $DECIMALS_KEY; the currency " +
-                        "amounts of crate files without config-version 1 are converted with $decimals",
+                        "amounts of crate files of config-version 0, or without one, are converted with $decimals",
                 )
             }
             LogUtil.info(
-                "Converting the currency amounts of crate files without config-version 1 from the minor units of " +
+                "Converting the currency amounts of crate files of config-version 0, or without one, from the minor units of " +
                     "Slate 0.6.0 with $decimals decimal places, as crates/$FILE_NAME records",
             )
             return CrateAmountUnits(cratesFolder, AmountConversion(decimals, decimals, refuseUnversioned = false))

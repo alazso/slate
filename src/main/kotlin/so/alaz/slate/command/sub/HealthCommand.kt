@@ -25,7 +25,7 @@ object HealthCommand {
                     MessageKeys.HEALTH_SUMMARY,
                     mapOf(
                         "crates" to crates,
-                        "debug" to plugin.configManager.current.debug,
+                        "debug" to plugin.configManager.debug.isOn,
                     ),
                 )
                 Command.SINGLE_SUCCESS

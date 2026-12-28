@@ -63,6 +63,21 @@ enum class KeyProvider(
             return of(plugin)
         }
 
+        /**
+         * The provider of a crate file's key: [provider], its `key.provider`, read as [parse] reads it, or when
+         * [provider] is null or blank and [itemId], its `key.item-id`, starts with a [CustomItemPlugin] key or alias
+         * and a colon, as in `nexo:ruby`, the provider of that plugin, as a reward item reads an `item-id` without a
+         * `provider`.
+         *
+         * @return the provider, or null when [provider] names none
+         */
+        fun of(provider: String?, itemId: String?): KeyProvider? {
+            if (!provider.isNullOrBlank()) return parse(provider)
+            val id = itemId?.trim().orEmpty()
+            if (!CustomItemReference.namesPlugin(id)) return Vanilla
+            return CustomItemPlugin.byKey(id.substringBefore(':'))?.let(::of) ?: Vanilla
+        }
+
         /** The provider of keys built by [plugin], or null when Slate has none for it. */
         fun of(plugin: CustomItemPlugin): KeyProvider? = entries.firstOrNull { it.plugin == plugin }
 

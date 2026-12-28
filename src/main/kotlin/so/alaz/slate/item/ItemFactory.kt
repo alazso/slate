@@ -1,13 +1,21 @@
 package so.alaz.slate.item
 
+import net.kyori.adventure.text.Component
 import org.bukkit.Material
+import org.bukkit.NamespacedKey
 import org.bukkit.inventory.ItemStack
+import org.bukkit.persistence.PersistentDataType
+import so.alaz.slate.message.SlateText
+import so.alaz.slate.util.LogUtil
 import so.alaz.taffy.hooks.CustomItems
+import so.alaz.taffy.platform.ItemBuilder
+import so.alaz.taffy.platform.PdcKey
 
 /**
  * The item of a reward, key or menu tile: a serialized stack when [serialized] is set and decodes, otherwise the
  * custom item [customItem] names when it is set, otherwise [material] with an optional `x 3`, `* 3` or `:3` amount
- * suffix.
+ * suffix. [serialized] is read by [ItemBuilder.deserializeAnyOrThrow], so it is a `serialized:<base64>` reference or
+ * the bare base64 Slate 0.6.0 wrote.
  */
 data class ItemBuildRequest(
     val material: String? = null,
@@ -17,6 +25,13 @@ data class ItemBuildRequest(
     val overlay: ItemOverlay = ItemOverlay(),
 )
 
+/**
+ * What [ItemFactory] sets on a built item through [ItemBuilder]: the name and lore, rendered as owner text without
+ * the default italic, the glint when [glint] is true, the item model when [itemModel] is a namespaced key, the floats
+ * of the custom model data, and each [pdc] value as a string under the namespaced key it is mapped from. A null [name]
+ * or [lore], an empty [lore] or [customModelData], a [glint] that is not true and an [itemModel] that is not a
+ * namespaced key set nothing, and a [pdc] entry whose key is not a namespaced key is skipped.
+ */
 data class ItemOverlay(
     val name: String? = null,
     val lore: List<String>? = null,
@@ -24,15 +39,25 @@ data class ItemOverlay(
     val customModelData: List<Float> = emptyList(),
     val itemModel: String? = null,
     val pdc: Map<String, String> = emptyMap(),
-)
+) {
+    /** Whether the overlay sets nothing, so a built item is left as it was built. */
+    fun isEmpty(): Boolean =
+        name == null && lore.isNullOrEmpty() && glint != true && customModelData.isEmpty() &&
+            itemModelKey() == null && pdc.isEmpty()
+
+    /** [itemModel] as a namespaced key, or null when it is blank or not one. */
+    fun itemModelKey(): NamespacedKey? = itemModel?.trim()?.takeIf { it.isNotEmpty() }?.let(NamespacedKey::fromString)
+}
 
 /**
  * What [ItemFactory.buildOutcome] made of a request: the item, or none with [customItemMiss] set when the custom item
- * plugin built none.
+ * plugin built none. [undecodable] is why the serialized stack of the request did not decode, when it did not, also
+ * when the custom item or material of the request was built in its place.
  */
 data class ItemBuildOutcome(
     val item: ItemStack?,
     val customItemMiss: CustomItems.Built.Reason? = null,
+    val undecodable: String? = null,
 )
 
 /**
@@ -50,25 +75,71 @@ object ItemFactory {
 
     fun build(request: ItemBuildRequest): ItemStack? = buildOutcome(request).item
 
-    /** Builds the item of [request] as [build] does, and says why a custom item was not built. */
+    /**
+     * Builds the item of [request] as [build] does, and says why a custom item was not built or the serialized stack
+     * did not decode. A decoded stack keeps its own amount, and the overlay of [request] is applied to the built item
+     * through [ItemBuilder], or the item is left as built when the overlay [ItemOverlay.isEmpty].
+     *
+     * @throws IllegalArgumentException naming the overlay, when the server refuses the overlay of [request] on the
+     *     built item
+     */
     fun buildOutcome(request: ItemBuildRequest): ItemBuildOutcome {
-        val decoded = request.serialized?.takeIf { it.isNotBlank() }?.let(ItemStackCodec::deserialize)
-        if (decoded != null) return finish(decoded, request)
+        var undecodable: String? = null
+        val serialized = request.serialized?.takeIf { it.isNotBlank() }
+        if (serialized != null) {
+            val decoded = try {
+                ItemBuilder.deserializeAnyOrThrow(serialized)
+            } catch (failure: IllegalArgumentException) {
+                undecodable = failure.message ?: failure.javaClass.simpleName
+                null
+            }
+            if (decoded != null) return finish(decoded, request)
+        }
         val customItem = request.customItem
         if (customItem != null) {
             val built = SlateCustomItems.build(customItem)
-            val item = built.item() ?: return ItemBuildOutcome(null, built.reason())
+            val item = built.item() ?: return ItemBuildOutcome(null, built.reason(), undecodable)
             item.amount = request.amount.coerceAtLeast(1)
-            return finish(item, request)
+            return finish(item, request, undecodable)
         }
-        return vanilla(request)?.let { finish(it, request) } ?: ItemBuildOutcome(null)
+        return vanilla(request)?.let { finish(it, request, undecodable) } ?: ItemBuildOutcome(null, null, undecodable)
     }
 
-    private fun finish(stack: ItemStack, request: ItemBuildRequest): ItemBuildOutcome {
+    private fun finish(stack: ItemStack, request: ItemBuildRequest, undecodable: String? = null): ItemBuildOutcome {
         stack.amount = stack.amount.coerceAtLeast(1)
-        ItemOverlaySupport.applyItemOverlay(stack, request.overlay)
-        return ItemBuildOutcome(stack)
+        val item = try {
+            applyOverlay(stack, request.overlay)
+        } catch (failure: IllegalArgumentException) {
+            throw IllegalArgumentException(
+                "the name, lore, glint, model or pdc of the item could not be applied: " +
+                    (failure.message ?: failure.javaClass.simpleName),
+                failure,
+            )
+        }
+        return ItemBuildOutcome(item, undecodable = undecodable)
     }
+
+    /** [stack] with [overlay] applied through [ItemBuilder], as a copy, or [stack] itself when [overlay] is empty. */
+    private fun applyOverlay(stack: ItemStack, overlay: ItemOverlay): ItemStack {
+        if (overlay.isEmpty()) return stack
+        val builder = ItemBuilder(stack)
+        overlay.name?.let { builder.name(ownerLine(it)) }
+        overlay.lore?.let { lines -> builder.lore(lines.map(::ownerLine)) }
+        if (overlay.glint == true) builder.glow(true)
+        overlay.itemModelKey()?.let(builder::itemModel)
+        if (overlay.customModelData.isNotEmpty()) builder.customModelData(overlay.customModelData, LogUtil.logger())
+        overlay.pdc.forEach { (key, value) ->
+            val namespaced = NamespacedKey.fromString(key) ?: return@forEach
+            builder.tag(PdcKey(namespaced, PersistentDataType.STRING), value)
+        }
+        return builder.build()
+    }
+
+    /**
+     * [text] rendered as owner text under an empty parent. [ItemBuilder] sets italic false on the component it is
+     * given, so the parent takes it and an italic that [text] sets on its whole line still applies.
+     */
+    private fun ownerLine(text: String): Component = Component.text().append(SlateText.owner(text)).build()
 
     /**
      * Sets the custom items whose plugin failed to build them when the crates were last checked, replacing the set

@@ -18,8 +18,8 @@ class ConfigValidatorTest {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
         yaml.set("name", "")
-        yaml.set("requiredKeys", 0)
-        yaml.set("maxPulls", -2)
+        yaml.set("required-keys", 0)
+        yaml.set("max-pulls", -2)
         yaml.set("cooldown", "bad")
         yaml.set("key.material", "NOT_A_MATERIAL")
 
@@ -51,7 +51,7 @@ class ConfigValidatorTest {
         val yaml = YamlConfiguration()
         yaml.set("config-version", 1)
         yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("max-bulk-open-amount", 10)
         val result = validator.validate(file, yaml)
         assertTrue(result.isValid)
     }
@@ -79,7 +79,7 @@ class ConfigValidatorTest {
         val yaml = YamlConfiguration()
         yaml.set("config-version", 0)
         yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("max-bulk-open-amount", 10)
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
         assertTrue(result.errors.any { it.keyPath == "config-version" })
@@ -91,7 +91,7 @@ class ConfigValidatorTest {
         val yaml = YamlConfiguration()
         yaml.set("config-version", 1)
         yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("max-bulk-open-amount", 10)
         yaml.set("gui.menu.rows", 8)
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
@@ -103,10 +103,10 @@ class ConfigValidatorTest {
         val file = File("config.yml")
         val yaml = YamlConfiguration()
         yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 0)
+        yaml.set("max-bulk-open-amount", 0)
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "maxBulkOpenAmount" })
+        assertTrue(result.errors.any { it.keyPath == "max-bulk-open-amount" })
     }
 
     @Test
@@ -114,7 +114,7 @@ class ConfigValidatorTest {
         val file = File("config.yml")
         val yaml = YamlConfiguration()
         yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("max-bulk-open-amount", 10)
         yaml.set("anchors.break-confirmation.window-seconds", 0)
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
@@ -126,7 +126,7 @@ class ConfigValidatorTest {
         val yaml = YamlConfiguration()
         yaml.set("config-version", 1)
         yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("max-bulk-open-amount", 10)
         yaml.set("currency.default-provider", "ledger")
         yaml.set("currency.default-currency", "BadCurrency")
         yaml.set("currency.format.standard", "mars")
@@ -144,32 +144,32 @@ class ConfigValidatorTest {
     }
 
     @Test
-    fun `invalid key customModelData type fails validation`() {
+    fun `invalid key custom-model-data type fails validation`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
         yaml.set("name", "Demo")
         yaml.set("key.material", "TRIPWIRE_HOOK")
-        yaml.set("key.customModelData", "bad-value")
+        yaml.set("key.custom-model-data", "bad-value")
         yaml.set("prizes.p1.weight", 1)
         yaml.set("prizes.p1.messages", listOf("<green>ok</green>"))
 
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "key.customModelData" })
+        assertTrue(result.errors.any { it.keyPath == "key.custom-model-data" })
     }
 
     @Test
-    fun `malformed customItemId emits warning`() {
+    fun `malformed key item-model emits warning`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
         yaml.set("name", "Demo")
         yaml.set("key.material", "TRIPWIRE_HOOK")
-        yaml.set("key.customItemId", "INVALID*VALUE")
+        yaml.set("key.item-model", "INVALID*VALUE")
         yaml.set("prizes.p1.weight", 1)
         yaml.set("prizes.p1.messages", listOf("<green>ok</green>"))
 
         val result = validator.validate(file, yaml)
-        assertTrue(result.warnings.any { it.keyPath == "key.customItemId" })
+        assertTrue(result.warnings.any { it.keyPath == "key.item-model" })
     }
 
     @Test
@@ -188,7 +188,7 @@ class ConfigValidatorTest {
     }
 
     @Test
-    fun `nexo provider requires providerItemId`() {
+    fun `nexo provider requires key item-id`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
         yaml.set("name", "Demo")
@@ -199,11 +199,11 @@ class ConfigValidatorTest {
 
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "key.providerItemId" })
+        assertTrue(result.errors.any { it.keyPath == "key.item-id" })
     }
 
     @Test
-    fun `itemsadder provider requires providerItemId`() {
+    fun `itemsadder provider requires key item-id`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
         yaml.set("name", "Demo")
@@ -214,45 +214,84 @@ class ConfigValidatorTest {
 
         val result = validator.validate(file, yaml)
         assertFalse(result.isValid)
-        assertTrue(result.errors.any { it.keyPath == "key.providerItemId" })
+        assertTrue(result.errors.any { it.keyPath == "key.item-id" })
     }
 
     @Test
-    fun `itemsadder provider with providerItemId passes strict key validation`() {
+    fun `itemsadder provider with key item-id passes strict key validation`() {
         val file = createTempFile(suffix = ".yml").toFile()
         val yaml = YamlConfiguration()
         yaml.set("name", "Demo")
         yaml.set("key.material", "TRIPWIRE_HOOK")
         yaml.set("key.provider", "itemsadder")
-        yaml.set("key.providerItemId", "itemsadder:keys/demo_key")
+        yaml.set("key.item-id", "itemsadder:keys/demo_key")
         yaml.set("prizes.p1.weight", 1)
         yaml.set("prizes.p1.messages", listOf("<green>ok</green>"))
 
         val result = validator.validate(file, yaml)
-        assertTrue(result.errors.none { it.keyPath == "key.provider" || it.keyPath == "key.providerItemId" })
+        assertTrue(result.errors.none { it.keyPath == "key.provider" || it.keyPath == "key.item-id" })
     }
 
     @Test
     fun `a craftengine key id without a namespace is a load error naming the expected form`() {
         val yaml = crateWithCooldown("0s")
         yaml.set("key.provider", "craftengine")
-        yaml.set("key.providerItemId", "topaz")
+        yaml.set("key.item-id", "topaz")
 
         val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
-        val error = result.errors.single { it.keyPath == "key.providerItemId" }
+        val error = result.errors.single { it.keyPath == "key.item-id" }
         assertEquals(
-            "key.providerItemId: 'craftengine:topaz' has no namespace; expected craftengine:<namespace>:<id>, " +
+            "key.item-id: 'craftengine:topaz' has no namespace; expected craftengine:<namespace>:<id>, " +
                 "such as craftengine:default:topaz",
             error.message,
         )
     }
 
     @Test
+    fun `a key item-id that names its plugin needs no key provider, as a reward item-id needs none`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.item-id", "craftengine:topaz")
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertEquals(
+            "key.item-id: 'craftengine:topaz' has no namespace; expected craftengine:<namespace>:<id>, " +
+                "such as craftengine:default:topaz",
+            result.errors.single { it.keyPath == "key.item-id" }.message,
+        )
+        yaml.set("key.item-id", "nexo:ruby")
+        val valid = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+        assertTrue(valid.errors.none { it.keyPath.startsWith("key.") }, valid.errors.toString())
+        assertTrue(valid.warnings.none { it.keyPath.startsWith("key.") }, valid.warnings.toString())
+    }
+
+    @Test
+    fun `a key item-id that names no plugin is ignored with a warning, worded for a missing or a vanilla provider`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("key.item-id", "ruby")
+
+        val missing = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+        yaml.set("key.provider", "vanilla")
+        val vanilla = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertEquals(
+            "key.item-id 'ruby' names no item plugin and is ignored; write it as <plugin>:<id>, such as nexo:ruby, " +
+                "or set key.provider",
+            missing.warnings.single { it.keyPath == "key.item-id" }.message,
+        )
+        assertEquals(
+            "key.item-id is ignored when key.provider is vanilla",
+            vanilla.warnings.single { it.keyPath == "key.item-id" }.message,
+        )
+        assertTrue(missing.errors.none { it.keyPath.startsWith("key.") }, missing.errors.toString())
+    }
+
+    @Test
     fun `a craftengine key id with a namespace passes`() {
         val yaml = crateWithCooldown("0s")
         yaml.set("key.provider", "craftengine")
-        yaml.set("key.providerItemId", "craftengine:default:topaz")
+        yaml.set("key.item-id", "craftengine:default:topaz")
 
         val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
@@ -278,7 +317,7 @@ class ConfigValidatorTest {
         keys.forEach { (provider, id) ->
             val yaml = crateWithCooldown("0s")
             yaml.set("key.provider", provider)
-            yaml.set("key.providerItemId", id)
+            yaml.set("key.item-id", id)
 
             val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
@@ -299,9 +338,9 @@ class ConfigValidatorTest {
 
             val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
-            val error = result.errors.single { it.keyPath == "key.providerItemId" }
+            val error = result.errors.single { it.keyPath == "key.item-id" }
             assertEquals(
-                "key.providerItemId is required when key.provider is '${provider.replace("hdb", "headdatabase")}'; expected $form",
+                "key.item-id is required when key.provider is '${provider.replace("hdb", "headdatabase")}'; expected $form",
                 error.message,
             )
         }
@@ -311,13 +350,13 @@ class ConfigValidatorTest {
     fun `an mmoitems key id without a type is a load error naming the expected form`() {
         val yaml = crateWithCooldown("0s")
         yaml.set("key.provider", "mmoitems")
-        yaml.set("key.providerItemId", "CRATE_KEY")
+        yaml.set("key.item-id", "CRATE_KEY")
 
         val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
-        val error = result.errors.single { it.keyPath == "key.providerItemId" }
+        val error = result.errors.single { it.keyPath == "key.item-id" }
         assertEquals(
-            "key.providerItemId: 'mmoitems:CRATE_KEY' has no item type; expected mmoitems:<TYPE>:<ID>, " +
+            "key.item-id: 'mmoitems:CRATE_KEY' has no item type; expected mmoitems:<TYPE>:<ID>, " +
                 "such as mmoitems:SWORD:CUTLASS",
             error.message,
         )
@@ -341,11 +380,11 @@ class ConfigValidatorTest {
     @Test
     fun `a reward craftengine id without a namespace is a load error naming the expected form`() {
         val yaml = crateWithCooldown("0s")
-        yaml.set("prizes.p1.items", listOf(mapOf("adapter" to "craftengine", "itemId" to "topaz")))
+        yaml.set("prizes.p1.items", listOf(mapOf("provider" to "craftengine", "item-id" to "topaz")))
 
         val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
-        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].itemId" }
+        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].item-id" }
         assertTrue(error.message.contains("craftengine:<namespace>:<id>"), error.message)
         assertTrue(result.errors.none { it.keyPath == "prizes.p1.items[0]" }, result.errors.toString())
     }
@@ -353,13 +392,13 @@ class ConfigValidatorTest {
     @Test
     fun `a reward mmoitems id without a type is a load error naming the expected form`() {
         val yaml = crateWithCooldown("0s")
-        yaml.set("prizes.p1.items", listOf(mapOf("itemId" to "mmoitems:CUTLASS")))
+        yaml.set("prizes.p1.items", listOf(mapOf("item-id" to "mmoitems:CUTLASS")))
 
         val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
-        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].itemId" }
+        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].item-id" }
         assertEquals(
-            "prizes.p1.items[0].itemId: 'mmoitems:CUTLASS' has no item type; expected mmoitems:<TYPE>:<ID>, " +
+            "prizes.p1.items[0].item-id: 'mmoitems:CUTLASS' has no item type; expected mmoitems:<TYPE>:<ID>, " +
                 "such as mmoitems:SWORD:CUTLASS",
             error.message,
         )
@@ -371,13 +410,13 @@ class ConfigValidatorTest {
         yaml.set(
             "prizes.p1.items",
             listOf(
-                mapOf("itemId" to "nexo:ruby"),
-                mapOf("itemId" to "ia:gems:ruby"),
-                mapOf("adapter" to "itemsadder", "itemId" to "gems:ruby"),
-                mapOf("itemId" to "oraxen:ruby"),
-                mapOf("adapter" to "craftengine", "itemId" to "default:topaz"),
-                mapOf("itemId" to "mmoitems:SWORD:CUTLASS"),
-                mapOf("itemId" to "hdb:1234"),
+                mapOf("item-id" to "nexo:ruby"),
+                mapOf("item-id" to "ia:gems:ruby"),
+                mapOf("provider" to "itemsadder", "item-id" to "gems:ruby"),
+                mapOf("item-id" to "oraxen:ruby"),
+                mapOf("provider" to "craftengine", "item-id" to "default:topaz"),
+                mapOf("item-id" to "mmoitems:SWORD:CUTLASS"),
+                mapOf("item-id" to "hdb:1234"),
             ),
         )
 
@@ -387,26 +426,65 @@ class ConfigValidatorTest {
     }
 
     @Test
-    fun `a reward adapter that names no item plugin is an error under the adapter key path`() {
+    fun `a reward provider that names no item plugin is an error under the provider key path`() {
         val yaml = crateWithCooldown("0s")
-        yaml.set("prizes.p1.items", listOf(mapOf("adapter" to "mythic", "itemId" to "ruby")))
+        yaml.set("prizes.p1.items", listOf(mapOf("provider" to "mythic", "item-id" to "ruby")))
 
         val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
-        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].adapter" }
+        val error = result.errors.single { it.keyPath == "prizes.p1.items[0].provider" }
         assertTrue(error.message.contains("'mythic' names no item plugin"), error.message)
-        assertTrue(result.errors.none { it.keyPath == "prizes.p1.items[0].itemId" }, result.errors.toString())
+        assertTrue(result.errors.none { it.keyPath == "prizes.p1.items[0].item-id" }, result.errors.toString())
     }
 
     @Test
-    fun `a reward itemId that names no plugin beside a material is ignored with a warning`() {
+    fun `a reward item-model that is not a namespaced key is ignored with a warning`() {
         val yaml = crateWithCooldown("0s")
-        yaml.set("prizes.p1.items", listOf(mapOf("material" to "DIAMOND", "itemId" to "gems:ruby")))
+        yaml.set(
+            "prizes.p1.items",
+            listOf(mapOf("material" to "DIAMOND", "item-model" to "INVALID*VALUE"), mapOf("material" to "DIAMOND", "item-model" to "minecraft:diamond")),
+        )
 
         val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
         assertTrue(result.errors.none { it.keyPath.startsWith("prizes.p1.items") }, result.errors.toString())
-        assertTrue(result.warnings.any { it.keyPath == "prizes.p1.items[0].itemId" }, result.warnings.toString())
+        assertEquals(
+            listOf("prizes.p1.items[0].item-model"),
+            result.warnings.filter { it.keyPath.startsWith("prizes.p1.items") }.map { it.keyPath },
+        )
+    }
+
+    @Test
+    fun `a reward custom-model-data that is not a number or a list of numbers is named in a warning`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set(
+            "prizes.p1.items",
+            listOf(
+                mapOf("material" to "DIAMOND", "custom-model-data" to 26301),
+                mapOf("material" to "DIAMOND", "custom-model-data" to listOf(1, 2.5)),
+                mapOf("material" to "DIAMOND", "custom-model-data" to "26301"),
+                mapOf("material" to "DIAMOND", "custom-model-data" to listOf(1, "two")),
+            ),
+        )
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.errors.none { it.keyPath.startsWith("prizes.p1.items") }, result.errors.toString())
+        assertEquals(
+            listOf("prizes.p1.items[2].custom-model-data", "prizes.p1.items[3].custom-model-data"),
+            result.warnings.filter { it.keyPath.startsWith("prizes.p1.items") }.map { it.keyPath },
+        )
+    }
+
+    @Test
+    fun `a reward item-id that names no plugin beside a material is ignored with a warning`() {
+        val yaml = crateWithCooldown("0s")
+        yaml.set("prizes.p1.items", listOf(mapOf("material" to "DIAMOND", "item-id" to "gems:ruby")))
+
+        val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
+
+        assertTrue(result.errors.none { it.keyPath.startsWith("prizes.p1.items") }, result.errors.toString())
+        assertTrue(result.warnings.any { it.keyPath == "prizes.p1.items[0].item-id" }, result.warnings.toString())
     }
 
     @Test
@@ -455,8 +533,8 @@ class ConfigValidatorTest {
     fun `pity on a flat crate is rejected with the fix`() {
         val yaml = crateWithCooldown("0s")
         yaml.set("pity.enabled", true)
-        yaml.set("pity.opensRequired", 10)
-        yaml.set("pity.guaranteedTier", "rare")
+        yaml.set("pity.opens-required", 10)
+        yaml.set("pity.guaranteed-tier", "rare")
 
         val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
@@ -470,7 +548,7 @@ class ConfigValidatorTest {
     fun `disabled pity on a flat crate passes`() {
         val yaml = crateWithCooldown("0s")
         yaml.set("pity.enabled", false)
-        yaml.set("pity.guaranteedTier", "rare")
+        yaml.set("pity.guaranteed-tier", "rare")
 
         assertTrue(validator.validate(createTempFile(suffix = ".yml").toFile(), yaml).isValid)
     }
@@ -482,9 +560,9 @@ class ConfigValidatorTest {
 
         val result = validator.validate(createTempFile(suffix = ".yml").toFile(), yaml)
 
-        val error = result.errors.single { it.keyPath == "pity.guaranteedTier" }
+        val error = result.errors.single { it.keyPath == "pity.guaranteed-tier" }
         assertEquals(
-            "pity.guaranteedTier 'legendary' has no rewards; add a reward with tier: legendary, or set it to one of common, rare",
+            "pity.guaranteed-tier 'legendary' has no rewards; add a reward with tier: legendary, or set it to one of common, rare",
             error.message,
         )
     }
@@ -493,15 +571,15 @@ class ConfigValidatorTest {
     fun `a guaranteed tier that is not a tier, or is not set, is rejected with the fix`() {
         val unknown = validator.validate(createTempFile(suffix = ".yml").toFile(), tieredPityCrate(guaranteedTier = "mythic"))
         assertEquals(
-            "pity.guaranteedTier 'mythic' is not a tier of this crate; set it to one of common, rare, " +
+            "pity.guaranteed-tier 'mythic' is not a tier of this crate; set it to one of common, rare, " +
                 "or add 'mythic' under tiers with at least one reward",
-            unknown.errors.single { it.keyPath == "pity.guaranteedTier" }.message,
+            unknown.errors.single { it.keyPath == "pity.guaranteed-tier" }.message,
         )
 
         val unset = validator.validate(createTempFile(suffix = ".yml").toFile(), tieredPityCrate(guaranteedTier = null))
         assertEquals(
-            "pity.guaranteedTier is required when pity is enabled; set it to one of common, rare",
-            unset.errors.single { it.keyPath == "pity.guaranteedTier" }.message,
+            "pity.guaranteed-tier is required when pity is enabled; set it to one of common, rare",
+            unset.errors.single { it.keyPath == "pity.guaranteed-tier" }.message,
         )
     }
 
@@ -735,7 +813,7 @@ class ConfigValidatorTest {
         val yaml = YamlConfiguration()
         yaml.set("config-version", 1)
         yaml.set("database.type", "sqlite")
-        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("max-bulk-open-amount", 10)
         yaml.set("cluster.redis.enabled", true)
         yaml.set("cluster.redis.host", "")
         yaml.set("cluster.redis.port", 0)
@@ -768,7 +846,7 @@ class ConfigValidatorTest {
         listOf("disable", "prefer", "trust", "verify-full", "VERIFY-FULL").forEach { mode ->
             val yaml = databaseConfig("mysql")
             yaml.set("database.ssl-mode", mode)
-            yaml.set("database.poolSize", 3)
+            yaml.set("database.pool-size", 3)
             yaml.set("database.async-threads", 3)
             val result = validator.validate(File("config.yml"), yaml)
             assertTrue(result.isValid, "$mode: ${result.errors}")
@@ -781,8 +859,8 @@ class ConfigValidatorTest {
         yaml.set("database.host", "")
         yaml.set("database.port", 65536)
         yaml.set("database.ssl-mode", "require")
-        yaml.set("database.connectionTimeoutMs", 249)
-        yaml.set("database.poolSize", 4)
+        yaml.set("database.connection-timeout-ms", 249)
+        yaml.set("database.pool-size", 4)
         yaml.set("database.async-threads", 5)
 
         val errors = validator.validate(File("config.yml"), yaml).errors.associate { it.keyPath to it.message }
@@ -792,8 +870,8 @@ class ConfigValidatorTest {
                 "database.host" to "database.host is required for postgresql",
                 "database.port" to "database.port must be between 0 and 65535",
                 "database.ssl-mode" to "database.ssl-mode must be one of: disable, prefer, trust, verify-full",
-                "database.connectionTimeoutMs" to "database.connectionTimeoutMs must be >= 250",
-                "database.async-threads" to "database.async-threads must not be above database.poolSize (4)",
+                "database.connection-timeout-ms" to "database.connection-timeout-ms must be >= 250",
+                "database.async-threads" to "database.async-threads must not be above database.pool-size (4)",
             ),
             errors,
         )
@@ -802,14 +880,14 @@ class ConfigValidatorTest {
     @Test
     fun `root config rejects an empty pool and no database threads`() {
         val yaml = databaseConfig("mariadb")
-        yaml.set("database.poolSize", 0)
+        yaml.set("database.pool-size", 0)
         yaml.set("database.async-threads", 0)
 
         val errors = validator.validate(File("config.yml"), yaml).errors.associate { it.keyPath to it.message }
 
         assertEquals(
             mapOf(
-                "database.poolSize" to "database.poolSize must be >= 1",
+                "database.pool-size" to "database.pool-size must be >= 1",
                 "database.async-threads" to "database.async-threads must be >= 1",
             ),
             errors,
@@ -822,7 +900,7 @@ class ConfigValidatorTest {
         yaml.set("database.host", "")
         yaml.set("database.port", -1)
         yaml.set("database.ssl-mode", "require")
-        yaml.set("database.poolSize", 1)
+        yaml.set("database.pool-size", 1)
         yaml.set("database.async-threads", 2)
 
         val result = validator.validate(File("config.yml"), yaml)
@@ -832,7 +910,7 @@ class ConfigValidatorTest {
     private fun databaseConfig(type: String): YamlConfiguration {
         val yaml = YamlConfiguration()
         yaml.set("config-version", 2)
-        yaml.set("maxBulkOpenAmount", 10)
+        yaml.set("max-bulk-open-amount", 10)
         yaml.set("database.type", type)
         yaml.set("database.host", "localhost")
         yaml.set("database.port", 0)
@@ -857,8 +935,8 @@ class ConfigValidatorTest {
         yaml.set("prizes.p2.tier", "rare")
         yaml.set("prizes.p2.messages", listOf("ok"))
         yaml.set("pity.enabled", true)
-        yaml.set("pity.opensRequired", 10)
-        yaml.set("pity.guaranteedTier", guaranteedTier)
+        yaml.set("pity.opens-required", 10)
+        yaml.set("pity.guaranteed-tier", guaranteedTier)
         return yaml
     }
 

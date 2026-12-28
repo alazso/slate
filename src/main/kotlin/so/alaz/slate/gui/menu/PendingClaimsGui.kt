@@ -17,10 +17,10 @@ import so.alaz.slate.gui.GuiTitle
 import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.gui.StaticSlot
 import so.alaz.slate.item.ItemFactory
-import so.alaz.slate.item.ItemStackCodec
 import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
+import so.alaz.slate.opening.SnapshotStacks
 import so.alaz.slate.storage.PendingPrize
 import so.alaz.slate.storage.SnapshotItem
 
@@ -124,7 +124,11 @@ class PendingClaimsGui(
 
     /** One unit of [item] for a tile, or a chest when its stored stack does not decode. */
     private fun visualStack(item: SnapshotItem): ItemStack = when (item) {
-        is SnapshotItem.Stack -> ItemStackCodec.deserialize(item.stack)?.asOne() ?: ItemStack(Material.CHEST)
+        is SnapshotItem.Stack -> try {
+            SnapshotStacks.decode(item.stack).asOne()
+        } catch (_: IllegalArgumentException) {
+            ItemStack(Material.CHEST)
+        }
         is SnapshotItem.Unbuilt -> ItemFactory.visualStackForPrizeItem(item.item, Material.CHEST)
     }
 

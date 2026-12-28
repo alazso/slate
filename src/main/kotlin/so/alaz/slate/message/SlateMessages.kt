@@ -14,6 +14,7 @@ import org.bukkit.OfflinePlayer
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import so.alaz.slate.config.PluginConfig
+import so.alaz.taffy.gui.TextSource
 import so.alaz.taffy.platform.Messages
 import so.alaz.taffy.platform.Text
 
@@ -61,8 +62,8 @@ class SlateMessages private constructor(
 
     /**
      * Sends the message under [key] to [sender]. To a player it is sent as [Messages.send] sends it: as chat with
-     * `broadcastPrefix` in front, or as the delivery section the locale file writes for it. To a sender that is not a
-     * player, the text [template] gives for [key] is sent as chat with `broadcastPrefix` in front, rendered for no
+     * `broadcast-prefix` in front, or as the delivery section the locale file writes for it. To a sender that is not a
+     * player, the text [template] gives for [key] is sent as chat with `broadcast-prefix` in front, rendered for no
      * viewer, and no delivery section is read. An empty message sends nothing.
      */
     fun send(sender: CommandSender, key: String, values: Map<String, Any?> = emptyMap()) {
@@ -75,7 +76,7 @@ class SlateMessages private constructor(
 
     /**
      * Sends [template], MiniMessage written in Slate's code or by the owner, to [sender] as chat, with
-     * `broadcastPrefix` in front when [withPrefix] is set. An empty template sends nothing.
+     * `broadcast-prefix` in front when [withPrefix] is set. An empty template sends nothing.
      */
     fun sendTemplate(
         sender: CommandSender,
@@ -95,7 +96,7 @@ class SlateMessages private constructor(
     }
 
     /**
-     * Renders [template], a broadcast the owner wrote, with `broadcastPrefix` in front and [values] supplied as this
+     * Renders [template], a broadcast the owner wrote, with `broadcast-prefix` in front and [values] supplied as this
      * class describes, its PlaceholderAPI placeholders filled in for [winner], and sends it to every player online
      * and the console. An empty template sends nothing. Belongs on the thread that owns [winner]; the sending itself
      * is chat, which Paper and Folia take from any thread.
@@ -217,6 +218,25 @@ class SlateMessages private constructor(
      */
     fun addMissingKeys(): List<String> = messages.addMissingKeys()
 
+    /**
+     * The messages of the locale files as Taffy's prompts read them, from the messages in effect at each call, so a
+     * [reload] applies to them. A message is rendered without PlaceholderAPI, with `broadcast-prefix`, rendered for no
+     * viewer, supplied as `{prefix}`, so it carries the prefix only where its template writes `{prefix}`.
+     */
+    fun textSource(): TextSource = object : TextSource {
+        override fun render(locale: Locale, key: String, vararg placeholders: TagResolver): Component =
+            messages.render(locale, key, *withPrefix(placeholders))
+
+        override fun has(locale: Locale, key: String): Boolean = messages.has(locale, key)
+
+        override fun lines(locale: Locale, key: String, vararg placeholders: TagResolver): List<Component> =
+            messages.lines(locale, key, *withPrefix(placeholders))
+    }
+
+    /** [values] after `broadcast-prefix`, rendered for no viewer under the name `prefix`. */
+    private fun withPrefix(values: Array<out TagResolver>): Array<TagResolver> =
+        arrayOf(Placeholder.component(PREFIX, text.renderGlobal(config().broadcastPrefix)), *values)
+
     private fun ownerOnlyText(): Text = if (config().formatPlaceholderOutput) formattedText else text
 
     private fun sendGlobal(sender: CommandSender, prefix: String, template: String, values: Map<String, Any?>) {
@@ -233,6 +253,9 @@ class SlateMessages private constructor(
     companion object {
         /** The folder in the data folder that holds the locale files. */
         const val FOLDER = "locales"
+
+        /** The name [textSource] supplies `broadcast-prefix` under. */
+        private const val PREFIX = "prefix"
 
         /**
          * Loads the locale files of [dataFolder]`/locales`, writing the bundled `en.yml` there when it is absent, with

@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.testcontainers.containers.PostgreSQLContainer
-import org.testcontainers.images.builder.Transferable
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import so.alaz.taffy.storage.Dialect
@@ -17,16 +16,9 @@ import so.alaz.taffy.storage.Dialect
 class PostgresTakeoverTest : TakeoverSuite() {
     override val versionTable: String = "slate_schema_version"
 
-    // Restores the dump with the server's psql, with each CRLF line ending a checkout may have written read as LF.
     override fun restore(dataPath: Path): TestDatabase {
         val database = ServerTestDatabases(Dialect.POSTGRES, server).create(dataPath)
-        val dump = Snapshot060.open("postgres.sql").use { it.readBytes() }.decodeToString().replace("\r\n", "\n")
-        val path = "/tmp/${database.name}.sql"
-        server.copyFileToContainer(Transferable.of(dump.toByteArray(Charsets.UTF_8)), path)
-        val restored = server.execInContainer(
-            "psql", "-q", "-v", "ON_ERROR_STOP=1", "-U", server.username, "-d", database.name, "-f", path,
-        )
-        check(restored.exitCode == 0) { "psql could not restore the dump: ${restored.stderr}" }
+        ServerDumps.restore(server, database, Snapshot060.open("postgres.sql").use { it.readBytes() }.decodeToString())
         return database
     }
 

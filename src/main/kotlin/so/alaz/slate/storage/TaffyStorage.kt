@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.bukkit.plugin.Plugin
 import so.alaz.slate.crate.anchor.CrateAnchor
+import so.alaz.slate.crate.anchor.CrateAnchorRemoval
 import so.alaz.slate.key.KeyDropLocation
 import so.alaz.slate.key.KeyType
 import so.alaz.taffy.platform.DiagnosticReport
@@ -144,21 +145,21 @@ class TaffyStorage(
 
     /**
      * Copies the SQLite database into [backupFolder] with [Storage.backup], as
-     * `manual-<label>-<UTC yyyyMMdd-HHmmss>.db` with the time of the storage clock, and keeps the newest
-     * [MANUAL_BACKUP_KEEP] copies under [label]. The copy is taken on the writer thread with `VACUUM INTO`, behind the
-     * writes submitted before it, so it holds each of them and no part of a later one. Reads keep running while it is
-     * taken.
+     * `manual-<label>-<UTC yyyyMMdd-HHmmss>.db` with the time of the storage clock, and keeps the newest [keep] copies
+     * under [label]. The copy is taken on the writer thread with `VACUUM INTO`, behind the writes submitted before it,
+     * so it holds each of them and no part of a later one. Reads keep running while it is taken.
      *
      * @param label 1 to 64 ASCII letters, digits, dots, underscores and hyphens
+     * @param keep how many copies under [label] to keep, 1 or more
      * @return the file of the copy
      * @throws IllegalStateException if storage runs on MySQL, MariaDB or PostgreSQL, or is not running
-     * @throws IllegalArgumentException if the label is out of its range
+     * @throws IllegalArgumentException if the label is out of its range or [keep] is below 1
      */
-    suspend fun backup(label: String): Path {
+    suspend fun backup(label: String, keep: Int = MANUAL_BACKUP_KEEP): Path {
         check(dialect == Dialect.SQLITE) {
             "a backup copies a SQLite database file, and this storage runs on $databaseName"
         }
-        return onStorage({ writesHeld }) { it.backup(label, MANUAL_BACKUP_KEEP) }
+        return onStorage({ writesHeld }) { it.backup(label, keep) }
     }
 
     /**
@@ -424,12 +425,6 @@ class TaffyStorage(
     }
 
     private data class VirtualCredit(val uuid: UUID, val crateId: String, val amount: Int)
-
-    override suspend fun removeKeyDelivery(transactionId: String, uuid: UUID, crateId: String): Boolean = write { tx ->
-        tx.update("DELETE FROM key_deliveries WHERE transaction_id = ? AND uuid = ? AND crate_id = ?") {
-            it.text(transactionId).uuid(uuid).text(crateId)
-        } > 0
-    }
 
     override suspend fun queueKeyGive(give: QueuedKeyGive, delivery: KeyDelivery?, record: KeyGiveRecord?): Boolean = write { tx ->
         if (delivery != null) {
@@ -1164,6 +1159,24 @@ class TaffyStorage(
         } > 0
     }
 
+    override suspend fun removeCrateAnchors(crateId: String, worldKeys: Set<String>): CrateAnchorRemoval = write { tx ->
+        // The crate id and the world key are compared here as well, so the result is exact whatever the collation
+        // of the columns.
+        val (inWorlds, kept) = tx.query(
+            "SELECT $ANCHOR_COLUMNS FROM crate_anchors WHERE crate_id = ? ORDER BY created_at, id",
+            { it.text(crateId) },
+            { it.toCrateAnchor() },
+        )
+            .filter { it.crateId == crateId }
+            .partition { it.worldKey in worldKeys }
+        val removed = inWorlds.filter { anchor ->
+            tx.update("DELETE FROM crate_anchors WHERE world_key = ? AND x = ? AND y = ? AND z = ? AND crate_id = ?") {
+                it.text(anchor.worldKey).intValue(anchor.x).intValue(anchor.y).intValue(anchor.z).text(crateId)
+            } > 0
+        }
+        CrateAnchorRemoval(removed = removed, kept = kept)
+    }
+
     override suspend fun listCrateAnchors(): List<CrateAnchor> = read { tx ->
         tx.query("SELECT $ANCHOR_COLUMNS FROM crate_anchors ORDER BY created_at, id", Tx.Binder.NONE) {
             it.toCrateAnchor()
@@ -1543,7 +1556,7 @@ class TaffyStorage(
         /** How long [shutdown] and [restore] wait for the database work already queued. */
         val CLOSE_DRAIN: Duration = Duration.ofSeconds(10)
 
-        /** How many copies [backup] keeps under each label. */
+        /** How many copies [backup] keeps under each label unless it is given another number. */
         const val MANUAL_BACKUP_KEEP = 10
 
         /** The label of the copy of the database [restore] takes before it replaces the database. */

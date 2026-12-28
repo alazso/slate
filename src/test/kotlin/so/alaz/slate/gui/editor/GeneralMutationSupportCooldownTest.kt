@@ -16,6 +16,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.runTest
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
@@ -30,6 +32,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.mockCrateWrites
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.message.SlateMessages
@@ -40,6 +43,9 @@ class GeneralMutationSupportCooldownTest {
     private val crateFile = tempDir.resolve("crates").resolve("alpha.yml").toFile()
     private val messages = mockk<SlateMessages>(relaxed = true)
     private val player = mockk<Player>(relaxed = true)
+
+    /** The reasons the refusal of each prompt gave, as plain text; a refused prompt ends without an answer. */
+    private val refusals = mutableListOf<String>()
 
     @AfterEach
     fun tearDown() {
@@ -74,11 +80,19 @@ class GeneralMutationSupportCooldownTest {
 
         GeneralMutationSupport.promptCooldown(clickContext(), "alpha")
 
-        coVerify { EditorPromptSupport.prompt(any(), "Enter cooldown as ${Durations.EXPECTED}.") }
+        coVerify {
+            EditorPromptSupport.prompt(
+                any(),
+                "messages.gui.ask.general.cooldown",
+                mapOf("expected" to Durations.EXPECTED),
+                "0s",
+                any(),
+            )
+        }
     }
 
     @Test
-    fun `an editor cooldown Durations rejects leaves the crate file unchanged`() = runTest {
+    fun `the editor prompt refuses a cooldown Durations rejects with the accepted form and writes nothing`() = runTest {
         val rejected = listOf("-5s", "+5s", "1.5h", "5 m", "90", "1h30m", "")
         rejected.forEach { input ->
             val manager = editorWithInput(input)
@@ -86,12 +100,20 @@ class GeneralMutationSupportCooldownTest {
 
             assertFalse(GeneralMutationSupport.promptCooldown(clickContext(), "alpha"), input)
 
+            assertEquals(listOf("messages.gui.ask.general.cooldown_invalid"), refusals, input)
+            verify { EditorPromptSupport.reason("messages.gui.ask.general.cooldown_invalid", mapOf("expected" to Durations.EXPECTED)) }
             assertEquals(before, crateFile.readText(), input)
             assertEquals(Duration.ZERO, manager.byId("alpha")?.cooldown, input)
         }
-        verify(exactly = rejected.size) {
-            messages.sendTemplate(player, "<red>Invalid duration: expected ${Durations.EXPECTED}.</red>", any(), true)
-        }
+    }
+
+    @Test
+    fun `the editor prompt takes a cooldown Durations reads`() = runTest {
+        editorWithInput("90s")
+
+        assertTrue(GeneralMutationSupport.promptCooldown(clickContext(), "alpha"))
+
+        assertEquals(emptyList<String>(), refusals)
     }
 
     @Test
@@ -121,7 +143,18 @@ class GeneralMutationSupportCooldownTest {
         every { SlateAPI.configManager() } returns null
         every { SlateAPI.crateManager() } returns manager
         every { SlateAPI.messages() } returns messages
-        coEvery { EditorPromptSupport.prompt(any(), any()) } returns input
+        mockCrateWrites(manager, tempDir)
+        refusals.clear()
+        coEvery { EditorPromptSupport.prompt(any(), any(), any(), any(), any()) } answers {
+            val reason = arg<(String) -> Component?>(4)(input)
+            if (reason == null) {
+                input
+            } else {
+                refusals += PlainTextComponentSerializer.plainText().serialize(reason)
+                null
+            }
+        }
+        every { EditorPromptSupport.reason(any(), any()) } answers { Component.text(firstArg<String>()) }
         every { GuiSounds.success(any()) } returns Unit
         every { GuiSounds.denied(any()) } returns Unit
         return manager
@@ -131,10 +164,10 @@ class GeneralMutationSupportCooldownTest {
 
     private fun crateYaml(): String = """
         name: Alpha
-        requiredKeys: 1
-        maxPulls: -1
+        required-keys: 1
+        max-pulls: -1
         cooldown: 0s
-        allowedWorlds:
+        allowed-worlds:
           - world
         key:
           material: TRIPWIRE_HOOK

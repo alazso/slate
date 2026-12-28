@@ -1,13 +1,13 @@
 # CSGO-scroll demo crate — void / end dimension theme.
 id: nebula_vault
-config-version: 1
+config-version: 2
 state: active
 language: en
 name: <gradient:#7c3aed:#22d3ee><bold>Nebula Vault</bold></gradient>
-requiredKeys: 1
-maxPulls: 300
+required-keys: 1
+max-pulls: 300
 cooldown: 2s
-allowedWorlds:
+allowed-worlds:
   - world
   - minecraft:overworld
   - minecraft:the_end
@@ -20,7 +20,7 @@ requirements:
   regions:
     allow: []
     deny: []
-    requireWorldGuard: false
+    require-worldguard: false
 
 animation:
   enabled: true
@@ -68,9 +68,9 @@ key:
     - ''
     - <aqua>Right-click the anchored crate to open.</aqua>
   material: TRIPWIRE_HOOK
-  customModelData:
+  custom-model-data:
     - 26101
-  customItemId: minecraft:ominous_trial_key
+  item-model: minecraft:ominous_trial_key
   glowing: true
 
 display:
@@ -93,8 +93,8 @@ display:
 
 pity:
   enabled: true
-  opensRequired: 40
-  guaranteedTier: legendary
+  opens-required: 40
+  guaranteed-tier: legendary
 
 tiers:
   common:
@@ -116,7 +116,7 @@ prizes:
     tier: common
     weight: 150
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: CHORUS_FRUIT
         amount: 24
@@ -130,7 +130,7 @@ prizes:
     tier: common
     weight: 140
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: PURPUR_BLOCK
         amount: 32
@@ -144,7 +144,7 @@ prizes:
     tier: common
     weight: 125
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: SCULK
         amount: 16
@@ -158,7 +158,7 @@ prizes:
     tier: common
     weight: 110
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: AMETHYST_BLOCK
         amount: 24
@@ -172,7 +172,7 @@ prizes:
     tier: rare
     weight: 85
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: ENDER_PEARL
         amount: 8
@@ -190,7 +190,7 @@ prizes:
     tier: rare
     weight: 70
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: SHULKER_SHELL
         amount: 4
@@ -204,11 +204,11 @@ prizes:
     tier: rare
     weight: 55
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: RECOVERY_COMPASS
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26110
         pdc:
           slate:demo_reward: echo_compass
@@ -222,7 +222,7 @@ prizes:
     tier: epic
     weight: 28
     broadcast: true
-    broadcastMessage: <light_purple>%player%</light_purple> <gray>decanted</gray> <aqua>Dragon Breath</aqua> <gray>from the Nebula Vault.</gray>
+    broadcast-message: <light_purple>%player%</light_purple> <gray>decanted</gray> <aqua>Dragon Breath</aqua> <gray>from the Nebula Vault.</gray>
     items:
       - material: DRAGON_BREATH
         amount: 6
@@ -238,7 +238,7 @@ prizes:
     tier: epic
     weight: 20
     broadcast: true
-    broadcastMessage: <dark_purple>%player%</dark_purple> <gray>triggered a</gray> <light_purple>Warden Resonance</light_purple> <gray>from the Vault.</gray>
+    broadcast-message: <dark_purple>%player%</dark_purple> <gray>triggered a</gray> <light_purple>Warden Resonance</light_purple> <gray>from the Vault.</gray>
     items:
       - material: ECHO_SHARD
         amount: 12
@@ -254,11 +254,11 @@ prizes:
     tier: legendary
     weight: 8
     broadcast: true
-    broadcastMessage: <gold><bold>%player%</bold></gold> <yellow>pulled a Starfall Trident from the Nebula Vault!</yellow>
+    broadcast-message: <gold><bold>%player%</bold></gold> <yellow>pulled a Starfall Trident from the Nebula Vault!</yellow>
     items:
       - material: TRIDENT
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26150
         pdc:
           slate:demo_reward: starfall_trident
@@ -275,7 +275,7 @@ prizes:
     tier: legendary
     weight: 4
     broadcast: true
-    broadcastMessage: <gold>%player%</gold> <yellow>collapsed a Singularity Jackpot from the Nebula Vault!</yellow>
+    broadcast-message: <gold>%player%</gold> <yellow>collapsed a Singularity Jackpot from the Nebula Vault!</yellow>
     commands:
       - give %player% minecraft:netherite_ingot 4
       - give %player% minecraft:ender_chest 1

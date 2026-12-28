@@ -171,6 +171,7 @@ object AnchorCommand {
 
         scope.launch {
             val anchor = anchorService.allAnchors().firstOrNull { it.crateId == crateId }
+            val worldFolder = anchor?.let { SlateAPI.plugin()?.anchorWorlds?.hasFolder(it.worldKey) } ?: true
             CommandMessages.dispatchForSender(player) {
                 if (anchor == null) {
                     CommandMessages.chat(player, MessageKeys.ANCHOR_TP_NOT_FOUND, mapOf("crate" to crateId))
@@ -179,7 +180,8 @@ object AnchorCommand {
                 val worldKey = NamespacedKey.fromString(anchor.worldKey)
                 val world = worldKey?.let(Bukkit::getWorld)
                 if (world == null) {
-                    CommandMessages.chat(player, MessageKeys.ANCHOR_TP_WORLD_UNLOADED, mapOf("world" to anchor.worldKey))
+                    val reason = if (worldFolder) MessageKeys.ANCHOR_TP_WORLD_UNLOADED else MessageKeys.ANCHOR_TP_WORLD_MISSING
+                    CommandMessages.chat(player, reason, mapOf("world" to anchor.worldKey))
                     return@dispatchForSender
                 }
                 val target = Location(

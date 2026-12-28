@@ -29,10 +29,12 @@ import so.alaz.slate.command.sub.ProbabilityCommandSupport
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.mockCrateWrites
 import so.alaz.slate.gui.GuiClickContext
 import so.alaz.slate.gui.GuiSounds
 import so.alaz.slate.gui.editor.CrateManagerGui
 import so.alaz.slate.gui.editor.EditorPromptSupport
+import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
 
 /**
@@ -48,9 +50,9 @@ class CrateIdPathTest {
     private val slateConfig = dataFolder.resolve("config.yml")
     private val messages = mockk<SlateMessages>(relaxed = true)
     private val goldYaml = """
-        config-version: 1
+        config-version: 2
         name: Gold
-        requiredKeys: 1
+        required-keys: 1
         cooldown: 0s
         key:
           material: TRIPWIRE_HOOK
@@ -117,7 +119,7 @@ class CrateIdPathTest {
 
         for (id in listOf("sub/../../../LuckPerms/config", "sub\\..\\..\\..\\LuckPerms\\config")) {
             val before = snapshot()
-            coEvery { EditorPromptSupport.prompt(any(), any()) } returns " $id "
+            coEvery { EditorPromptSupport.prompt(any(), any(), any(), any(), any()) } returns " $id "
 
             gui.promptCreate(GuiClickContext(player, mockk(relaxed = true), 36, ClickType.LEFT))
             gui.promptClone(GuiClickContext(player, mockk(relaxed = true), 10, ClickType.RIGHT), gold)
@@ -130,7 +132,7 @@ class CrateIdPathTest {
     }
 
     @Test
-    fun `createDefault and clone still accept an id that stays in the crates folder`() {
+    fun `createDefault and clone still accept an id that stays in the crates folder`() = runTest {
         val manager = crateManager()
 
         assertEquals(CrateAdminOperations.Result.Ok("gold+2"), CrateAdminOperations.createDefault("gold+2"))
@@ -146,7 +148,7 @@ class CrateIdPathTest {
      * Asserts that `createDefault` and `clone` from `gold` return [CrateAdminOperations.Result.DisallowedId] for each of
      * [ids], and that no file or folder under the test root is created, changed or removed.
      */
-    private fun assertRefusedEverywhere(vararg ids: String) {
+    private fun assertRefusedEverywhere(vararg ids: String) = runTest {
         val manager = crateManager()
         for (id in ids) {
             val before = snapshot()
@@ -171,7 +173,7 @@ class CrateIdPathTest {
 
     private fun verifyRefused(target: CommandSender, crateId: String, times: Int) {
         verify(exactly = times) {
-            messages.sendTemplate(target, ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE, mapOf("crate" to crateId), true)
+            messages.send(target, MessageKeys.CRATE_INVALID_ID, mapOf("crate" to crateId, "max" to 64))
         }
     }
 
@@ -192,6 +194,7 @@ class CrateIdPathTest {
         every { SlateAPI.configManager() } returns null
         every { SlateAPI.crateManager() } returns manager
         every { SlateAPI.messages() } returns messages
+        mockCrateWrites(manager, dataFolder)
         return manager
     }
 }

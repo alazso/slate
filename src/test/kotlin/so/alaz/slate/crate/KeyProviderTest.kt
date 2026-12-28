@@ -47,6 +47,23 @@ class KeyProviderTest {
     }
 
     @Test
+    fun `a crate key with no provider takes the plugin its item id names, and a provider that is set wins`() {
+        assertEquals(KeyProvider.Nexo, KeyProvider.of(null, "nexo:ruby"))
+        assertEquals(KeyProvider.ItemsAdder, KeyProvider.of(" ", " ia:gems:ruby "))
+        assertEquals(KeyProvider.HeadDatabase, KeyProvider.of(null, "HDB:1234"))
+        assertEquals(KeyProvider.Vanilla, KeyProvider.of(null, "ruby"))
+        assertEquals(KeyProvider.Vanilla, KeyProvider.of(null, "mythic:ruby"))
+        assertEquals(KeyProvider.Vanilla, KeyProvider.of(null, null))
+        assertEquals(KeyProvider.Vanilla, KeyProvider.of("vanilla", "nexo:ruby"))
+        assertEquals(KeyProvider.Oraxen, KeyProvider.of("oraxen", "nexo:ruby"))
+        assertNull(KeyProvider.of("mythic", "nexo:ruby"))
+        assertEquals(
+            CustomItemReference(CustomItemPlugin.NEXO, "ruby"),
+            key(checkNotNull(KeyProvider.of(null, "nexo:ruby")), "nexo:ruby").customItem(),
+        )
+    }
+
+    @Test
     fun `accepted names vanilla and every plugin key with its alias`() {
         assertEquals(
             "vanilla, nexo, itemsadder (or ia), oraxen, craftengine, mmoitems, headdatabase (or hdb)",

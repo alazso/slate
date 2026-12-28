@@ -57,6 +57,9 @@ object LogUtil {
         repeatWindows.clear()
     }
 
+    /** The logger [init] was last given, for a library call that logs through a [Logger] of its own. */
+    fun logger(): Logger = logger
+
     fun info(message: String) = log(Level.INFO, message)
     fun warn(message: String) = log(Level.WARNING, message)
 

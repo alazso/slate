@@ -1,6 +1,7 @@
 package so.alaz.slate.diagnostics
 
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.function.Supplier
@@ -25,12 +26,14 @@ import so.alaz.taffy.platform.ThreadTag
  * @property integrations one `HookStatus.line` per integration, which can quote an exception another plugin threw
  * @property metrics the lines of `StartedMetrics.diagnostics`, or null before the metrics start
  * @property crateCount the number of loaded crates
+ * @property restartPending the `config.yml` keys of `ConfigManager.restartPending`, which wait for a restart
  */
 class SupportSources(
     val storage: () -> List<Line>,
     val integrations: () -> List<String>,
     val metrics: () -> List<Line>?,
     val crateCount: () -> Int,
+    val restartPending: () -> List<String>,
 )
 
 /**
@@ -38,8 +41,9 @@ class SupportSources(
  * `diagnostics` in Slate's data folder, which keeps the newest [DiagnosticFile.KEPT_FILES] files.
  *
  * The report holds Taffy's `Server` section, then the sections [PLATFORM] (the platform Slate detected, Purpur
- * included, and the server's full version), [PLUGINS] (each installed plugin with its version), [STORAGE],
- * [INTEGRATIONS], [METRICS] and [CRATES] (the loaded crate count). [DiagnosticReport] cuts a section after
+ * included, and the server's full version), [PLUGINS] (each installed plugin with its version), [STORAGE], [SETTINGS]
+ * (the `config.yml` keys that changed since startup and wait for a restart, or `none`), [INTEGRATIONS], [METRICS] and
+ * [CRATES] (the loaded crate count). [DiagnosticReport] cuts a section after
  * [DiagnosticReport.MAX_LINES] lines with a line that counts the rest. The file adds `config.yml`, every crate file and
  * every locale file, each with its secrets hidden by `Redaction.hide`, and the entries of the [RecentLog] Slate
  * attached at enable.
@@ -48,6 +52,7 @@ object SupportFile {
     const val PLATFORM = "Platform"
     const val PLUGINS = "Plugins"
     const val STORAGE = "Storage"
+    const val SETTINGS = "Settings"
     const val INTEGRATIONS = "Integrations"
     const val METRICS = "Metrics"
     const val CRATES = "Crates"
@@ -65,6 +70,7 @@ object SupportFile {
             .section(PLATFORM, Supplier { platform(plugin, mode) })
             .section(PLUGINS, Supplier { plugins(plugin) })
             .section(STORAGE, Supplier { sources.storage() })
+            .section(SETTINGS, Supplier { settings(sources.restartPending()) })
             .section(INTEGRATIONS, Supplier { sources.integrations().map { Line.redacted("", it) } })
             .section(METRICS, Supplier { sources.metrics() ?: listOf(Line("State", "not started")) })
             .section(CRATES, Supplier { listOf(Line("Loaded", sources.crateCount().toString())) })
@@ -92,7 +98,9 @@ object SupportFile {
     /**
      * `config.yml` of [dataFolder], then the `.yml` files of its crates folder, those of its subfolders too when
      * [recursiveCrates] holds, then the `.yml` files of its locales folder, each folder's files sorted by their path
-     * inside it. A missing folder adds no file. Reads the file system, so call off the server threads.
+     * inside it. A file or subfolder whose name starts with a dot is left out, as the crate loader leaves it out, and
+     * a subfolder reached through a symbolic link is not entered. A missing folder adds no file. Reads the file
+     * system, so call off the server threads.
      */
     fun files(dataFolder: Path, recursiveCrates: Boolean): List<Path> =
         listOf(dataFolder.resolve(CONFIG_FILE)) +
@@ -101,13 +109,23 @@ object SupportFile {
 
     private fun yamlFiles(folder: Path, recursive: Boolean): List<Path> {
         if (!folder.isDirectory()) return emptyList()
-        val entries = if (recursive) Files.walk(folder) else Files.list(folder)
-        return entries.use { stream ->
-            stream.filter { it.isRegularFile() && it.name.endsWith(YAML_SUFFIX, ignoreCase = true) }
-                .toList()
-                .sortedBy { folder.relativize(it).joinToString("/") }
+        val files = mutableListOf<Path>()
+        collectYaml(folder, recursive, files)
+        return files.sortedBy { folder.relativize(it).joinToString("/") }
+    }
+
+    private fun collectYaml(folder: Path, recursive: Boolean, into: MutableList<Path>) {
+        val entries = Files.list(folder).use { it.toList() }
+        for (entry in entries) {
+            when {
+                entry.name.startsWith(".") -> Unit
+                Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS) -> if (recursive) collectYaml(entry, true, into)
+                entry.isRegularFile() && entry.name.endsWith(YAML_SUFFIX, ignoreCase = true) -> into.add(entry)
+            }
         }
     }
+
+    private fun settings(restartPending: List<String>): List<Line> = listOf(Line.pendingRestart(restartPending))
 
     private fun platform(plugin: Plugin, mode: Scheduler.Mode): List<Line> = listOf(
         Line("Platform", ServerPlatform.of(mode).displayName()),

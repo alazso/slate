@@ -1,5 +1,6 @@
 package so.alaz.slate.gui.editor
 
+import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
@@ -110,15 +111,13 @@ open class CrateManagerGui(
     private suspend fun handleCrateClick(context: GuiClickContext, crate: CrateDefinition) {
         when (context.clickType) {
             ClickType.SHIFT_RIGHT -> {
-                val input = EditorPromptSupport.prompt(
+                EditorPromptSupport.prompt(
                     context,
-                    "Type the crate id '${crate.id}' to confirm deletion, or 'cancel'.",
-                ) ?: return
-                if (input != crate.id) {
-                    GuiSounds.denied(context.player)
-                    CommandMessages.raw(context.player, "<red>Confirmation did not match crate id.</red>", withPrefix = true)
-                    return
-                }
+                    "messages.gui.ask.crate_manager.delete",
+                    mapOf("crate" to crate.id),
+                ) { input ->
+                    if (input == crate.id) null else EditorPromptSupport.reason("messages.gui.ask.crate_manager.delete_mismatch")
+                } ?: return
                 handleResult(context, CrateAdminOperations.delete(crate.id), "Delete")
             }
             ClickType.RIGHT -> promptClone(context, crate)
@@ -133,7 +132,9 @@ open class CrateManagerGui(
     internal suspend fun promptClone(context: GuiClickContext, crate: CrateDefinition) {
         val newId = EditorPromptSupport.prompt(
             context,
-            "Enter a new crate id to clone '${crate.id}' into.",
+            "messages.gui.ask.crate_manager.clone",
+            mapOf("crate" to crate.id),
+            refusal = ::crateIdRefusal,
         ) ?: return
         handleResult(context, CrateAdminOperations.clone(crate.id, newId.trim()), "Clone")
     }
@@ -151,9 +152,24 @@ open class CrateManagerGui(
     internal suspend fun promptCreate(context: GuiClickContext) {
         val raw = EditorPromptSupport.prompt(
             context,
-            "Enter the id for the new crate (letters, numbers, _, -).",
+            "messages.gui.ask.crate_manager.create",
+            mapOf("max" to ProbabilityCommandSupport.MAX_CRATE_ID_LENGTH),
+            refusal = ::crateIdRefusal,
         ) ?: return
         handleResult(context, CrateAdminOperations.createDefault(raw.trim()), "Create")
+    }
+
+    /**
+     * Null for an answer whose id, without surrounding whitespace, [ProbabilityCommandSupport.isAllowedCrateId] allows
+     * as a crate id, and otherwise `messages.chat.crate.invalid_id`, which names the rules.
+     */
+    private fun crateIdRefusal(answer: String): Component? {
+        val id = answer.trim()
+        if (ProbabilityCommandSupport.isAllowedCrateId(id)) return null
+        return GuiText.component(
+            MessageKeys.CRATE_INVALID_ID,
+            mapOf("crate" to id, "max" to ProbabilityCommandSupport.MAX_CRATE_ID_LENGTH),
+        )
     }
 
     private fun validateTile(): StaticSlot {
@@ -241,6 +257,7 @@ open class CrateManagerGui(
             is CrateAdminOperations.Result.Ok -> {
                 GuiSounds.success(context.player)
                 CommandMessages.raw(context.player, "<green>{action} ok:</green> <gray>{id}</gray>", mapOf("id" to result.id, "action" to action), withPrefix = true)
+                ProbabilityCommandSupport.reportDeletedAnchors(context.player, result)
             }
             is CrateAdminOperations.Result.AlreadyExists -> {
                 GuiSounds.denied(context.player)
@@ -248,24 +265,23 @@ open class CrateManagerGui(
             }
             is CrateAdminOperations.Result.DisallowedId -> {
                 GuiSounds.denied(context.player)
-                CommandMessages.raw(
-                    context.player,
-                    ProbabilityCommandSupport.DISALLOWED_CRATE_ID_MESSAGE,
-                    mapOf("crate" to result.id),
-                    withPrefix = true,
-                )
+                ProbabilityCommandSupport.refuseCrateId(context.player, result.id)
             }
             is CrateAdminOperations.Result.Missing -> {
                 GuiSounds.denied(context.player)
                 CommandMessages.raw(context.player, "<red>Crate '{id}' was not found.</red>", mapOf("id" to result.id), withPrefix = true)
             }
-            is CrateAdminOperations.Result.ReloadFailed -> {
+            is CrateAdminOperations.Result.NotWritten -> {
                 GuiSounds.denied(context.player)
-                CommandMessages.raw(context.player, "<red>Reload failed for '{id}': {reason}</red>", mapOf("id" to result.id, "reason" to (result.reason ?: "unknown")), withPrefix = true)
+                ProbabilityCommandSupport.reportWrite(context.player, result.result, result.deletes)
             }
             is CrateAdminOperations.Result.IoFailed -> {
                 GuiSounds.denied(context.player)
                 CommandMessages.raw(context.player, "<red>{action} failed for '{id}': {error}</red>", mapOf("id" to result.id, "error" to (result.cause.message ?: result.cause.javaClass.simpleName), "action" to action), withPrefix = true)
+            }
+            is CrateAdminOperations.Result.AnchorsKept -> {
+                GuiSounds.denied(context.player)
+                ProbabilityCommandSupport.reportAnchorsKept(context.player, result.id, result.cause)
             }
         }
     }

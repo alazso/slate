@@ -1,13 +1,13 @@
 # CSGO-scroll demo crate — nether / blaze theme.
 id: inferno_cache
-config-version: 1
+config-version: 2
 state: active
 language: en
 name: <gradient:#dc2626:#fbbf24><bold>Inferno Cache</bold></gradient>
-requiredKeys: 3
-maxPulls: 180
+required-keys: 3
+max-pulls: 180
 cooldown: 3s
-allowedWorlds:
+allowed-worlds:
   - world
   - minecraft:overworld
   - minecraft:the_nether
@@ -20,7 +20,7 @@ requirements:
   regions:
     allow: []
     deny: []
-    requireWorldGuard: false
+    require-worldguard: false
 
 animation:
   enabled: true
@@ -68,7 +68,7 @@ key:
     - ''
     - <gold>Right-click the anchored crate to open.</gold>
   material: BLAZE_ROD
-  customModelData:
+  custom-model-data:
     - 26201
   glowing: true
 
@@ -92,8 +92,8 @@ display:
 
 pity:
   enabled: true
-  opensRequired: 30
-  guaranteedTier: epic
+  opens-required: 30
+  guaranteed-tier: epic
 
 tiers:
   common:
@@ -115,7 +115,7 @@ prizes:
     tier: common
     weight: 155
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: NETHERRACK
         amount: 64
@@ -129,7 +129,7 @@ prizes:
     tier: common
     weight: 145
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: BLAZE_POWDER
         amount: 16
@@ -143,7 +143,7 @@ prizes:
     tier: common
     weight: 130
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: QUARTZ
         amount: 48
@@ -157,7 +157,7 @@ prizes:
     tier: common
     weight: 115
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: MAGMA_CREAM
         amount: 12
@@ -171,7 +171,7 @@ prizes:
     tier: rare
     weight: 90
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: GHAST_TEAR
         amount: 3
@@ -185,7 +185,7 @@ prizes:
     tier: rare
     weight: 75
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: NETHER_WART
         amount: 24
@@ -201,7 +201,7 @@ prizes:
     tier: rare
     weight: 58
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: WITHER_SKELETON_SKULL
         amount: 1
@@ -215,7 +215,7 @@ prizes:
     tier: epic
     weight: 32
     broadcast: true
-    broadcastMessage: <red>%player%</red> <gray>smelted open a</gray> <gold>Netherite Scrap Cache</gold><gray>!</gray>
+    broadcast-message: <red>%player%</red> <gray>smelted open a</gray> <gold>Netherite Scrap Cache</gold><gray>!</gray>
     items:
       - material: NETHERITE_SCRAP
         amount: 4
@@ -231,11 +231,11 @@ prizes:
     tier: epic
     weight: 22
     broadcast: true
-    broadcastMessage: <gold>%player%</gold> <gray>forged an</gray> <red>Inferno Armor Trim</red> <gray>from the Cache.</gray>
+    broadcast-message: <gold>%player%</gold> <gray>forged an</gray> <red>Inferno Armor Trim</red> <gray>from the Cache.</gray>
     items:
       - material: NETHERITE_UPGRADE_SMITHING_TEMPLATE
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26240
         pdc:
           slate:demo_reward: inferno_trim
@@ -249,11 +249,11 @@ prizes:
     tier: legendary
     weight: 9
     broadcast: true
-    broadcastMessage: <dark_red><bold>%player%</bold></dark_red> <gold>claimed the Inferno Crown from the Cache!</gold>
+    broadcast-message: <dark_red><bold>%player%</bold></dark_red> <gold>claimed the Inferno Crown from the Cache!</gold>
     items:
       - material: GOLDEN_HELMET
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26270
         pdc:
           slate:demo_reward: inferno_crown
@@ -271,7 +271,7 @@ prizes:
     tier: legendary
     weight: 4
     broadcast: true
-    broadcastMessage: <gold>%player%</gold> <yellow>detonated a Brimstone Jackpot from the Inferno Cache!</yellow>
+    broadcast-message: <gold>%player%</gold> <yellow>detonated a Brimstone Jackpot from the Inferno Cache!</yellow>
     commands:
       - give %player% minecraft:netherite_ingot 6
       - give %player% minecraft:enchanted_golden_apple 2

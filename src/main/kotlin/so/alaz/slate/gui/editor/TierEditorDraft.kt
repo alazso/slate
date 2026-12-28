@@ -87,6 +87,17 @@ internal data class TierEditorDraft(
         return result
     }
 
+    /** Puts the reward [rewardId] in the selected tier. */
+    fun moveRewardToSelectedTier(rewardId: String): TierMutationSupport.MutationResult {
+        val tierId = selectedTierId ?: return TierMutationSupport.MutationResult(
+            success = false,
+            error = TierMutationSupport.Error.UNKNOWN_TIER,
+        )
+        val result = TierMutationSupport.assignReward(state, rewardId, tierId)
+        if (result.success) dirty = true
+        return result
+    }
+
     fun writeToYaml(yaml: YamlConfiguration) {
         TierMutationSupport.writeToYaml(state, yaml)
     }

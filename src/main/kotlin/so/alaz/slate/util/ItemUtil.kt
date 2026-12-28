@@ -58,17 +58,21 @@ object ItemUtil {
     /**
      * Builds [item] of the prize [prizeId] and splits it into stacks no larger than the item's max stack size.
      *
-     * @throws IllegalStateException naming the item, the prize and, for a custom item, why it was not built
+     * @throws IllegalStateException naming the item, the prize and, for a custom item, why it was not built, or for a
+     *     serialized stack that did not decode, why it did not
      */
     fun expandPrizeItem(item: PrizeItem, prizeId: String): List<ItemStack> {
         val outcome = ItemFactory.buildOutcome(item.toItemBuildRequest())
         val baseStack = outcome.item ?: run {
             val customItem = item.customItem
+            val undecodable = outcome.undecodable
             throw IllegalStateException(
-                if (customItem != null) {
-                    "Prize item ${ItemFactory.describeMiss(customItem, outcome.customItemMiss)} in prize '$prizeId'"
-                } else {
-                    "Invalid prize item '${item.material}' in prize '$prizeId'"
+                when {
+                    customItem != null ->
+                        "Prize item ${ItemFactory.describeMiss(customItem, outcome.customItemMiss)} in prize '$prizeId'"
+                    undecodable != null ->
+                        "The serialized prize item in prize '$prizeId' does not decode: $undecodable"
+                    else -> "Invalid prize item '${item.material}' in prize '$prizeId'"
                 },
             )
         }

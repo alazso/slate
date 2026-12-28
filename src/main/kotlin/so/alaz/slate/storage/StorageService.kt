@@ -3,6 +3,7 @@ package so.alaz.slate.storage
 import java.time.Instant
 import java.util.UUID
 import so.alaz.slate.crate.anchor.CrateAnchor
+import so.alaz.slate.crate.anchor.CrateAnchorRemoval
 import so.alaz.slate.key.KeyType
 
 interface StorageService {
@@ -63,12 +64,6 @@ interface StorageService {
      * crediting its virtual keys. An empty [uuids] or an [amount] of 0 or less changes nothing and writes no give.
      */
     suspend fun addVirtualKeysToEach(uuids: Collection<UUID>, crateId: String, amount: Int, gives: List<KeyGiveRecord> = emptyList())
-
-    /**
-     * Removes the record of the delivery with [transactionId] to [uuid] of [crateId] that [recordKeyDelivery] wrote,
-     * so the delivery can run again, and credits or takes no key. Returns whether a record was removed.
-     */
-    suspend fun removeKeyDelivery(transactionId: String, uuid: UUID, crateId: String): Boolean
 
     /**
      * Stores [give] as a queued give held by no delivery, with the time of the call as [QueuedKeyGive.createdAt], its
@@ -320,6 +315,13 @@ interface StorageService {
     suspend fun upsertCrateAnchor(crateId: String, worldKey: String, x: Int, y: Int, z: Int)
     suspend fun getCrateAnchor(worldKey: String, x: Int, y: Int, z: Int): CrateAnchor?
     suspend fun removeCrateAnchor(worldKey: String, x: Int, y: Int, z: Int): Boolean
+
+    /**
+     * Removes, in one transaction, every anchor of the crate [crateId] whose world key is in [worldKeys], the crate id
+     * and the world key each matched letter for letter whatever the collation of the database. Gives the anchors of
+     * [crateId] it removed, and those of [crateId] it kept because their world key is not in [worldKeys].
+     */
+    suspend fun removeCrateAnchors(crateId: String, worldKeys: Set<String>): CrateAnchorRemoval
     suspend fun listCrateAnchors(): List<CrateAnchor>
     suspend fun initialize()
     suspend fun shutdown()

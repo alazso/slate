@@ -23,6 +23,8 @@ import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.KeyDefinition
 import so.alaz.slate.crate.KeyProvider
+import so.alaz.slate.gui.GuiTitle
+import so.alaz.slate.gui.SlateGui
 import so.alaz.slate.message.SlateMessages
 import so.alaz.slate.message.fakePlaceholderApi
 import so.alaz.taffy.platform.Text
@@ -45,6 +47,7 @@ class CrateEditorNameTileTest {
         Material.CLOCK,
         Material.ENDER_PEARL,
         Material.GRASS_BLOCK,
+        Material.STONE_BUTTON,
         Material.NAME_TAG,
         Material.ENCHANTED_BOOK,
         Material.WRITABLE_BOOK,
@@ -74,6 +77,20 @@ class CrateEditorNameTileTest {
         assertEquals(NamedTextColor.GOLD, colorOf(crateName, "Vote"))
         assertEquals("Name: Vote Key", plain.serialize(keyName))
         assertEquals(NamedTextColor.AQUA, colorOf(keyName, "Vote Key"))
+    }
+
+    @Test
+    fun `the editor title shows the crate name formatted`() {
+        val messages = load(fakePlaceholderApi(logger, emptyMap()))
+        mockkObject(SlateAPI)
+        every { SlateAPI.messages() } returns messages
+        val gui = CrateEditorGui(crate(name = "<gold>Vote</gold>", keyName = "Vote Key"))
+
+        val title = SlateGui::class.java.getDeclaredField("title").apply { isAccessible = true }.get(gui) as GuiTitle
+        val rendered = title.render(null)
+
+        assertEquals("Vote Editor", plain.serialize(rendered))
+        assertEquals(NamedTextColor.GOLD, colorOf(rendered, "Vote"))
     }
 
     /** Makes an item of [material] constructible without a server, recording the name each tile sets. */

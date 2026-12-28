@@ -154,7 +154,7 @@ class OpeningPipeline(
      * Returns the highest amount the player can open right now without violating any preflight gate.
      *
      * Used by the bulk-open confirmation menu to populate its MAX button.
-     * Bounded by `cap` so callers can stop at the server-wide `maxBulkOpenAmount`.
+     * Bounded by `cap` so callers can stop at the server-wide `max-bulk-open-amount`.
      */
     suspend fun maxAffordable(
         player: org.bukkit.entity.Player,

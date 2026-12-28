@@ -49,6 +49,40 @@ class TierMutationSupportTest {
         assertFalse(yaml.contains("tiers.common"))
     }
 
+    @Test
+    fun `renaming the guaranteed tier of pity writes the new id to pity guaranteed-tier`() {
+        val yaml = baseYaml().apply { set("pity.guaranteed-tier", "rare") }
+        val state = TierMutationSupport.fromYaml(yaml)
+
+        TierMutationSupport.renameTier(state, "rare", "epic")
+        TierMutationSupport.writeToYaml(state, yaml)
+
+        assertEquals("epic", yaml.getString("pity.guaranteed-tier"))
+        assertEquals("epic", yaml.getString("prizes.reward-b.tier"))
+    }
+
+    @Test
+    fun `writeToYaml adds no pity setting to a crate file without one`() {
+        val yaml = baseYaml()
+        val state = TierMutationSupport.fromYaml(yaml)
+
+        TierMutationSupport.renameTier(state, "rare", "epic")
+        TierMutationSupport.writeToYaml(state, yaml)
+
+        assertFalse(yaml.contains("pity"))
+    }
+
+    @Test
+    fun `assignReward moves a reward to a tier and refuses an unknown reward or tier`() {
+        val state = TierMutationSupport.fromYaml(baseYaml())
+
+        assertTrue(TierMutationSupport.assignReward(state, "reward-a", "rare").success)
+        assertEquals(TierMutationSupport.Error.UNKNOWN_REWARD, TierMutationSupport.assignReward(state, "reward-c", "rare").error)
+        assertEquals(TierMutationSupport.Error.UNKNOWN_TIER, TierMutationSupport.assignReward(state, "reward-b", "epic").error)
+
+        assertEquals(listOf("reward-a", "reward-b"), TierMutationSupport.rewardsUsingTier(state, "rare"))
+    }
+
     private fun baseYaml(): YamlConfiguration =
         YamlConfiguration().apply {
             set("tiers.common.name", "Common")

@@ -35,6 +35,7 @@ dependencies {
     implementation(alaz.taffy.config)
     implementation(alaz.taffy.storage)
     implementation(alaz.taffy.hooks)
+    implementation(alaz.taffy.gui)
     implementation(alaz.taffy.metrics)
     implementation(libs.kotlin.coroutines.core)
     compileOnly(alaz.hikari)
@@ -85,6 +86,24 @@ tasks {
         }
         maxHeapSize = "1g"
         shouldRunAfter(test)
+    }
+
+    register<JavaExec>("upgradeSnapshot") {
+        description = "Writes the upgrade snapshot of this build into build/upgrade-snapshot/<version>: its data folder, " +
+            "and its database on SQLite and, in Docker containers, on PostgreSQL, MySQL and MariaDB."
+        group = LifecycleBasePlugin.VERIFICATION_GROUP
+        val version = project.version.toString()
+        val folder = layout.buildDirectory.dir("upgrade-snapshot/$version").get().asFile
+        val stored = layout.projectDirectory.file("src/test/resources/upgrade/$version/snapshot.yml").asFile
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set("so.alaz.slate.upgrade.UpgradeSnapshotWriterKt")
+        args(folder.absolutePath, version)
+        doFirst {
+            if (stored.exists()) {
+                throw GradleException("The upgrade snapshot of $version is stored in ${stored.parentFile}, and a stored snapshot is never rewritten")
+            }
+            folder.deleteRecursively()
+        }
     }
 
     runServer {

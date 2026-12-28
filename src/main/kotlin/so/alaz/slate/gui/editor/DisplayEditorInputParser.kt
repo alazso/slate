@@ -28,7 +28,4 @@ internal object DisplayEditorInputParser {
 
     fun parseTransform(raw: String): ItemDisplay.ItemDisplayTransform? =
         ItemDisplay.ItemDisplayTransform.entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
-
-    fun parseLines(raw: String): List<String> =
-        raw.split("|").map { it.trim() }.filter { it.isNotBlank() }
 }

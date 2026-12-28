@@ -19,6 +19,7 @@ import so.alaz.slate.key.KeyGives
 import so.alaz.slate.opening.OpeningPipeline
 import so.alaz.slate.player.ClaimService
 import so.alaz.slate.storage.StorageService
+import so.alaz.taffy.gui.Prompts
 import so.alaz.taffy.metrics.Metrics
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.Scheduler
@@ -45,6 +46,7 @@ class SlateShutdownTest {
         install({ source, error -> reported += source to error }, { source, error -> reported += source to error })
     }
 
+    private val prompts = mockk<Prompts> { every { shutdown() } answers { steps += "prompts" } }
     private val guiService = mockk<GuiService> { every { closeAll() } answers { steps += "menus" } }
     private val displayService = mockk<DisplayService> {
         every { removeAllOwnedDisplaysImmediate() } answers { steps += "displays" }
@@ -77,7 +79,7 @@ class SlateShutdownTest {
         shutDown()
 
         assertEquals(
-            listOf("placeholders", "placeholder cache", "menus", "displays", "scheduler", "openings", "claims", "key deliveries", "custom items", "storage", "scope", "metrics"),
+            listOf("placeholders", "placeholder cache", "prompts", "menus", "displays", "scheduler", "openings", "claims", "key deliveries", "custom items", "storage", "scope", "metrics"),
             steps.toList(),
         )
         assertEquals(emptyList<Pair<String, Throwable>>(), reported.toList())
@@ -92,7 +94,7 @@ class SlateShutdownTest {
         shutDown()
 
         assertEquals(
-            listOf("placeholders", "placeholder cache", "displays", "scheduler", "openings", "claims", "key deliveries", "custom items", "storage", "scope", "metrics"),
+            listOf("placeholders", "placeholder cache", "prompts", "displays", "scheduler", "openings", "claims", "key deliveries", "custom items", "storage", "scope", "metrics"),
             steps.toList(),
         )
         assertEquals(listOf("shutdown" to failure), reported.toList())
@@ -119,6 +121,7 @@ class SlateShutdownTest {
             errors = errors,
             unregisterPlaceholders = { steps += "placeholders" },
             clearPlaceholders = { steps += "placeholder cache" },
+            prompts = null,
             guiService = null,
             displayService = null,
             scheduler = null,
@@ -140,6 +143,7 @@ class SlateShutdownTest {
         errors = errors,
         unregisterPlaceholders = { steps += "placeholders" },
         clearPlaceholders = { steps += "placeholder cache" },
+        prompts = prompts,
         guiService = guiService,
         displayService = displayService,
         scheduler = scheduler,

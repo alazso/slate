@@ -54,6 +54,8 @@ import so.alaz.slate.config.InventoryFull
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.slate.crate.CrateManager
 import so.alaz.slate.crate.PrizeItem
+import so.alaz.slate.crate.anchor.CrateAnchor
+import so.alaz.slate.crate.anchor.CrateAnchorRemoval
 import so.alaz.slate.item.CustomItemReference
 import so.alaz.slate.key.KeyDropLocation
 import so.alaz.slate.key.KeyGives
@@ -1208,6 +1210,46 @@ abstract class StorageServiceSuite {
     }
 
     @Test
+    fun `removeCrateAnchors removes the anchors of one crate in the given worlds and keeps those in other worlds`() = runTest {
+        withStorage { storage ->
+            val worlds = setOf("minecraft:world", "minecraft:the_nether")
+            storage.upsertCrateAnchor(crateId = "alpha", worldKey = "minecraft:world", x = 1, y = 2, z = 3)
+            storage.upsertCrateAnchor(crateId = "alpha", worldKey = "minecraft:the_nether", x = -4, y = 70, z = 9)
+            storage.upsertCrateAnchor(crateId = "alpha", worldKey = "minecraft:vote", x = 11, y = 64, z = 12)
+            storage.upsertCrateAnchor(crateId = "alpha", worldKey = "minecraft:World", x = 13, y = 64, z = 14)
+            storage.upsertCrateAnchor(crateId = "beta", worldKey = "minecraft:world", x = 5, y = 6, z = 7)
+            storage.upsertCrateAnchor(crateId = "Alpha", worldKey = "minecraft:world", x = 8, y = 9, z = 10)
+            val inOtherWorlds = setOf(
+                CrateAnchor(crateId = "alpha", worldKey = "minecraft:vote", x = 11, y = 64, z = 12),
+                CrateAnchor(crateId = "alpha", worldKey = "minecraft:World", x = 13, y = 64, z = 14),
+            )
+
+            val removal = storage.removeCrateAnchors("alpha", worlds)
+
+            assertEquals(
+                setOf(
+                    CrateAnchor(crateId = "alpha", worldKey = "minecraft:world", x = 1, y = 2, z = 3),
+                    CrateAnchor(crateId = "alpha", worldKey = "minecraft:the_nether", x = -4, y = 70, z = 9),
+                ),
+                removal.removed.toSet(),
+            )
+            assertEquals(2, removal.removed.size)
+            assertEquals(inOtherWorlds, removal.kept.toSet())
+            assertEquals(2, removal.kept.size)
+            assertEquals(
+                inOtherWorlds + setOf(
+                    CrateAnchor(crateId = "beta", worldKey = "minecraft:world", x = 5, y = 6, z = 7),
+                    CrateAnchor(crateId = "Alpha", worldKey = "minecraft:world", x = 8, y = 9, z = 10),
+                ),
+                storage.listCrateAnchors().toSet(),
+            )
+            assertEquals(CrateAnchorRemoval(emptyList(), removal.kept), storage.removeCrateAnchors("alpha", worlds))
+            assertEquals(CrateAnchorRemoval(emptyList(), emptyList()), storage.removeCrateAnchors("missing", worlds))
+            assertEquals(4, storage.listCrateAnchors().size)
+        }
+    }
+
+    @Test
     fun `tryConsumeVirtualKeys consumes atomically when balance is sufficient`() = runTest {
         val playerId = UUID.randomUUID()
         val crateId = "legendary"
@@ -1420,11 +1462,6 @@ abstract class StorageServiceSuite {
             assertEquals(2 + 3 + 4, storage.getVirtualKeys(buyer, "alpha"))
             assertEquals(5, storage.getVirtualKeys(buyer, "beta"))
             assertEquals(1, storage.getVirtualKeys(other, "alpha"))
-
-            assertTrue(storage.removeKeyDelivery("tbx-3", buyer, "alpha"))
-            assertFalse(storage.removeKeyDelivery("tbx-3", buyer, "alpha"))
-            assertTrue(storage.recordKeyDelivery(KeyDelivery("tbx-3", buyer, "alpha", 6, KeyType.Physical), creditVirtualKeys = false))
-            assertEquals(9, storage.getVirtualKeys(buyer, "alpha"))
         }
     }
 

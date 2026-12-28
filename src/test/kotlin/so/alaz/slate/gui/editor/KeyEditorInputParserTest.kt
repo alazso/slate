@@ -7,12 +7,6 @@ import org.junit.jupiter.api.Test
 
 class KeyEditorInputParserTest {
     @Test
-    fun `parse lore splits by pipe and trims`() {
-        val parsed = KeyEditorInputParser.parseLore(" line one | line two |   ")
-        assertEquals(listOf("line one", "line two"), parsed)
-    }
-
-    @Test
     fun `parse custom model data parses comma and space formats`() {
         assertEquals(listOf(1.0f, 2.5f), KeyEditorInputParser.parseCustomModelData("1, 2.5"))
         assertEquals(listOf(3.0f, 4.0f), KeyEditorInputParser.parseCustomModelData("3 4"))

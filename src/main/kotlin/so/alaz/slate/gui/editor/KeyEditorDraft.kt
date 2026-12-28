@@ -74,9 +74,9 @@ internal data class KeyEditorDraft(
         yaml.set("key.lore", lore)
         yaml.set("key.material", material.name)
         yaml.set("key.provider", provider.providerId)
-        yaml.set("key.providerItemId", providerItemId?.takeIf { it.isNotBlank() })
-        yaml.set("key.customModelData", customModelData.takeIf { it.isNotEmpty() })
-        yaml.set("key.customItemId", customItemId?.takeIf { it.isNotBlank() })
+        yaml.set("key.item-id", providerItemId?.takeIf { it.isNotBlank() })
+        yaml.set("key.custom-model-data", customModelData.takeIf { it.isNotEmpty() })
+        yaml.set("key.item-model", customItemId?.takeIf { it.isNotBlank() })
         yaml.set("key.glowing", glowing)
     }
 }

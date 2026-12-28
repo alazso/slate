@@ -45,7 +45,7 @@ messages:
           integrations: "Show which optional plugins and providers are available."
           metrics: "Show whether metrics are on and whether FastStats submits metrics, Slate's charts and errors."
           dump: "Show a summary of the loaded crates."
-          toggle: "Turn debug mode on or off until the next reload or restart."
+          toggle: "Turn debug mode on or off until a restart, or until a reload reads another debug value from config.yml."
         crate:
           list: "List the loaded crates."
           info: "Show a crate's selection mode and its numbers of rewards and tiers."
@@ -146,11 +146,13 @@ messages:
       look_at_block: "<red>Look at a nearby block (within 6 blocks).</red>"
       look_at_anchored: "<red>Look at an anchored block (within 6 blocks).</red>"
       break_denied: "<red>This block is a crate anchor for '{crate}' and can't be broken.</red>"
-      break_confirm_required: "<yellow>Anchor break safeguard:</yellow> <gray>break this same block again within {seconds}s to confirm removal for '{crate}'.</gray>"
+      break_confirm_required: "<yellow>Anchor break safeguard:</yellow> <gray>start breaking this same block again within {seconds}s to confirm removal for '{crate}'.</gray>"
+      break_sneak_required: "<yellow>Sneak while you break this block to remove its anchor for '{crate}'.</yellow>"
       break_removed: "<green>Anchor removed from broken block.</green> <gray>Crate: {crate}</gray>"
       unknown_target: "<red>This anchor points to unknown crate '{crate}'.</red>"
       tp_not_found: "<yellow>No anchor found for '{crate}'.</yellow>"
       tp_world_unloaded: "<red>Anchor world is not loaded:</red> <gray>{world}</gray>"
+      tp_world_missing: "<red>Anchor world has no folder on this server:</red> <gray>{world}</gray>"
       tp_success: "<green>Teleported to anchor:</green> <gray>{crate} at {x}, {y}, {z}</gray>"
       refresh_complete: "<green>Anchor cache refreshed.</green> <gray>Anchors: {count}</gray>"
 
@@ -192,6 +194,8 @@ messages:
     reload:
       complete: "<green>Reload complete.</green> <gray>Updated: {updated} | Retained: {retained} | Failed: {failed} | Removed: {removed} | Active crates: {activeCrates} | {configState}</gray> <yellow>{failedFiles}</yellow>"
       failed: "<red>The reload failed. The console log has the reason.</red>"
+      config_failed: "<red>{line}</red>"
+      restart_pending: "<yellow>These config.yml settings changed and take effect when the server restarts:</yellow> <gray>{keys}</gray>"
 
     admin_pity:
       unknown_player: "<red>Unknown player '{player}'.</red>"
@@ -279,13 +283,22 @@ messages:
       created: "<green>Created crate '{crate}'.</green>"
       cloned: "<green>Cloned crate '{source}' → '{target}'.</green>"
       renamed: "<green>Renamed crate '{old}' → '{new}'.</green>"
+      rename_keys_stay: "<yellow>Keys and anchors follow the crate id, so they stay with '{old}'.</yellow> <gray>Key items, virtual keys and anchors of '{old}' do not open '{new}'. Rename the crate back to '{old}' to use them again.</gray>"
       deleted: "<green>Deleted crate '{crate}'.</green>"
+      deleted_anchors: "<gray>Removed its {count} anchor(s) and their holograms.</gray>"
+      deleted_anchors_kept: "<yellow>Deleted crate '{crate}', but its anchors could not be removed:</yellow> <gray>{reason}. Look at each one and run /slate anchor remove.</gray>"
+      deleted_anchors_unloaded_worlds: "<yellow>Kept its {count} anchor(s) in worlds not loaded on this server: {worlds}.</yellow> <gray>A server sharing the database may still use them. To remove them here, load the world and remove each from the Anchor Manager or with /slate anchor remove.</gray>"
+      invalid_id: "<red>'{crate}' can't be a crate id.</red> <gray>Use 1 to {max} letters, digits, _, -, . or +, starting with a letter or a digit.</gray>"
       confirm_required: "<red>Add --confirm to continue.</red>"
       path_value: "<gray>{path} = {value}</gray>"
       path_set: "<green>Updated {path} on '{crate}'.</green>"
       path_unset: "<green>Unset {path} on '{crate}'.</green>"
       addreward_added: "<green>Added reward '{reward}' to '{crate}'.</green>"
       addreward_bulk_added: "<green>Added {count} rewards to '{crate}' from inventory.</green>"
+      write_invalid: "<red>{file} was not changed:</red> <gray>{reason}</gray>"
+      write_conflict: "<red>{file} changed on disk since Slate loaded it, so it was not changed.</red> <gray>Run /slate reload to load the file, then try again. If the file on disk does not load, fix it by hand, or make the change in the editor and choose Overwrite.</gray>"
+      write_failed: "<red>Slate could not write {file}:</red> <gray>{reason}</gray>"
+      write_not_loaded: "<yellow>{file} was written, but it did not load:</yellow> <gray>{reason}</gray>"
 
     reward:
       weight_only: "<red>You can only change reward weight in weighted mode.</red>"
@@ -571,7 +584,7 @@ messages:
       title: "<gold>Key Manager</gold>"
       player:
         name: "<yellow>Player: {player}</yellow>"
-        lore: "<gray>Click to enter player name in chat.</gray>"
+        lore: "<gray>Click to enter a player name.</gray>"
       crate:
         name: "<yellow>Crate: {crate}</yellow>"
         lore: "<gray>Click to cycle through loaded crates.</gray>"
@@ -597,6 +610,7 @@ messages:
       tile:
         name: "<gold>{crate}</gold>"
         lore: "<gray>World:</gray> <yellow>{world}</yellow>\n<gray>Location:</gray> <yellow>{x}, {y}, {z}</yellow>\n<dark_gray>Left-click: teleport | Shift-Right-click: remove</dark_gray>"
+        world_missing: "<red>This world has no folder on this server.</red>"
       refresh:
         name: "<aqua>Refresh Anchors</aqua>"
         lore: "<gray>Reloads the anchor cache and displays.</gray>"
@@ -606,6 +620,7 @@ messages:
         lore: "<gray>Use /sla anchor set [crate] while looking at a block.</gray>"
       tp_hotbar: "<green>Teleported to anchor for {crate}.</green>"
       remove_hotbar: "<green>Removed anchor for {crate}.</green>"
+      remove_confirm_shared: "<yellow>The world {world} has no folder on this server, but a server that shares the database may have it.</yellow> <gray>Removing the anchor of {crate} at {x}, {y}, {z} removes it for every server on the database. Shift-Right-click it again within {seconds}s to remove it.</gray>"
 
     editor:
       title: "<gold>{crate} Editor</gold>"
@@ -652,16 +667,107 @@ messages:
       saved: "<green>Changes saved.</green>"
       discarded: "<gray>Changes discarded.</gray>"
       no_changes: "<gray>Nothing to save.</gray>"
-      save_ok: "<green>Saved & reloaded {crate}.</green>"
-      discard_ok: "<gray>Discarded edits for {crate}.</gray>"
+      reload_ok: "<green>Loaded {crate} from disk.</green>"
+      conflict:
+        title: "<red>{crate} changed on disk</red>"
+        info:
+          name: "<gold>{file} changed on disk</gold>"
+          lore: "<gray>The file was changed outside Slate after this edit started,</gray>\n<gray>so your change was not saved.</gray>"
+        reload:
+          name: "<green>Reload from disk</green>"
+          lore: "<gray>Load the file as it is on disk</gray>\n<gray>and drop your change.</gray>"
+        overwrite:
+          name: "<red>Overwrite</red>"
+          lore: "<gray>Write your change over the file on disk.</gray>\n<gray>The file as it is on disk is kept in backups/crates.</gray>"
+        reloaded: "<green>Loaded {crate} from disk.</green>"
+        overwritten: "<green>Wrote your change over {file}.</green>"
+        reload_failed: "<red>{file} did not load:</red> <gray>{reason}</gray>"
       header:
         name: "<gold>{name}</gold> <dark_gray>({id})</dark_gray>"
         lore: "<gray>State:</gray> <yellow>{state}</yellow>\n<gray>Tiers:</gray> <yellow>{tiers}</yellow>\n<gray>Rewards:</gray> <yellow>{rewards}</yellow>\n<gray>Costs:</gray> <yellow>{costs}</yellow>"
+        info: "<dark_gray>Click for the settings set by command</dark_gray>"
+      info:
+        name: "<aqua>Set by command</aqua>"
+        lore: "<gray>Pity, seasonal windows, the selection mode</gray>\n<gray>and the empty chance are not edited here.</gray>\n<gray>Set them with</gray> <yellow>/sla crate set {crate} [path] [value]</yellow>\n<gray>or in the crate file.</gray>"
+      command_field:
+        lore: "<gray>Set with</gray> <yellow>/sla crate set {crate} {path} [value]</yellow>"
       field:
         name: "<yellow>{label}:</yellow> <white>{value}</white>"
         lore: "<dark_gray>Click to edit</dark_gray>"
       summary:
         lore: "<dark_gray>Read-only</dark_gray>"
+      # The {label} of each field of the crate editor, and the {value} it shows for a setting with no value.
+      label:
+        name: "Name"
+        status: "Status"
+        required_keys: "Required Keys"
+        cooldown: "Cooldown"
+        max_pulls: "Max Pulls"
+        allowed_worlds: "Allowed Worlds"
+        left_click: "Left Click"
+        material: "Material"
+        provider: "Provider"
+        glow: "Glow"
+        open_key_editor: "Open Key Editor"
+        tiers_empty: "No tiers configured"
+        tier_weight: "weight {weight}"
+        open_tier_editor: "Open Tier Editor"
+        rewards_empty: "No rewards configured"
+        new_reward: "New Reward"
+        costs_empty: "No costs configured"
+        add_cost: "Add Cost"
+        add_cost_hint: "amount of money, such as 12.50"
+        enabled: "Enabled"
+        billboard: "Billboard"
+        view_range: "View Range"
+        lines: "Lines"
+        open_display_editor: "Open Display Editor"
+        template: "Template"
+        duration: "Duration (ticks)"
+        tick_interval: "Tick Interval"
+        spin_speed: "Spin Speed"
+        decoys: "Decoys"
+        reveal_tail: "Reveal Tail (ticks)"
+        skip_permission: "Skip Permission"
+        sound_tick: "Sound Tick"
+        tick_volume: "Tick Volume"
+        tick_pitch: "Tick Pitch"
+        tick_pitch_rise: "Tick Pitch Rise"
+        sound_reveal: "Sound Reveal"
+        reveal_volume: "Reveal Volume"
+        reveal_pitch: "Reveal Pitch"
+        open_perms: "Open Perms"
+        preview_perms: "Preview Perms"
+        list_perms: "List Perms"
+        allowed_regions: "Allowed Regions"
+        denied_regions: "Denied Regions"
+        require_worldguard: "Require WorldGuard"
+        rows: "Rows"
+        slots: "Slots"
+        show_chances: "Show Chances"
+        show_tiers: "Show Tiers"
+        pity: "Pity"
+        pity_opens: "Pity Opens"
+        pity_tier: "Pity Tier"
+        seasonal_windows: "Seasonal Windows"
+        seasonal_window: "{start} to {end}"
+        selection_mode: "Selection Mode"
+        selection_structure: "Selection Structure"
+        allow_empty: "Allow Empty"
+        empty_weight: "Empty Weight"
+        simulate: "Simulate"
+        simulate_hint: "Click to roll N times"
+        chances: "Chances"
+        chances_hint: "Show probability table"
+        saved: "Saved"
+        saved_hint: "each change is saved when you make it"
+        reload: "Reload from Disk"
+        reload_hint: "load the crate file as it is on disk"
+        back: "Back"
+        back_hint: "Return to Crate Manager"
+        none: "none"
+        all_worlds: "all"
+        unlimited: "∞"
       open_dedicated:
         name: "<aqua>{label}</aqua>"
         lore: "<gray>Opens a focused editor screen.</gray>"
@@ -680,6 +786,7 @@ messages:
         cooldown_updated: "<green>Cooldown set to {duration}.</green>"
         max_pulls_updated: "<green>Max pulls set to {amount}.</green>"
         allowed_worlds_updated: "<green>Allowed worlds set to {worlds}.</green>"
+        left_click_updated: "<green>Left click set to {action}.</green>"
       costs:
         added: "<green>Cost added: {entry}.</green>"
         edited: "<green>Cost {index} set to {amount}.</green>"
@@ -696,6 +803,17 @@ messages:
         decoys: "<green>Decoy count set to {count}.</green>"
         spin_speed: "<green>Spin speed set to {speed}.</green>"
         sound: "<green>{which} sound set to {sound}.</green>"
+        volume: "<green>Volume of the {which} sound set to {volume}.</green>"
+        pitch: "<green>Pitch of the {which} sound set to {pitch}.</green>"
+        # {which} of sound, volume and pitch: the name of the sound the field sets.
+        sound_name:
+          tick: "tick"
+          reveal: "reveal"
+        # {sound} of sound when the answer clears the sound.
+        no_sound: "none"
+        pitch_rise: "<green>Pitch rise of the tick sound set to {rise}.</green>"
+        reveal_tail: "<green>Reveal tail set to {ticks} ticks.</green>"
+        skip_permission: "<green>Skip permission set to {permission}.</green>"
 
     reward_editor:
       title: "<gold>Reward Editor</gold> <dark_gray>({crate})</dark_gray>"
@@ -705,16 +823,18 @@ messages:
       action:
         name: "<yellow>{label}</yellow>"
       item:
-        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
+        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Left-click to replace with your held item</dark_gray>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
       command:
         name: "<aqua>/{command}</aqua>"
-        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
+        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Left-click to edit</dark_gray>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
       message:
         name: "<gray>{message}</gray>"
-        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
+        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<dark_gray>Left-click to edit</dark_gray>\n<dark_gray>Shift-Right-click to remove</dark_gray>"
       grant:
-        name: "<gold>Currency Grants</gold>"
-        lore: "<gray>Use the YAML <yellow>prizes.{id}.grants:</yellow> list for currency grants.</gray>"
+        name: "<gold>Currency Grant</gold> <yellow>{amount}</yellow>"
+        lore: "<dark_gray>Slot:</dark_gray> <yellow>{index}</yellow>\n<gray>Kept when the reward is saved.</gray>\n<gray>Edit it in the crate file under <yellow>prizes.{id}.grants</yellow>.</gray>"
+      edit_command_prompt: "Type the new command (no leading slash), or cancel."
+      edit_message_prompt: "Type the new message line, or cancel."
       add_item_lore: "<gray>Adds your held item to this reward.</gray>"
       add_command_lore: "<gray>Click then type a command (no slash).</gray>"
       add_message_lore: "<gray>Click then type a message line.</gray>"
@@ -724,10 +844,142 @@ messages:
       save_lore: "<gray>Writes draft to YAML and reloads.</gray>"
       save_ok: "<green>Reward saved & reloaded ({crate}).</green>"
 
+    tier_editor:
+      # Sent when the Move Reward Here tile of the tier editor puts the reward {reward} in the tier {tier}.
+      reward_moved: "<green>Moved reward '{reward}' to tier '{tier}'. Save Tier Changes writes it.</green>"
+
     key_editor:
       provider:
         lore: "<gray>Providers:</gray> <white>{providers}</white>\n<gray>Item id:</gray> <white>{form}</white>"
         vanilla_lore: "<gray>Providers:</gray> <white>{providers}</white>\n<gray>Built from the key material.</gray>"
 
+    # The questions the editors and managers ask in a dialog, or in chat, and the reasons they refuse an answer with.
+    # A question is the title of its dialog, or is sent in chat through gui.prompt.question. A reason is shown through
+    # gui.prompt.refused, above the dialog's field or in chat.
+    ask:
+      number_invalid: "Invalid number."
+      # Sent before an ask whose current value is longer than an answer can hold, {max} characters.
+      value_too_long: "<yellow>The current value is longer than {max} characters, so the answer starts empty and replaces all of it. Cancel to keep it, or edit the crate file to change it.</yellow>"
+      # Sent before an ask for several lines that one answer cannot write: a line holds a |, starts or ends with a
+      # space, or the first or last line is blank.
+      lines_not_shown: "<yellow>The current lines cannot be written as one answer, so the answer starts empty and replaces all of them. Cancel to keep them, or edit the crate file to change them.</yellow>"
+      editor:
+        simulate: "How many rolls to simulate?"
+        simulate_invalid: "Invalid roll count."
+      general:
+        name: "Enter new crate name."
+        required_keys: "Enter required key count."
+        cooldown: "Enter cooldown as {expected}."
+        cooldown_invalid: "Invalid duration: expected {expected}."
+        max_pulls: "Enter max pulls (-1 for unlimited)."
+        allowed_worlds: "Enter comma-separated world names (blank = all)."
+      animation:
+        duration: "Enter animation duration in ticks."
+        duration_invalid: "Invalid duration."
+        tick_interval: "Enter animation tick interval."
+        tick_interval_invalid: "Invalid tick interval."
+        decoys: "Enter decoy count."
+        decoys_invalid: "Invalid decoy count."
+        spin_speed: "Enter spin speed multiplier, such as 1.0 or 2.5."
+        sound_tick: "Enter the tick sound name, such as UI_BUTTON_CLICK, or leave it blank for none."
+        sound_reveal: "Enter the reveal sound name, such as UI_TOAST_CHALLENGE_COMPLETE, or leave it blank for none."
+        sound_invalid: "Unknown sound: {sound}."
+        reveal_tail: "Enter the reveal tail in ticks, 1 or more."
+        reveal_tail_invalid: "Enter a whole number of ticks, 1 or more."
+        skip_permission: "Enter the permission that lets a player skip the animation."
+        skip_permission_blank: "Enter a permission node, such as slate.animation.skip."
+        skip_permission_space: "A permission node has no spaces."
+        tick_volume: "Enter the tick sound volume, 0 or more, such as 1.0."
+        reveal_volume: "Enter the reveal sound volume, 0 or more, such as 1.0."
+        volume_invalid: "Enter a volume of 0 or more, such as 1.0."
+        tick_pitch: "Enter the tick sound pitch, from {min} to {max}."
+        reveal_pitch: "Enter the reveal sound pitch, from {min} to {max}."
+        pitch_invalid: "Enter a pitch from {min} to {max}, such as 1.0."
+        pitch_rise: "Enter the pitch the tick sound rises by over the slowdown, from -{span} to {span}."
+        pitch_rise_invalid: "Enter a pitch rise from -{span} to {span}, such as 0.5, or 0 to keep one pitch."
+      costs:
+        add: "Enter the cost in money, such as 12.50."
+        edit: "Enter the new cost in money, such as 12.50."
+        amount_invalid: "Enter an amount of money above 0, such as 12.50."
+      eligibility:
+        permissions_open: "Enter comma-separated open permission nodes (blank to clear)."
+        permissions_preview: "Enter comma-separated preview permission nodes (blank to clear)."
+        permissions_list: "Enter comma-separated list permission nodes (blank to clear)."
+        regions_allow: "Enter comma-separated WorldGuard region ids to allow (blank to clear)."
+        regions_deny: "Enter comma-separated WorldGuard region ids to deny (blank to clear)."
+      display:
+        view_range: "Enter view range (1 to 128)."
+        view_range_invalid: "Invalid view range."
+        view_range_positive: "View range must be positive."
+        billboard: "Enter billboard: fixed, vertical, horizontal or center."
+        billboard_invalid: "Invalid billboard mode."
+        lines: "Enter display lines separated by |, with nothing between two | for a blank line (blank clears)."
+        line_spacing: "Enter line spacing, above 0."
+        line_spacing_invalid: "Invalid line spacing."
+        line_spacing_positive: "Line spacing must be positive."
+        item_material: "Enter item material."
+        item_material_invalid: "Invalid material."
+        item_offset: "Enter item height offset."
+        item_scale: "Enter item scale, above 0."
+        item_scale_invalid: "Invalid scale."
+        item_scale_positive: "Scale must be positive."
+        item_transform: "Enter transform ({transforms})."
+        item_transform_invalid: "Invalid transform."
+      key:
+        name: "Enter key name (MiniMessage)."
+        lore: "Enter key lore lines separated by |, with nothing between two | for a blank line. Empty clears lore."
+        material: "Enter material, such as TRIPWIRE_HOOK."
+        material_invalid: "Invalid material: {value}"
+        item_id: "Enter provider item id (blank clears)."
+        custom_model_data: "Enter custom model data floats separated by comma (blank clears)."
+        custom_model_data_invalid: "Invalid model data. Use numeric values only."
+        item_model: "Enter custom item model key (blank clears)."
+      tier:
+        create: "Enter a new tier id (letters, numbers, _ and -)."
+        rename: "Enter new tier id for '{tier}'."
+        id_invalid: "Invalid tier id format."
+        name: "Enter new display name for '{tier}'."
+        weight: "Enter positive integer weight for '{tier}'."
+        weight_invalid: "Invalid weight. Use a positive integer."
+        move_reward: "Enter the id of the reward to move into '{tier}': {rewards}."
+        reward_invalid: "No reward of this crate has that id. Its rewards are {rewards}."
+      reward:
+        id: "Enter the id of the new reward: letters, digits, _ and -."
+        id_invalid: "A reward id is made of letters, digits, _ and -."
+        id_taken: "The crate already has a reward with that id."
+        name: "Enter reward display name."
+        tier: "Enter the id of the tier to put the reward in: {tiers}. Every reward of a tiered crate has a tier."
+        tier_invalid: "No tier of this crate has that id. Its tiers are {tiers}."
+        weight: "Enter positive integer weight."
+        weight_invalid: "Weight must be a positive integer."
+        chance: "Enter chance % (0.000001 to 100)."
+        chance_invalid: "Invalid chance value."
+        chance_range: "Chance must be between 0 and 100."
+        add_command: "Enter command (no leading slash)."
+        add_message: "Enter message line."
+      key_manager:
+        player: "Enter player name to manage."
+        give: "Enter the number of keys of {crate} to give."
+        take: "Enter the number of keys of {crate} to take."
+        set: "Enter the number of keys of {crate} to set."
+      crate_manager:
+        create: "Enter the id for the new crate: 1 to {max} letters, digits, _, -, . or +, starting with a letter or a digit."
+        clone: "Enter a new crate id to clone '{crate}' into."
+        delete: "Type the crate id '{crate}' to confirm deletion."
+        delete_mismatch: "Confirmation did not match crate id."
+
     animation:
       title: "<gold>Opening...</gold>"
+
+# The prompts that ask for text, in a dialog or in chat, read the messages under gui. Each is sent as it is written:
+# {prefix} puts broadcast-prefix where it stands.
+gui:
+  error: "{prefix}<red>Something went wrong with that answer. Please try again.</red>"
+  prompt:
+    question: "{prefix}<yellow>{question}</yellow>"
+    hint: "<gray>Type your answer in chat, or type <white>{word}</white> to cancel.</gray>"
+    cancel-button: "<red>[Cancel]</red>"
+    cancel-word: "cancel"
+    cancelled: "{prefix}<gray>Input cancelled.</gray>"
+    timed-out: "{prefix}<gray>Input timed out.</gray>"
+    refused: "<red>{reason}</red>"

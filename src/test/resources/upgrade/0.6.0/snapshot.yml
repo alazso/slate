@@ -1,0 +1,86 @@
+# The values the database of this snapshot holds, each list in the order the version below wrote
+# it. The upgrade suite checks them once the current build has started on this snapshot.
+version: 0.6.0
+virtual-keys:
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: legendary
+  amount: 7
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: common
+  amount: 3
+- player: d2e3f4a5-b6c7-4d8e-9f01-23456789abcd
+  crate: legendary
+  amount: 12
+pity:
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: legendary
+  count: 3
+- player: d2e3f4a5-b6c7-4d8e-9f01-23456789abcd
+  crate: common
+  count: 9
+cooldowns:
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: legendary
+  at: '2026-05-18T12:00:00Z'
+- player: d2e3f4a5-b6c7-4d8e-9f01-23456789abcd
+  crate: common
+  at: '2026-05-19T08:30:15.250Z'
+pending-prizes:
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: legendary
+  prize: diamond_pack
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: common
+  prize: iron_pack
+- player: 80000000-0000-4000-8000-000000000001
+  crate: legendary
+  prize: emerald_pack
+opens:
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: legendary
+  prize: diamond_pack
+  name: <aqua>Diamond Pack
+  key: virtual
+- player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: legendary
+  prize: gold_pack
+  name: Gold Pack
+  key: physical
+- player: d2e3f4a5-b6c7-4d8e-9f01-23456789abcd
+  crate: common
+  prize: iron_pack
+  name: Iron Pack
+  key: virtual
+receipts:
+- operation: op-alex-1
+  request: req-alex-1
+  player: 6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b
+  crate: legendary
+  key: virtual
+  state: DELIVERED
+  prize: diamond_pack
+- operation: op-blake-1
+  player: d2e3f4a5-b6c7-4d8e-9f01-23456789abcd
+  crate: common
+  key: physical
+  state: FAILED
+  error: inventory full
+- operation: op-casey-1
+  request: req-casey-1
+  player: 80000000-0000-4000-8000-000000000001
+  crate: legendary
+  key: virtual
+  state: RECOVERABLE
+  prize: emerald_pack
+  error: server stopped
+anchors:
+- crate: legendary
+  world: minecraft:overworld
+  x: 10
+  y: 64
+  z: -20
+- crate: common
+  world: minecraft:the_nether
+  x: -5
+  y: 70
+  z: 3

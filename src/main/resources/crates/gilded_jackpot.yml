@@ -1,13 +1,13 @@
 # Slot-machine demo crate — casino / luxury theme.
 id: gilded_jackpot
-config-version: 1
+config-version: 2
 state: active
 language: en
 name: <gradient:#fbbf24:#fef08a><bold>Gilded Jackpot</bold></gradient>
-requiredKeys: 1
-maxPulls: 500
+required-keys: 1
+max-pulls: 500
 cooldown: 1s
-allowedWorlds:
+allowed-worlds:
   - world
   - minecraft:overworld
 
@@ -19,7 +19,7 @@ requirements:
   regions:
     allow: []
     deny: []
-    requireWorldGuard: false
+    require-worldguard: false
 
 animation:
   enabled: true
@@ -67,7 +67,7 @@ key:
     - ''
     - <yellow>Right-click the anchored crate to spin.</yellow>
   material: GOLD_NUGGET
-  customModelData:
+  custom-model-data:
     - 26301
   glowing: true
 
@@ -91,8 +91,8 @@ display:
 
 pity:
   enabled: true
-  opensRequired: 45
-  guaranteedTier: epic
+  opens-required: 45
+  guaranteed-tier: epic
 
 tiers:
   common:
@@ -114,7 +114,7 @@ prizes:
     tier: common
     weight: 160
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: COPPER_INGOT
         amount: 32
@@ -128,7 +128,7 @@ prizes:
     tier: common
     weight: 145
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: LAPIS_LAZULI
         amount: 32
@@ -142,7 +142,7 @@ prizes:
     tier: common
     weight: 130
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: IRON_INGOT
         amount: 24
@@ -156,7 +156,7 @@ prizes:
     tier: common
     weight: 115
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: GOLDEN_APPLE
         amount: 2
@@ -170,7 +170,7 @@ prizes:
     tier: rare
     weight: 88
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: EMERALD
         amount: 16
@@ -186,7 +186,7 @@ prizes:
     tier: rare
     weight: 72
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: DIAMOND
         amount: 8
@@ -200,7 +200,7 @@ prizes:
     tier: rare
     weight: 55
     broadcast: false
-    broadcastMessage: ''
+    broadcast-message: ''
     items:
       - material: ENCHANTED_BOOK
         amount: 2
@@ -214,7 +214,7 @@ prizes:
     tier: epic
     weight: 30
     broadcast: true
-    broadcastMessage: <gold>%player%</gold> <gray>cracked the</gray> <yellow>Vault Door Prize</yellow> <gray>on the Gilded Jackpot!</gray>
+    broadcast-message: <gold>%player%</gold> <gray>cracked the</gray> <yellow>Vault Door Prize</yellow> <gray>on the Gilded Jackpot!</gray>
     items:
       - material: GOLD_BLOCK
         amount: 16
@@ -230,13 +230,13 @@ prizes:
     tier: epic
     weight: 22
     broadcast: true
-    broadcastMessage: <light_purple>%player%</light_purple> <gray>hit a</gray> <gold>Triple Seven</gold> <gray>on the reels!</gray>
+    broadcast-message: <light_purple>%player%</light_purple> <gray>hit a</gray> <gold>Triple Seven</gold> <gray>on the reels!</gray>
     items:
       - material: GOLD_INGOT
         amount: 32
       - material: NETHER_STAR
         amount: 1
-        customModelData:
+        custom-model-data:
           - 26340
         pdc:
           slate:demo_reward: triple_seven
@@ -248,13 +248,13 @@ prizes:
     tier: legendary
     weight: 9
     broadcast: true
-    broadcastMessage: <light_purple><bold>%player%</bold></light_purple> <gold>busted the house on the Gilded Jackpot!</gold>
+    broadcast-message: <light_purple><bold>%player%</bold></light_purple> <gold>busted the house on the Gilded Jackpot!</gold>
     items:
       - material: NETHERITE_INGOT
         amount: 2
       - material: ENCHANTED_GOLDEN_APPLE
         amount: 2
-        customModelData:
+        custom-model-data:
           - 26370
         pdc:
           slate:demo_reward: house_bust
@@ -268,7 +268,7 @@ prizes:
     tier: legendary
     weight: 3
     broadcast: true
-    broadcastMessage: <gold>%player%</gold> <yellow>won the Progressive Mega Pot!</yellow>
+    broadcast-message: <gold>%player%</gold> <yellow>won the Progressive Mega Pot!</yellow>
     commands:
       - give %player% minecraft:diamond_block 8
       - give %player% minecraft:gold_block 16

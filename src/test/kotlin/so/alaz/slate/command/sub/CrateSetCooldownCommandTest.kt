@@ -22,6 +22,7 @@ import so.alaz.slate.api.SlateAPI
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.mockCrateWrites
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
 import so.alaz.taffy.platform.Durations
@@ -85,8 +86,8 @@ class CrateSetCooldownCommandTest {
         crateFile.writeText(
             """
             name: Alpha
-            requiredKeys: 1
-            maxPulls: -1
+            required-keys: 1
+            max-pulls: -1
             cooldown: 0s
             key:
               material: TRIPWIRE_HOOK
@@ -108,6 +109,7 @@ class CrateSetCooldownCommandTest {
         every { SlateAPI.configManager() } returns null
         every { SlateAPI.crateManager() } returns manager
         every { SlateAPI.messages() } returns messages
+        mockCrateWrites(manager, tempDir)
         return manager
     }
 }

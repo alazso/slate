@@ -22,10 +22,13 @@ data class Prize(
 
 /**
  * One item of a prize: [serialized] when set, otherwise the custom item [customItem] names when set, otherwise
- * [material].
+ * [material]. [customModelData], [itemModel] and [pdc] are set on the item that is built.
  *
- * [ignoredItemId] is an `itemId` the crate file gives that names no custom item, kept so that saving the file writes
+ * [ignoredItemId] is an `item-id` the crate file gives that names no custom item, kept so that saving the file writes
  * it back unchanged. It is never built.
+ *
+ * @property itemModel the `item-model` of the item, a namespaced key of a vanilla item model such as
+ *     `minecraft:diamond`, as the crate file writes it; one that is not a namespaced key is not set
  */
 data class PrizeItem(
     val material: String = "",
@@ -35,4 +38,5 @@ data class PrizeItem(
     val customModelData: List<Float> = emptyList(),
     val pdc: Map<String, String> = emptyMap(),
     val ignoredItemId: String? = null,
+    val itemModel: String? = null,
 )

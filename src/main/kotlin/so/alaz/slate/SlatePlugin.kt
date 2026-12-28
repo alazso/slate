@@ -1,14 +1,19 @@
 package so.alaz.slate
 
 import java.time.Instant
+import java.util.concurrent.Executor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
+import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 import org.bukkit.plugin.java.JavaPlugin
 import so.alaz.slate.api.SlateAPI
@@ -16,7 +21,10 @@ import so.alaz.slate.config.ConfigManager
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.crate.CrateEligibilityService
 import so.alaz.slate.crate.anchor.AnchorService
+import so.alaz.slate.crate.anchor.AnchorWorlds
+import so.alaz.slate.crate.anchor.WorldFolders
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.CrateWriter
 import so.alaz.slate.crate.WorldGuardRegionAccessService
 import so.alaz.slate.display.DisplayFactory
 import so.alaz.slate.display.DisplayService
@@ -26,6 +34,8 @@ import so.alaz.slate.integration.IntegrationStatuses
 import so.alaz.slate.key.AuditedKeyService
 import so.alaz.slate.key.KeyRecipeGuard
 import so.alaz.slate.key.KeyServiceImpl
+import so.alaz.slate.listener.AnchorProtectionListener
+import so.alaz.slate.listener.AnchorWorldListener
 import so.alaz.slate.listener.CrateInteractListener
 import so.alaz.slate.listener.DisplayLifecycleListener
 import so.alaz.slate.message.MessageKeys
@@ -51,17 +61,26 @@ import so.alaz.slate.prize.StorageBackedPityTracker
 import so.alaz.slate.scheduler.GlobalDispatcher
 import so.alaz.slate.scheduler.ServerPlatform
 import so.alaz.slate.scheduler.runOnPlayerThread
+import so.alaz.slate.storage.AutomaticBackups
 import so.alaz.slate.storage.ServerIdentity
 import so.alaz.slate.storage.TaffyStorage
 import so.alaz.slate.storage.toStorageSettings
 import so.alaz.slate.util.LogUtil
 import so.alaz.slate.util.createPluginScope
+import so.alaz.taffy.config.ConfigLoader
+import so.alaz.taffy.gui.BedrockPlayers
+import so.alaz.taffy.gui.Menus
+import so.alaz.taffy.gui.PromptMode
+import so.alaz.taffy.gui.Prompts
+import so.alaz.taffy.hooks.BedrockProvider
 import so.alaz.taffy.hooks.EconomyProvider
 import so.alaz.taffy.hooks.VaultOptions
 import so.alaz.taffy.hooks.VaultWatch
+import so.alaz.taffy.platform.EntityThread
 import so.alaz.taffy.platform.ErrorReports
 import so.alaz.taffy.platform.RecentLog
 import so.alaz.taffy.platform.Scheduler
+import so.alaz.taffy.platform.SkullBuilder
 import so.alaz.taffy.platform.Text
 
 class SlatePlugin : JavaPlugin() {
@@ -74,9 +93,18 @@ class SlatePlugin : JavaPlugin() {
     lateinit var globalDispatcher: GlobalDispatcher
         private set
 
+    /** Builds player heads, with the skin lookups of [SkullBuilder.fromUuid] on [Scheduler.asyncExecutor]. */
+    internal lateinit var skulls: SkullBuilder
+        private set
+
     lateinit var configManager: ConfigManager
         private set
+
+    /** The backups Slate takes on its own before a start or a reload upgrades the data of the server. */
+    private lateinit var automaticBackups: AutomaticBackups
     lateinit var crateManager: CrateManager
+        private set
+    lateinit var crateWriter: CrateWriter
         private set
     lateinit var crateEligibilityService: CrateEligibilityService
         private set
@@ -89,9 +117,18 @@ class SlatePlugin : JavaPlugin() {
         private set
     lateinit var anchorService: AnchorService
         private set
+
+    /** Which worlds of anchors are missing on this server; null until enable builds it. */
+    internal var anchorWorlds: AnchorWorlds? = null
+        private set
+
     lateinit var displayService: DisplayService
         private set
     lateinit var guiService: GuiService
+        private set
+
+    /** Asks the editor's text and number questions, in a dialog or in chat; null until enable builds them. */
+    internal var prompts: Prompts? = null
         private set
     lateinit var messages: SlateMessages
         private set
@@ -131,9 +168,12 @@ class SlatePlugin : JavaPlugin() {
         errorReports = ErrorReports()
         scheduler = Scheduler(this, errorReports)
         globalDispatcher = GlobalDispatcher(scheduler)
+        skulls = SkullBuilder(scheduler.asyncExecutor())
         configManager = ConfigManager(this, ConfigValidator())
 
-        LogUtil.init(logger, errorReports) { configManager.current.debug }
+        LogUtil.init(logger, errorReports) { configManager.debug.isOn }
+        automaticBackups = AutomaticBackups(dataFolder.toPath())
+        val startUpgrade = automaticBackups.beforeConfigUpgrade({ getResource(ConfigLoader.FILE_NAME) })
         val amountUnits = try {
             CrateAmountUnits.start(dataFolder.toPath())
         } catch (failure: IOException) {
@@ -181,12 +221,12 @@ class SlatePlugin : JavaPlugin() {
 
         val metricsSwitchedOn = configManager.current.metricsEnabled
         val metricsBuilder = SlateMetrics.builder(this, errorReports, metricsSwitchedOn)
-        if (!startStorage()) {
+        if (!startStorage(startUpgrade)) {
             metrics = StartedMetrics(metricsSwitchedOn, metricsBuilder.start())
             server.pluginManager.disablePlugin(this)
             return
         }
-        val storageType = configManager.current.database.type.id
+        val storageType = configManager.startup.database.type.id
         try {
             startServices(amountUnits, identity)
         } catch (failure: Throwable) {
@@ -229,7 +269,13 @@ class SlatePlugin : JavaPlugin() {
             placeholders = placeholderHook::status,
             customItems = SlateCustomItems::statuses,
         )
-        crateManager = CrateManager(this, ConfigValidator(), amountUnits) { configManager.current }
+        val crateCopies = Dispatchers.IO.limitedParallelism(1)
+        crateManager = CrateManager(
+            this,
+            ConfigValidator(),
+            amountUnits,
+            Executor { copy -> pluginScope.launch(crateCopies) { copy.run() } },
+        ) { configManager.current }
         crateEligibilityService = CrateEligibilityService(regionAccess)
         keyService = KeyServiceImpl(crateManager, storageService, scheduler)
         val prizeEngine = PrizeEngineImpl()
@@ -247,6 +293,8 @@ class SlatePlugin : JavaPlugin() {
         )
         openService = OpenService(crateManager, keyService, openingPipeline)
         anchorService = AnchorService(storageService)
+        val worlds = AnchorWorlds(scheduler, WorldFolders(server.worldContainer.toPath(), server.levelDirectory))
+        anchorWorlds = worlds
         claimService = ClaimService(storageService, crateManager, scheduler, identity)
         val recovery = OpenRecovery(storageService, scheduler, ::economy)
         val startedAt = Instant.now()
@@ -276,16 +324,30 @@ class SlatePlugin : JavaPlugin() {
         )
         displayService.cleanupAllStaleDisplays()
         displayService.reloadDisplays()
+        crateWriter = CrateWriter(
+            crates = crateManager,
+            versionsFolder = dataFolder.toPath().resolve(CrateManager.VERSIONS_FOLDER),
+            versionsKept = { configManager.current.backups.crateVersions },
+            io = Dispatchers.IO,
+            itemThread = globalDispatcher,
+            beforeRead = ::backUpBeforeFileReload,
+        ) {
+            clearPlaceholderCache()
+            displayService.reloadDisplays()
+        }
         guiService = GuiService(this, scheduler, scheduler, pluginScope) { configManager.current }
         guiService.register()
+        prompts = startPrompts()
         server.pluginManager.registerEvents(
             CrateInteractListener(pluginScope, keyService, openService, anchorService, scheduler) { configManager.current },
             this,
         )
+        server.pluginManager.registerEvents(AnchorProtectionListener(anchorService), this)
         server.pluginManager.registerEvents(
             DisplayLifecycleListener(displayService),
             this,
         )
+        server.pluginManager.registerEvents(AnchorWorldListener(anchorService, displayService, pluginScope), this)
         keyGives = KeyGives(
             scope = pluginScope,
             keyService = keyService,
@@ -312,6 +374,7 @@ class SlatePlugin : JavaPlugin() {
             this,
             configManager,
             crateManager,
+            crateWriter,
             crateEligibilityService,
             AuditedKeyService(keyService, storageService, identity.serverId),
             openService,
@@ -350,6 +413,46 @@ class SlatePlugin : JavaPlugin() {
         if (!recovers) {
             LogUtil.warn("The unfinished openings were not recovered; the next startup recovers them")
         }
+        // The worlds of the anchors are checked on the first tick, once the plugins that load worlds have enabled.
+        if (!scheduler.global { logMissingAnchorWorlds(worlds) }) {
+            LogUtil.debug("The worlds of the crate anchors were not checked on the first tick")
+        }
+    }
+
+    /**
+     * Builds the prompts the editor asks through, in [PromptMode.DIALOG], over Taffy's menu parts with no menus: the
+     * messages of the locale files, the entity tasks of [scheduler], an [EntityThread] over it and [errorReports].
+     * Bedrock players, found through Floodgate and then Geyser by [BedrockProvider.detect], answer in chat, and so does
+     * every player on a server without a usable Dialog API, which the prompts log one warning about. Call while Slate
+     * is enabled, on the server thread.
+     */
+    private fun startPrompts(): Prompts {
+        val bedrock = BedrockProvider.detect(this, errorReports, true).provider()
+        val parts = Menus.Parts.of(
+            this,
+            messages.textSource(),
+            { player, task -> scheduler.entity(player, task) },
+            EntityThread.on(scheduler, server),
+            errorReports,
+        )
+        val players = if (bedrock == null) BedrockPlayers.NONE else BedrockPlayers(bedrock::bedrock)
+        return Prompts(parts, PromptMode.DIALOG, players) { task, delay -> scheduler.delayedAsync(task, delay) }
+    }
+
+    /**
+     * Reads the stored anchors in [pluginScope] and logs the line of [AnchorWorlds.logMissing] for them. A failure is
+     * logged and reported.
+     */
+    private fun logMissingAnchorWorlds(worlds: AnchorWorlds) {
+        pluginScope.launch {
+            try {
+                worlds.logMissing(anchorService.allAnchors())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                LogUtil.error("anchor.worlds", "Could not check the worlds of the crate anchors", failure)
+            }
+        }
     }
 
     /**
@@ -369,6 +472,7 @@ class SlatePlugin : JavaPlugin() {
             errors = errorReports,
             unregisterPlaceholders = placeholderHook::unregister,
             clearPlaceholders = { if (this::placeholders.isInitialized) placeholders.clear() },
+            prompts = prompts,
             guiService = if (this::guiService.isInitialized) guiService else null,
             displayService = if (this::displayService.isInitialized) displayService else null,
             scheduler = if (this::scheduler.isInitialized) scheduler else null,
@@ -415,16 +519,22 @@ class SlatePlugin : JavaPlugin() {
      * Returns false, with the reason logged, when the config does not give valid settings or storage does not start.
      * A timeout and a failure [TaffyStorage.isDatabaseFailure] accepts are logged on one line and not reported; that
      * line of a failure holds the lines of [TaffyStorage.diagnostics].
+     *
+     * On SQLite the start keeps the newest `backups.automatic-copies` copies Taffy takes before an upgrade of the
+     * layout. Before storage starts, [AutomaticBackups.beforeStart] logs its line on MySQL, MariaDB and PostgreSQL.
+     * Once storage runs, [backUpAfterStart] runs with [startUpgrade] and the copy this start took.
      */
-    private fun startStorage(): Boolean {
+    private fun startStorage(startUpgrade: AutomaticBackups.Upgrade?): Boolean {
         val settings = try {
-            configManager.current.database.toStorageSettings()
+            configManager.startup.database.toStorageSettings(configManager.startup.backups.automaticCopies)
         } catch (invalid: IllegalArgumentException) {
             LogUtil.error("Cannot start the database: ${invalid.message}")
             return false
         }
         storageService = TaffyStorage(this, errorReports, settings)
-        return try {
+        automaticBackups.beforeStart(storageService)
+        val layoutCopies = automaticBackups.layoutCopies()
+        val started = try {
             runBlocking {
                 withTimeout(STORAGE_START_TIMEOUT) {
                     storageService.initialize()
@@ -441,6 +551,64 @@ class SlatePlugin : JavaPlugin() {
                 LogUtil.error("storage", "Cannot start the database", failure)
             }
             false
+        }
+        if (started) backUpAfterStart(startUpgrade, automaticBackups.layoutCopySince(layoutCopies))
+        return started
+    }
+
+    /**
+     * Runs [AutomaticBackups.afterStart] on the started [storageService] in [pluginScope], waiting on the server
+     * thread up to [BACKUP_TIMEOUT]. A copy still running then goes on while the start goes on, and its lines are
+     * logged once it ends. A failure is logged with its stack trace and reported, and the start goes on.
+     */
+    private fun backUpAfterStart(startUpgrade: AutomaticBackups.Upgrade?, layoutCopy: Path?) {
+        val backups = pluginScope.launch {
+            try {
+                automaticBackups.afterStart(storageService, startUpgrade, layoutCopy)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                LogUtil.error("storage", "Could not take the automatic backups after the database started", failure)
+            }
+        }
+        val ended = runBlocking { withTimeoutOrNull(BACKUP_TIMEOUT) { backups.join() } } != null
+        if (!ended) {
+            LogUtil.warn(
+                "The copy of the database before the config upgrade did not end within ${BACKUP_TIMEOUT.inWholeSeconds} " +
+                    "seconds, so Slate starts while it goes on; the console names the copy and the command that " +
+                    "restores it once it is written",
+            )
+        }
+    }
+
+    /**
+     * Takes the copies of [AutomaticBackups.beforeReload] before a reload reads `config.yml` and the crate files, with
+     * the settings in effect. Call off the server threads, before the reload. Nothing before [startStorage] has run. A
+     * failure is logged with its stack trace and reported, and the reload goes on.
+     */
+    internal suspend fun backUpBeforeReload() {
+        if (!this::automaticBackups.isInitialized || !this::storageService.isInitialized) return
+        try {
+            automaticBackups.beforeReload(storageService, { getResource(ConfigLoader.FILE_NAME) }, configManager.current)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            LogUtil.error("storage", "Could not take the automatic backups before the reload", failure)
+        }
+    }
+
+    /**
+     * Takes the copies of [AutomaticBackups.beforeFileReload] before [CrateWriter.reload] reads the crate [files]
+     * again, with the settings in effect. A failure is logged with its stack trace and reported, and the reload goes
+     * on.
+     */
+    private suspend fun backUpBeforeFileReload(files: Collection<File>) {
+        try {
+            automaticBackups.beforeFileReload(storageService, files.map(File::toPath), configManager.current)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            LogUtil.error("storage", "Could not take the automatic backups before the crate files were read again", failure)
         }
     }
 
@@ -465,6 +633,7 @@ class SlatePlugin : JavaPlugin() {
 
     private companion object {
         val STORAGE_START_TIMEOUT = 30.seconds
+        val BACKUP_TIMEOUT = 60.seconds
         val ONE_TICK: java.time.Duration = java.time.Duration.ofMillis(50)
     }
 }

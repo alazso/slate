@@ -1,13 +1,10 @@
 package so.alaz.slate.gui.editor
 
-import org.bukkit.entity.Player
 import org.bukkit.configuration.ConfigurationSection
-import so.alaz.slate.command.sub.CommandMessages
 import so.alaz.slate.crate.CrateCost
 import so.alaz.slate.crate.CrateFileUpgrades
 import so.alaz.slate.economy.MoneyAmounts
 import so.alaz.slate.gui.GuiClickContext
-import so.alaz.slate.gui.GuiSounds
 
 /**
  * Mutations for the crate "Costs" tab.
@@ -20,8 +17,7 @@ import so.alaz.slate.gui.GuiSounds
 internal object CostMutationSupport {
 
     suspend fun promptAddCurrency(context: GuiClickContext, crateId: String): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter the cost in money, such as 12.50.") ?: return false
-        val amount = readAmount(context, raw) ?: return false
+        val amount = promptAmount(context, "messages.gui.ask.costs.add", "") ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -53,8 +49,9 @@ internal object CostMutationSupport {
     }
 
     suspend fun promptEditAmount(context: GuiClickContext, crateId: String, index: Int): Boolean {
-        val raw = EditorPromptSupport.prompt(context, "Enter the new cost in money, such as 12.50.") ?: return false
-        val amount = readAmount(context, raw) ?: return false
+        val shown = EditorCrateAccess.findCrate(crateId)?.let { currencyCosts(it.costs).getOrNull(index) }
+        val initial = shown?.amount?.stripTrailingZeros()?.toPlainString().orEmpty()
+        val amount = promptAmount(context, "messages.gui.ask.costs.edit", initial) ?: return false
         return EditorMutationSupport.applyMutation(
             context.player,
             crateId,
@@ -74,22 +71,19 @@ internal object CostMutationSupport {
     }
 
     /**
-     * The amount [raw] gives, when it is a number above zero at [MoneyAmounts.CHECK_SCALE] decimal places. Otherwise
-     * tells the player and gives null.
+     * Asks the message under the key [question] for an amount of money, starting from [initial]: a number above zero
+     * at [MoneyAmounts.CHECK_SCALE] decimal places. Any other answer is refused and asked again. Gives null when the
+     * ask ended without an answer.
      */
-    private fun readAmount(context: GuiClickContext, raw: String): java.math.BigDecimal? {
-        val amount = MoneyAmounts.parse(raw.trim())
-        if (amount == null || !MoneyAmounts.isPositive(amount)) {
-            GuiSounds.denied(context.player)
-            CommandMessages.raw(
-                context.player,
-                "<red>Enter an amount of money above 0, such as 12.50.</red>",
-                withPrefix = true,
-            )
-            return null
+    private suspend fun promptAmount(context: GuiClickContext, question: String, initial: String): java.math.BigDecimal? =
+        EditorPromptSupport.promptValue(
+            context,
+            question,
+            "messages.gui.ask.costs.amount_invalid",
+            initial = initial,
+        ) { raw ->
+            MoneyAmounts.parse(raw.trim())?.takeIf(MoneyAmounts::isPositive)
         }
-        return amount
-    }
 
     fun currencyCosts(costs: List<CrateCost>): List<CrateCost.CurrencyCost> =
         costs.filterIsInstance<CrateCost.CurrencyCost>()

@@ -9,6 +9,7 @@ import org.bukkit.configuration.file.YamlConfiguration
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import so.alaz.taffy.gui.Prompts
 
 class LocaleKeysCoverageTest {
     @Test
@@ -19,6 +20,25 @@ class LocaleKeysCoverageTest {
         assertTrue(keys.size > 300, "Found only ${keys.size} message keys under ${LocaleSources.MAIN_SOURCES}")
         val missing = keys.filterNot { bundled.isString(it) }
         assertEquals(emptyList<String>(), missing, "Message keys the code uses that locales/en.yml lacks")
+    }
+
+    @Test
+    fun `every message key Taffy's prompts read is a message of the bundled en yml`() {
+        val bundled = bundledEnglish()
+
+        val missing = Prompts.KEYS.filterNot { bundled.isString(it) }
+
+        assertEquals(emptyList<String>(), missing, "Prompt keys that locales/en.yml lacks")
+    }
+
+    @Test
+    fun `the crate editor has no saved or discarded message, since each field writes the crate file when it is set`() {
+        val bundled = bundledEnglish()
+        val keys = listOf("messages.gui.editor.save_ok", "messages.gui.editor.discard_ok")
+        val constants = MessageKeys::class.java.declaredFields.mapNotNull { it.get(null) as? String }.toSet()
+
+        assertEquals(emptyList<String>(), keys.filter { bundled.contains(it) }, "Keys locales/en.yml still has")
+        assertEquals(emptyList<String>(), keys.filter { it in constants }, "Keys MessageKeys still names")
     }
 
     private fun bundledEnglish(): YamlConfiguration {

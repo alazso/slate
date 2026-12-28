@@ -2,6 +2,7 @@ package so.alaz.slate.metrics
 
 import java.util.function.LongSupplier
 import org.bukkit.plugin.Plugin
+import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.crate.CrateDefinition
 import so.alaz.taffy.metrics.MetricChart
 import so.alaz.taffy.metrics.Metrics
@@ -30,8 +31,8 @@ object SlateMetrics {
     const val TAFFY_VERSION_CHART = "taffy_version"
 
     /** The animation templates a crate can play; any other `animation.template` plays [DEFAULT_TEMPLATE]. */
-    private val TEMPLATES = setOf("csgo", "slot-machine", "agency-pick")
-    private const val DEFAULT_TEMPLATE = "csgo"
+    private val TEMPLATES = CrateAnimationConfig.TEMPLATES.toSet()
+    private val DEFAULT_TEMPLATE = CrateAnimationConfig.TEMPLATES.first()
 
     /** A builder for [owner] that reports to FastStats when [enabled], with no chart added yet. */
     fun builder(owner: Plugin, errors: ErrorReports, enabled: Boolean): MetricsBuilder =
