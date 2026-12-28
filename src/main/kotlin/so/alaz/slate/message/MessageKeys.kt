@@ -516,8 +516,6 @@ object MessageKeys {
     const val GUI_EDITOR_COST_LORE = "messages.gui.editor.cost.lore"
     const val GUI_EDITOR_REWARD_NAME = "messages.gui.editor.reward.name"
     const val GUI_EDITOR_REWARD_LORE = "messages.gui.editor.reward.lore"
-    const val GUI_EDITOR_SAVE_OK = "messages.gui.editor.save_ok"
-    const val GUI_EDITOR_DISCARD_OK = "messages.gui.editor.discard_ok"
     const val GUI_EDITOR_CONFLICT_TITLE = "messages.gui.editor.conflict.title"
     const val GUI_EDITOR_CONFLICT_INFO_NAME = "messages.gui.editor.conflict.info.name"
     const val GUI_EDITOR_CONFLICT_INFO_LORE = "messages.gui.editor.conflict.info.lore"

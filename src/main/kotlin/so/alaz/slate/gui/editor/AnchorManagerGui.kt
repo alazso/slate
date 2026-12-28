@@ -29,7 +29,7 @@ import so.alaz.slate.util.LogUtil
  *   - Slot 4: refresh tile (warms the anchor cache from storage)
  *   - Slots 10..34: anchor tiles; the lore of a tile whose world is missing on this server says so
  *      - Left-click: teleport to the anchor (must be online + scheduler available)
- *      - Shift-Right-click: remove the anchor
+ *      - Shift-Right-click: remove the anchor, also when its world is not loaded or is missing on this server
  *   - Slots 48/49/50: prev/page/next
  *   - Slot 53: back
  */
@@ -125,64 +125,68 @@ class AnchorManagerGui(
         }
     }
 
-    private suspend fun handleAnchorClick(context: GuiClickContext, anchor: CrateAnchor) {
-        val service = SlateAPI.anchorService() ?: return
-        val scheduler = SlateAPI.scheduler() ?: return
-        val scope = SlateAPI.pluginScope() ?: return
-        val world = Bukkit.getWorld(NamespacedKey.fromString(anchor.worldKey) ?: return)
+    private fun handleAnchorClick(context: GuiClickContext, anchor: CrateAnchor) {
         when (context.clickType) {
-            ClickType.SHIFT_RIGHT -> {
-                if (world == null) {
-                    GuiSounds.denied(context.player)
-                    return
-                }
-                val location = Location(world, anchor.x.toDouble(), anchor.y.toDouble(), anchor.z.toDouble())
-                scope.launch {
-                    val removed = runCatching { service.removeAnchor(location) }
-                        .onFailure {
-                            if (it !is CancellationException) {
-                                LogUtil.error("storage", "Failed to remove an anchor of crate ${anchor.crateId}", it)
-                            }
-                        }
-                        .getOrDefault(false)
-                    CommandMessages.dispatchForSender(context.player) {
-                        if (removed) {
-                            GuiSounds.success(context.player)
-                            SlateAPI.messages()?.sendActionBar(
-                                context.player,
-                                MessageKeys.GUI_ANCHOR_MANAGER_REMOVE_HOTBAR,
-                                mapOf("crate" to anchor.crateId),
-                            )
-                        } else {
-                            GuiSounds.denied(context.player)
-                        }
+            ClickType.SHIFT_RIGHT -> removeAnchor(context, anchor)
+            else -> teleport(context, anchor)
+        }
+    }
+
+    /**
+     * Removes the stored row of [anchor] by its world key and block, so an anchor whose world is not loaded or is
+     * missing on this server is removed as one whose world is loaded.
+     */
+    private fun removeAnchor(context: GuiClickContext, anchor: CrateAnchor) {
+        val service = SlateAPI.anchorService() ?: return
+        val scope = SlateAPI.pluginScope() ?: return
+        scope.launch {
+            val removed = runCatching { service.removeAnchor(anchor.worldKey, anchor.x, anchor.y, anchor.z) }
+                .onFailure {
+                    if (it !is CancellationException) {
+                        LogUtil.error("storage", "Failed to remove an anchor of crate ${anchor.crateId}", it)
                     }
-                    rebuildAndRefresh(context.player, context.session.inventory)
                 }
-            }
-            else -> {
-                if (world == null) {
-                    GuiSounds.denied(context.player)
-                    return
-                }
-                val location = Location(
-                    world,
-                    anchor.x.toDouble() + 0.5,
-                    anchor.y.toDouble() + 1.0,
-                    anchor.z.toDouble() + 0.5,
-                )
-                GuiSounds.navigate(context.player)
-                scheduler.entity(context.player) {
-                    context.player.teleportAsync(location)
+                .getOrDefault(false)
+            CommandMessages.dispatchForSender(context.player) {
+                if (removed) {
+                    GuiSounds.success(context.player)
                     SlateAPI.messages()?.sendActionBar(
                         context.player,
-                        MessageKeys.GUI_ANCHOR_MANAGER_TP_HOTBAR,
+                        MessageKeys.GUI_ANCHOR_MANAGER_REMOVE_HOTBAR,
                         mapOf("crate" to anchor.crateId),
                     )
+                } else {
+                    GuiSounds.denied(context.player)
                 }
-                context.session.closeRequested = true
             }
+            rebuildAndRefresh(context.player, context.session.inventory)
         }
+    }
+
+    /** Teleports the player above [anchor], or denies the click when the world of [anchor] is not loaded. */
+    private fun teleport(context: GuiClickContext, anchor: CrateAnchor) {
+        val world = NamespacedKey.fromString(anchor.worldKey)?.let(Bukkit::getWorld)
+        if (world == null) {
+            GuiSounds.denied(context.player)
+            return
+        }
+        val scheduler = SlateAPI.scheduler() ?: return
+        val location = Location(
+            world,
+            anchor.x.toDouble() + 0.5,
+            anchor.y.toDouble() + 1.0,
+            anchor.z.toDouble() + 0.5,
+        )
+        GuiSounds.navigate(context.player)
+        scheduler.entity(context.player) {
+            context.player.teleportAsync(location)
+            SlateAPI.messages()?.sendActionBar(
+                context.player,
+                MessageKeys.GUI_ANCHOR_MANAGER_TP_HOTBAR,
+                mapOf("crate" to anchor.crateId),
+            )
+        }
+        context.session.closeRequested = true
     }
 
     private fun refreshTile(): StaticSlot {

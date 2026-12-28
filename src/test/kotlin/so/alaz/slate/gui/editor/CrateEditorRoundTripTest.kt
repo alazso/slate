@@ -43,8 +43,12 @@ class CrateEditorRoundTripTest {
         trip.changes({ it.inState(CrateState.DISABLED) }) { trip.click(STATUS) }
         trip.changes({ it.inState(CrateState.HIDDEN) }) { trip.click(STATUS) }
         trip.changes({ it.inState(CrateState.ARCHIVED) }) { trip.click(STATUS) }
-        trip.unchanged { trip.click(STATUS) }
-        assertEquals(CrateState.ARCHIVED, trip.reparsed().lifecycle.state, "the editor leaves an archived crate as it is")
+        trip.unchanged {
+            trip.told(ARCHIVED_REFUSED) { trip.ask(REQUIRED_KEYS, "4") }
+            trip.told(ARCHIVED_REFUSED) { trip.click(LEFT_CLICK) }
+        }
+        trip.changes({ it.inState(CrateState.ACTIVE) }) { trip.click(STATUS) }
+        trip.changes({ it.copy(requiredKeys = 4) }) { trip.ask(REQUIRED_KEYS, "4") }
     }
 
     @ParameterizedTest
@@ -171,6 +175,7 @@ class CrateEditorRoundTripTest {
         const val MAX_PULLS = 31
         const val ALLOWED_WORLDS = 32
         const val LEFT_CLICK = 33
+        const val ARCHIVED_REFUSED = "Archived crates are immutable."
 
         const val HEADER = 4
         const val COSTS_TAB = 13

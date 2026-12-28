@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicReference
@@ -784,10 +783,8 @@ class CrateManager(
     private fun parseLifecycle(yaml: YamlConfiguration): CrateLifecycleConfig {
         val state = CrateState.parse(yaml.getString("state")) ?: CrateState.ACTIVE
         val seasonalWindows = yaml.getMapList("seasonal.windows").mapNotNull { raw ->
-            val startsRaw = raw["starts"]?.toString() ?: return@mapNotNull null
-            val endsRaw = raw["ends"]?.toString() ?: return@mapNotNull null
-            val starts = runCatching { Instant.parse(startsRaw) }.getOrNull() ?: return@mapNotNull null
-            val ends = runCatching { Instant.parse(endsRaw) }.getOrNull() ?: return@mapNotNull null
+            val starts = SeasonalWindow.instantOf(raw["starts"]) ?: return@mapNotNull null
+            val ends = SeasonalWindow.instantOf(raw["ends"]) ?: return@mapNotNull null
             if (!ends.isAfter(starts)) return@mapNotNull null
             SeasonalWindow(startsAt = starts, endsAt = ends)
         }

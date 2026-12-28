@@ -37,8 +37,13 @@ import so.alaz.taffy.platform.ItemBuilder
 
 object CrateProbabilityCommand {
     private const val MAX_SIMULATION_ROLLS = 250_000
+
+    /** The path of the crate's lifecycle state, the one setting `set` and `unset` change on an archived crate. */
+    private const val STATE_PATH = "state"
     private val deleteFlags = listOf("--confirm")
-    private val editablePaths = listOf(
+
+    /** The paths `/sla crate set`, `get` and `unset` suggest. */
+    internal val editablePaths = listOf(
         "name",
         "state",
         "required-keys",
@@ -53,6 +58,16 @@ object CrateProbabilityCommand {
         "pity.opens-required",
         "pity.guaranteed-tier",
         "seasonal.windows",
+        "preview.enabled",
+        "preview.rows",
+        "preview.content-slots",
+        "preview.show-chances",
+        "preview.show-tiers",
+        "preview.border-material",
+        "preview.nav-prev-slot",
+        "preview.nav-next-slot",
+        "preview.nav-close-slot",
+        "preview.info-slot",
         "key.provider",
         "key.item-id",
         "key.material",
@@ -290,7 +305,7 @@ object CrateProbabilityCommand {
                                             CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to crateId))
                                             return@executes 0
                                         }
-                                        val mutability = ProbabilityCommandSupport.mutability(crate)
+                                        val mutability = ProbabilityCommandSupport.mutability(crate, changesState = path == STATE_PATH)
                                         if (!mutability.allowed) {
                                             CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                             return@executes 0
@@ -341,7 +356,7 @@ object CrateProbabilityCommand {
                                     CommandMessages.chat(context.source.sender, MessageKeys.COMMON_UNKNOWN_CRATE, mapOf("crate" to crateId))
                                     return@executes 0
                                 }
-                                val mutability = ProbabilityCommandSupport.mutability(crate)
+                                val mutability = ProbabilityCommandSupport.mutability(crate, changesState = path == STATE_PATH)
                                 if (!mutability.allowed) {
                                     CommandMessages.raw(context.source.sender, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "This crate cannot be edited.")))
                                     return@executes 0

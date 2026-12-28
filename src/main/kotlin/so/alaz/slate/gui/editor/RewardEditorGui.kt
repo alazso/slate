@@ -23,6 +23,7 @@ import so.alaz.slate.item.ItemFactory
 import so.alaz.slate.item.visualStackForPrizeItem
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.OwnerText
+import so.alaz.slate.probability.SelectionStructure
 import so.alaz.slate.scheduler.runForPlayer
 import so.alaz.taffy.platform.EntityUnavailableException
 import so.alaz.taffy.platform.ItemBuilder
@@ -147,12 +148,25 @@ class RewardEditorGui(
         applyMutation(context, draft.setSelectedName(value))
     }
 
+    /**
+     * Asks for a tier of the crate to put the selected reward in, and refuses any other answer, a blank one included,
+     * since every reward of a tiered crate has a tier. On a crate that is not tiered, refuses without asking.
+     */
     private suspend fun promptTier(context: GuiClickContext) {
+        if (crate.selection.structure != SelectionStructure.TIERS) {
+            applyMutation(context, RewardMutationSupport.MutationResult(false, RewardMutationSupport.Error.INVALID_MODE))
+            return
+        }
+        val tiers = crate.tiers.keys
+        val values = mapOf("tiers" to tiers.joinToString(", "))
         val value = EditorPromptSupport.prompt(
             context,
             "messages.gui.ask.reward.tier",
+            values,
             initial = draft.selectedReward()?.tier.orEmpty(),
-        ) ?: return
+        ) { answer ->
+            if (answer.trim() in tiers) null else EditorPromptSupport.reason("messages.gui.ask.reward.tier_invalid", values)
+        } ?: return
         applyMutation(context, draft.setSelectedTier(value.trim()))
     }
 
@@ -281,7 +295,7 @@ class RewardEditorGui(
         }
         draft.writeToYaml(loaded.yaml)
         val selected = draft.selectedRewardId
-        if (!EditorCrateAccess.save(context.player, loaded) { RewardEditorGui(it, selected) }) return
+        if (!EditorCrateAccess.save(context.player, loaded) { reopen(it, selected) }) return
         GuiSounds.success(context.player)
         SlateAPI.messages()?.sendActionBar(context.player, MessageKeys.GUI_REWARD_EDITOR_SAVE_OK, mapOf("crate" to crate.id))
         val refreshed = EditorCrateAccess.findCrate(crate.id)
@@ -461,6 +475,18 @@ class RewardEditorGui(
     companion object {
         private val PART_SLOTS = (27..35).toList()
         private val REWARD_ID = Regex("^[A-Za-z0-9_-]+$")
+
+        /**
+         * The menu a save of the reward [selected] opens for [crate], the crate in effect after the save: the reward
+         * editor on [selected], or on the first reward of [crate] when [crate] has no reward [selected], or the
+         * Rewards tab of the crate editor when [crate] has no reward.
+         */
+        internal fun reopen(crate: CrateDefinition, selected: String?): SlateGui =
+            if (crate.prizes.isEmpty()) {
+                CrateEditorGui(crate, CrateEditorGui.Tab.REWARDS)
+            } else {
+                RewardEditorGui(crate, selected)
+            }
 
         /**
          * Asks the player of [context] for the id of a new reward: letters, digits, `_` and `-`, and none of [taken].

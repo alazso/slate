@@ -2,6 +2,7 @@ package so.alaz.slate.gui.editor
 
 import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.gui.GuiClickContext
+import so.alaz.slate.gui.GuiText
 import so.alaz.slate.message.MessageKeys
 
 /**
@@ -145,7 +146,10 @@ internal object AnimationMutationSupport {
             context.player,
             crateId,
             successHotbarKey = "messages.gui.editor.animation.sound",
-            successPlaceholders = mapOf("which" to which.label, "sound" to (trimmed.ifBlank { "none" })),
+            successPlaceholders = mapOf(
+                "which" to GuiText.component(which.nameKey),
+                "sound" to (trimmed.ifBlank { null } ?: GuiText.component(NO_SOUND)),
+            ),
         ) { _, yaml ->
             val key = if (which == SoundField.TICK) "animation.sound-tick" else "animation.sound-reveal"
             yaml.set(key, trimmed.takeIf { it.isNotEmpty() })
@@ -213,7 +217,7 @@ internal object AnimationMutationSupport {
             context.player,
             crateId,
             successHotbarKey = "messages.gui.editor.animation.volume",
-            successPlaceholders = mapOf("which" to which.label, "volume" to parsed),
+            successPlaceholders = mapOf("which" to GuiText.component(which.nameKey), "volume" to parsed),
         ) { _, yaml ->
             yaml.set(if (which == SoundField.TICK) "animation.sound-tick-volume" else "animation.sound-reveal-volume", parsed)
             EditorMutationSupport.MutationDecision.Apply
@@ -236,7 +240,7 @@ internal object AnimationMutationSupport {
             context.player,
             crateId,
             successHotbarKey = "messages.gui.editor.animation.pitch",
-            successPlaceholders = mapOf("which" to which.label, "pitch" to parsed),
+            successPlaceholders = mapOf("which" to GuiText.component(which.nameKey), "pitch" to parsed),
         ) { _, yaml ->
             yaml.set(if (which == SoundField.TICK) "animation.sound-tick-pitch" else "animation.sound-reveal-pitch", parsed)
             EditorMutationSupport.MutationDecision.Apply
@@ -280,16 +284,22 @@ internal object AnimationMutationSupport {
     /** Whether [text] is blank, which clears the sound, or names a sound as [CrateAnimationConfig.isSound] reads it. */
     private fun isSound(text: String): Boolean = text.isBlank() || CrateAnimationConfig.isSound(text.trim())
 
-    /** One of the two sounds of an animation, with [label] naming it and the keys of the questions about it. */
-    enum class SoundField(val label: String, val soundKey: String, val volumeKey: String, val pitchKey: String) {
+    /** The message the hotbar messages of the sound fields name a cleared sound by. */
+    private const val NO_SOUND = "messages.gui.editor.animation.no_sound"
+
+    /**
+     * One of the two sounds of an animation, with [nameKey] the message the hotbar messages name it by and the keys
+     * of the questions about it.
+     */
+    enum class SoundField(val nameKey: String, val soundKey: String, val volumeKey: String, val pitchKey: String) {
         TICK(
-            "tick",
+            "messages.gui.editor.animation.sound_name.tick",
             "messages.gui.ask.animation.sound_tick",
             "messages.gui.ask.animation.tick_volume",
             "messages.gui.ask.animation.tick_pitch",
         ),
         REVEAL(
-            "reveal",
+            "messages.gui.editor.animation.sound_name.reveal",
             "messages.gui.ask.animation.sound_reveal",
             "messages.gui.ask.animation.reveal_volume",
             "messages.gui.ask.animation.reveal_pitch",

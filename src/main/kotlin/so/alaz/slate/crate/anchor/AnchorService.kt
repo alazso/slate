@@ -49,15 +49,17 @@ class AnchorService(
 
     suspend fun removeAnchor(location: Location): Boolean {
         val world = requireNotNull(location.world) { "Anchor location world is null" }
-        val removed = storageService.removeCrateAnchor(
-            worldKey = world.key.asString(),
-            x = location.blockX,
-            y = location.blockY,
-            z = location.blockZ,
-        )
-        if (removed) {
-            anchorCache.remove(AnchorKey(world.key.asString(), location.blockX, location.blockY, location.blockZ))
-        }
+        return removeAnchor(world.key.asString(), location.blockX, location.blockY, location.blockZ)
+    }
+
+    /**
+     * Removes the anchor at the block [x], [y], [z] of the world of the key [worldKey] from storage, and from the
+     * cache when storage had it, whether that world is loaded, not loaded, or missing on this server. Gives whether
+     * storage had it.
+     */
+    suspend fun removeAnchor(worldKey: String, x: Int, y: Int, z: Int): Boolean {
+        val removed = storageService.removeCrateAnchor(worldKey = worldKey, x = x, y = y, z = z)
+        if (removed) anchorCache.remove(AnchorKey(worldKey, x, y, z))
         return removed
     }
 

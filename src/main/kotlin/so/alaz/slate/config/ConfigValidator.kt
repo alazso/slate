@@ -1,7 +1,6 @@
 package so.alaz.slate.config
 
 import java.io.File
-import java.time.Instant
 import kotlin.math.abs
 import org.bukkit.NamespacedKey
 import org.bukkit.Material
@@ -13,6 +12,7 @@ import so.alaz.slate.item.InvalidItemReferenceException
 import so.alaz.slate.crate.CrateAnimationConfig
 import so.alaz.slate.crate.KeyProvider
 import so.alaz.slate.crate.PrizeItems
+import so.alaz.slate.crate.SeasonalWindow
 import so.alaz.slate.crate.CrateLeftClickAction
 import so.alaz.slate.probability.SelectionMode
 import so.alaz.slate.probability.SelectionStructure
@@ -619,10 +619,8 @@ class ConfigValidator {
         }
         windows.forEachIndexed { index, raw ->
             val path = "seasonal.windows[$index]"
-            val startsRaw = raw["starts"]?.toString()
-            val endsRaw = raw["ends"]?.toString()
-            val starts = runCatching { startsRaw?.let(Instant::parse) }.getOrNull()
-            val ends = runCatching { endsRaw?.let(Instant::parse) }.getOrNull()
+            val starts = SeasonalWindow.instantOf(raw["starts"])
+            val ends = SeasonalWindow.instantOf(raw["ends"])
             if (starts == null) {
                 errors += ValidationError(file.path, "$path.starts", "starts must be an ISO-8601 instant")
             }

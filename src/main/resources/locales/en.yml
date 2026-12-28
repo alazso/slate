@@ -666,8 +666,6 @@ messages:
       saved: "<green>Changes saved.</green>"
       discarded: "<gray>Changes discarded.</gray>"
       no_changes: "<gray>Nothing to save.</gray>"
-      save_ok: "<green>Saved & reloaded {crate}.</green>"
-      discard_ok: "<gray>Discarded edits for {crate}.</gray>"
       reload_ok: "<green>Loaded {crate} from disk.</green>"
       conflict:
         title: "<red>{crate} changed on disk</red>"
@@ -806,6 +804,12 @@ messages:
         sound: "<green>{which} sound set to {sound}.</green>"
         volume: "<green>Volume of the {which} sound set to {volume}.</green>"
         pitch: "<green>Pitch of the {which} sound set to {pitch}.</green>"
+        # {which} of sound, volume and pitch: the name of the sound the field sets.
+        sound_name:
+          tick: "tick"
+          reveal: "reveal"
+        # {sound} of sound when the answer clears the sound.
+        no_sound: "none"
         pitch_rise: "<green>Pitch rise of the tick sound set to {rise}.</green>"
         reveal_tail: "<green>Reveal tail set to {ticks} ticks.</green>"
         skip_permission: "<green>Skip permission set to {permission}.</green>"
@@ -943,7 +947,8 @@ messages:
         id_invalid: "A reward id is made of letters, digits, _ and -."
         id_taken: "The crate already has a reward with that id."
         name: "Enter reward display name."
-        tier: "Enter tier id (blank to clear)."
+        tier: "Enter the id of the tier to put the reward in: {tiers}. Every reward of a tiered crate has a tier."
+        tier_invalid: "No tier of this crate has that id. Its tiers are {tiers}."
         weight: "Enter positive integer weight."
         weight_invalid: "Weight must be a positive integer."
         chance: "Enter chance % (0.000001 to 100)."

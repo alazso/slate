@@ -2,6 +2,7 @@ package so.alaz.slate.gui.editor
 
 import io.mockk.every
 import io.mockk.mockk
+import java.nio.file.Files
 import java.util.Base64
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.inventory.ItemStack
@@ -47,7 +48,7 @@ class RewardEditorRoundTripTest {
             }
         }
         trip.unchanged {
-            trip.told("Field not valid for current selection mode.") { trip.ask(TIER, "common") }
+            trip.told("Field not valid for current selection mode.") { trip.click(TIER) }
             assertEquals(listOf("Weight must be a positive integer."), trip.refuse(WEIGHT, "0"))
             assertEquals(listOf("Invalid chance value."), trip.refuse(CHANCE, "lots"))
             assertEquals(listOf("Chance must be between 0 and 100."), trip.refuse(CHANCE, "150"))
@@ -164,10 +165,62 @@ class RewardEditorRoundTripTest {
             trip.changes(gem { copy(tier = "rare") }) { trip.ask(TIER, "rare"); trip.click(SAVE) }
             trip.changes(gem { copy(weight = 4) }) { trip.ask(WEIGHT, "4"); trip.click(SAVE) }
             trip.unchanged {
-                trip.told("Unknown tier.") { trip.ask(TIER, "mythic") }
+                assertEquals(listOf(TIER_INVALID), trip.refuse(TIER, ""))
+                assertEquals(listOf(TIER_INVALID), trip.refuse(TIER, "mythic"))
                 trip.told("Nothing to save.") { trip.click(SAVE) }
             }
         }
+
+    @ParameterizedTest
+    @EnumSource(RoundTripCrate::class, names = ["WEIGHTED", "WEIGHTED_WITH_GRANTS"])
+    fun `the Tier field moves a reward out of a tier but cannot empty it, since a tier without a reward does not load`(
+        fixture: RoundTripCrate,
+    ) = EditorRoundTrip(fixture.yaml(tiered = true)).use { trip ->
+        val rare = trip.crate().prizes.filter { it.tier == "rare" }.map { it.id }.sorted()
+
+        for (id in rare.dropLast(1)) {
+            trip.open(RewardEditorGui(trip.crate(), id))
+            trip.changes(prize(id) { copy(tier = "common") }) { trip.ask(TIER, "common"); trip.click(SAVE) }
+        }
+        trip.open(RewardEditorGui(trip.crate(), rare.last()))
+        trip.unchanged {
+            trip.told("tier 'rare' has no rewards") { trip.ask(TIER, "common"); trip.click(SAVE) }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(RoundTripCrate::class)
+    fun `Reload from Disk after a save of a new reward conflicts opens the reward editor on a reward the crate has`(
+        fixture: RoundTripCrate,
+    ) = EditorRoundTrip(fixture.yaml(allowEmpty = fixture.percent)).use { trip ->
+        trip.open(CrateEditorGui(trip.crate()))
+        trip.click(REWARDS_TAB)
+        trip.ask(NEW_REWARD, "ruby")
+        val handEdit = Files.readString(trip.crateFile).replace("\nname: Alpha\n", "\nname: Hand\n")
+        Files.writeString(trip.crateFile, handEdit)
+
+        trip.unchanged { trip.click(SAVE) }
+        assertTrue(trip.menu() is EditorConflictGui, "a save over a hand edit offers the conflict choice")
+        trip.click(CONFLICT_RELOAD)
+
+        assertEquals("Hand", trip.crate().name)
+        assertTrue(trip.menu() is RewardEditorGui, "the reload opens the reward editor again")
+        val first = trip.crate().prizes.minOf { it.id }
+        trip.changes(prize(first) { copy(name = "<red>First</red>") }) { trip.ask(NAME, "<red>First</red>"); trip.click(SAVE) }
+    }
+
+    @ParameterizedTest
+    @EnumSource(RoundTripCrate::class)
+    fun `a reward editor opened on a reward the crate lacks shows the first reward, and a crate with none opens its Rewards tab`(
+        fixture: RoundTripCrate,
+    ) = EditorRoundTrip(fixture.yaml()).use { trip ->
+        val crate = trip.crate()
+
+        assertEquals(crate.prizes.minOf { it.id }, RewardEditorDraft.fromCrate(crate, "ruby").selectedRewardId)
+        assertEquals("rock", RewardEditorDraft.fromCrate(crate, "rock").selectedRewardId)
+        assertTrue(RewardEditorGui.reopen(crate, "ruby") is RewardEditorGui)
+        assertTrue(RewardEditorGui.reopen(crate.copy(prizes = emptyList()), "ruby") is CrateEditorGui)
+    }
 
     @ParameterizedTest
     @EnumSource(RoundTripCrate::class)
@@ -263,5 +316,7 @@ class RewardEditorRoundTripTest {
         const val ADD_GRANT = 39
         const val DELETE = 43
         const val SAVE = 44
+        const val CONFLICT_RELOAD = 11
+        const val TIER_INVALID = "No tier of this crate has that id. Its tiers are common, rare."
     }
 }

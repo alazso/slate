@@ -98,7 +98,7 @@ internal data class TierEditorDraft(
         return result
     }
 
-        fun writeToYaml(yaml: YamlConfiguration) {
+    fun writeToYaml(yaml: YamlConfiguration) {
         TierMutationSupport.writeToYaml(state, yaml)
     }
 }

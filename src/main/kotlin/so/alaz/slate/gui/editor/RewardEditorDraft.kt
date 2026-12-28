@@ -27,12 +27,17 @@ internal data class RewardEditorDraft(
     var dirty: Boolean,
 ) {
     companion object {
+        /**
+         * A draft of the rewards of [crate] with [selectedRewardId] selected, or the first reward of [crate] when
+         * [selectedRewardId] is null or names no reward of [crate], such as a new reward that a reload from disk
+         * dropped.
+         */
         fun fromCrate(crate: CrateDefinition, selectedRewardId: String? = null): RewardEditorDraft {
             val state = RewardMutationSupport.fromCrate(crate)
             return RewardEditorDraft(
                 crate = crate,
                 state = state,
-                selectedRewardId = selectedRewardId ?: state.rewards.keys.firstOrNull(),
+                selectedRewardId = selectedRewardId?.takeIf(state.rewards::containsKey) ?: state.rewards.keys.firstOrNull(),
                 dirty = false,
             )
         }

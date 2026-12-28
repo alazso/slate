@@ -89,6 +89,7 @@ internal object EditorCrateAccess {
         return false
     }
 
-    fun mutability(crate: CrateDefinition): ProbabilityCommandSupport.MutabilityDecision =
-        ProbabilityCommandSupport.mutability(crate)
+    /** Whether [crate] may be changed, as [ProbabilityCommandSupport.mutability] decides. */
+    fun mutability(crate: CrateDefinition, changesState: Boolean = false): ProbabilityCommandSupport.MutabilityDecision =
+        ProbabilityCommandSupport.mutability(crate, changesState = changesState)
 }

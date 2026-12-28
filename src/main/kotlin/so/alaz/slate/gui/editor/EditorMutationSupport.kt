@@ -13,11 +13,16 @@ import so.alaz.slate.gui.GuiSounds
  */
 internal object EditorMutationSupport {
 
+    /**
+     * Applies [block] to the crate file of [crateId] and writes it. [changesState] marks a mutation that changes only
+     * the crate's `state`, the one mutation an archived crate takes.
+     */
     suspend inline fun applyMutation(
         player: Player,
         crateId: String,
         successHotbarKey: String? = null,
         successPlaceholders: Map<String, Any?> = emptyMap(),
+        changesState: Boolean = false,
         block: (file: java.io.File, yaml: org.bukkit.configuration.file.YamlConfiguration) -> MutationDecision,
     ): Boolean {
         val editable = EditorCrateAccess.edit(crateId)
@@ -26,7 +31,7 @@ internal object EditorMutationSupport {
             CommandMessages.raw(player, "<red>Crate file for {crate} could not be loaded.</red>", mapOf("crate" to crateId), withPrefix = true)
             return false
         }
-        val mutability = EditorCrateAccess.mutability(editable.crate)
+        val mutability = EditorCrateAccess.mutability(editable.crate, changesState)
         if (!mutability.allowed) {
             GuiSounds.denied(player)
             CommandMessages.raw(player, "<red>{warning}</red>", mapOf("warning" to (mutability.warning ?: "Crate is immutable.")), withPrefix = true)

@@ -1,6 +1,7 @@
 package so.alaz.slate.crate
 
 import java.time.Instant
+import java.util.Date
 
 enum class CrateState {
     ACTIVE,
@@ -27,6 +28,19 @@ data class SeasonalWindow(
     val endsAt: Instant,
 ) {
     fun isActive(now: Instant): Boolean = !now.isBefore(startsAt) && now.isBefore(endsAt)
+
+    companion object {
+        /**
+         * The instant [value], a `starts` or `ends` of a window as YAML reads it, gives: a [Date] as its instant,
+         * which is how YAML reads a timestamp without quotes, such as `2026-12-01T00:00:00Z`, and any other value as
+         * the ISO-8601 instant its text holds. Null for null and for text that is no ISO-8601 instant.
+         */
+        fun instantOf(value: Any?): Instant? = when (value) {
+            null -> null
+            is Date -> value.toInstant()
+            else -> runCatching { Instant.parse(value.toString()) }.getOrNull()
+        }
+    }
 }
 
 data class CrateLifecycleConfig(

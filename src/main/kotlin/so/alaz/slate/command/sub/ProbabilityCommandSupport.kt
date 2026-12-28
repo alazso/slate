@@ -214,8 +214,17 @@ internal object ProbabilityCommandSupport {
     fun requireCrate(crateId: String): CrateDefinition? =
         SlateAPI.crateManager()?.byId(crateId)
 
-    fun mutability(crate: CrateDefinition, now: Instant = Instant.now()): MutabilityDecision = when (crate.lifecycle.state) {
-        CrateState.ARCHIVED -> MutabilityDecision(false, "Archived crates are immutable.")
+    /**
+     * Whether [crate] may be changed, with a warning to show for the change. An archived crate may not be changed,
+     * except for its `state` when [changesState] is true, which is how an archived crate is restored.
+     */
+    fun mutability(
+        crate: CrateDefinition,
+        now: Instant = Instant.now(),
+        changesState: Boolean = false,
+    ): MutabilityDecision = when (crate.lifecycle.state) {
+        CrateState.ARCHIVED ->
+            if (changesState) MutabilityDecision(true) else MutabilityDecision(false, "Archived crates are immutable.")
         CrateState.DISABLED -> MutabilityDecision(true, "Editing a disabled crate. It cannot currently be opened.")
         CrateState.SEASONAL -> {
             if (crate.lifecycle.isOpenInSeason(now)) {

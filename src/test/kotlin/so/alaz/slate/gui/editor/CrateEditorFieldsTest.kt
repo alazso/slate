@@ -5,6 +5,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
+import io.mockk.verify
 import java.nio.file.Files
 import java.time.Instant
 import java.util.logging.Logger
@@ -212,6 +213,24 @@ class CrateEditorFieldsTest {
             ),
             animation,
         )
+    }
+
+    @Test
+    fun `the hotbar messages of the sound fields name the sound with the messages of the locale file`() = runTest {
+        editor()
+        every { messages.render(any<String>(), any()) } answers { Component.text("[${firstArg<String>()}]") }
+        val tick = AnimationMutationSupport.SoundField.TICK
+        val reveal = AnimationMutationSupport.SoundField.REVEAL
+
+        set("UI_BUTTON_CLICK") { AnimationMutationSupport.promptSound(it, ID, tick) }
+        set("") { AnimationMutationSupport.promptSound(it, ID, reveal) }
+        set("0.8") { AnimationMutationSupport.promptVolume(it, ID, reveal) }
+        set("1.25") { AnimationMutationSupport.promptPitch(it, ID, tick) }
+
+        verify { messages.sendActionBar(player, SOUND_SET, mapOf("which" to word("sound_name.tick"), "sound" to "UI_BUTTON_CLICK")) }
+        verify { messages.sendActionBar(player, SOUND_SET, mapOf("which" to word("sound_name.reveal"), "sound" to word("no_sound"))) }
+        verify { messages.sendActionBar(player, VOLUME_SET, mapOf("which" to word("sound_name.reveal"), "volume" to 0.8)) }
+        verify { messages.sendActionBar(player, PITCH_SET, mapOf("which" to word("sound_name.tick"), "pitch" to 1.25)) }
     }
 
     @Test
@@ -432,6 +451,9 @@ class CrateEditorFieldsTest {
 
     private fun clickContext() = GuiClickContext(player, mockk(relaxed = true), 30, ClickType.LEFT)
 
+    /** The message under `messages.gui.editor.animation.[key]` as the messages of the test render it. */
+    private fun word(key: String): Component = Component.text("[messages.gui.editor.animation.$key]")
+
     private fun crateYaml(template: String): String = """
         config-version: 2
         name: Alpha
@@ -455,6 +477,9 @@ class CrateEditorFieldsTest {
 
     private companion object {
         const val ID = "alpha"
+        const val SOUND_SET = "messages.gui.editor.animation.sound"
+        const val VOLUME_SET = "messages.gui.editor.animation.volume"
+        const val PITCH_SET = "messages.gui.editor.animation.pitch"
 
         val WINDOWS = """
             seasonal:

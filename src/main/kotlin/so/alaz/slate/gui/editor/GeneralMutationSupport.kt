@@ -34,6 +34,10 @@ internal object GeneralMutationSupport {
         }
     }
 
+    /**
+     * Sets `state` to [nextState] of [crateId]. On an archived crate, which takes no other change, this sets it to
+     * `active`, which restores it.
+     */
     suspend fun cycleState(context: GuiClickContext, crateId: String): Boolean {
         val crate = EditorCrateAccess.findCrate(crateId)
         if (crate == null) {
@@ -46,6 +50,7 @@ internal object GeneralMutationSupport {
             crateId,
             successHotbarKey = "messages.gui.editor.general.state_updated",
             successPlaceholders = mapOf("state" to nextState.name),
+            changesState = true,
         ) { _, yaml ->
             yaml.set("state", nextState.name.lowercase())
             EditorMutationSupport.MutationDecision.Apply

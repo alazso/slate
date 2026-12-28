@@ -7,7 +7,9 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
 import io.papermc.paper.command.brigadier.CommandSourceStack
+import java.math.BigDecimal
 import java.nio.file.Files
+import java.time.Instant
 import java.util.logging.Logger
 import org.bukkit.command.CommandSender
 import org.junit.jupiter.api.AfterEach
@@ -21,6 +23,9 @@ import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 import so.alaz.slate.crate.CrateContentHash
 import so.alaz.slate.crate.CrateManager
+import so.alaz.slate.crate.CrateState
+import so.alaz.slate.crate.PrizeGrant
+import so.alaz.slate.crate.SeasonalWindow
 import so.alaz.slate.crate.mockCrateWrites
 import so.alaz.slate.message.MessageKeys
 import so.alaz.slate.message.SlateMessages
@@ -90,6 +95,55 @@ class CrateWriteCommandTest {
     }
 
     @Test
+    fun `an archived crate takes no change but one to its state, which restores it`() {
+        val manager = crateManager(extra = "state: archived\n")
+        val archived = Files.readString(crateFile)
+
+        execute("crate set alpha required-keys 3")
+        execute("crate unset alpha cooldown")
+
+        assertEquals(archived, Files.readString(crateFile))
+        verify(exactly = 2) { messages.sendTemplate(sender, "<red>{warning}</red>", mapOf("warning" to "Archived crates are immutable."), false) }
+
+        execute("crate set alpha state active")
+        assertEquals(CrateState.ACTIVE, manager.byId("alpha")?.lifecycle?.state)
+
+        execute("crate set alpha state archived")
+        assertEquals(CrateState.ARCHIVED, manager.byId("alpha")?.lifecycle?.state)
+        execute("crate unset alpha state")
+        assertEquals(CrateState.ACTIVE, manager.byId("alpha")?.lifecycle?.state)
+        assertFalse(Files.readString(crateFile).contains("state:"), Files.readString(crateFile))
+
+        execute("crate set alpha required-keys 3")
+        assertEquals(3, manager.byId("alpha")?.requiredKeys)
+    }
+
+    @Test
+    fun `set writes seasonal windows whose instants have no quotes, and the crate reads them`() {
+        val manager = crateManager()
+
+        execute("crate set alpha seasonal.windows [{starts: 2026-12-01T00:00:00Z, ends: 2027-01-06T00:00:00Z}]")
+        execute("crate set alpha state seasonal")
+
+        val crate = manager.byId("alpha")
+        assertEquals(CrateState.SEASONAL, crate?.lifecycle?.state)
+        assertEquals(
+            listOf(SeasonalWindow(Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2027-01-06T00:00:00Z"))),
+            crate?.lifecycle?.seasonalWindows,
+        )
+    }
+
+    @Test
+    fun `set gives a reward the currency grants the commands guide writes`() {
+        val manager = crateManager()
+
+        execute("crate set alpha prizes.p1.grants [{type: currency, amount: 250.50}]")
+
+        val grants = manager.byId("alpha")?.prizes?.single()?.grants.orEmpty()
+        assertEquals(listOf(BigDecimal("250.50")), grants.filterIsInstance<PrizeGrant.CurrencyGrant>().map { it.amount.setScale(2) })
+    }
+
+    @Test
     fun `delete keeps the file in the versions folder and takes the crate out of effect`() {
         val manager = crateManager()
         val before = Files.readString(crateFile)
@@ -131,9 +185,9 @@ class CrateWriteCommandTest {
         return dispatcher.execute(command, source)
     }
 
-    private fun crateManager(): CrateManager {
+    private fun crateManager(extra: String = ""): CrateManager {
         Files.createDirectories(crateFile.parent)
-        Files.writeString(crateFile, crateYaml("Alpha"))
+        Files.writeString(crateFile, crateYaml("Alpha") + extra)
         val plugin = mockk<SlatePlugin>()
         every { plugin.dataFolder } returns tempDir.toFile()
         every { plugin.logger } returns Logger.getAnonymousLogger()
