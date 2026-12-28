@@ -16,7 +16,10 @@ import so.alaz.slate.SlatePlugin
 import so.alaz.slate.config.ConfigValidator
 import so.alaz.slate.config.PluginConfig
 
-/** A seasonal window reads its `starts` and `ends` instants the same with and without quotes. */
+/**
+ * A seasonal window reads its `starts` and `ends` instants the same with and without quotes, and a date or a time with
+ * no zone written without quotes as UTC.
+ */
 class SeasonalWindowsTest {
     private val tempDir = Files.createTempDirectory("slate-seasonal-windows-test")
 
@@ -69,6 +72,30 @@ class SeasonalWindowsTest {
         assertNull(SeasonalWindow.instantOf("December"))
         assertNull(SeasonalWindow.instantOf(20261201))
         assertEquals(Instant.parse("2026-12-01T00:00:00Z"), SeasonalWindow.instantOf(Date.from(Instant.parse("2026-12-01T00:00:00Z"))))
+    }
+
+    @Test
+    fun `a date or a time with no zone without quotes is read as UTC and an offset names its zone`() {
+        val yaml = YamlConfiguration().apply {
+            loadFromString(
+                """
+                    |date: 2026-12-01
+                    |time: 2026-12-01T18:30:00
+                    |offset: 2026-12-01T18:30:00+02:00
+                    |quoted-offset: "2026-12-01T18:30:00+02:00"
+                    |quoted-time: "2026-12-01T18:30:00"
+                    |quoted-date: "2026-12-01"
+                    |
+                """.trimMargin(),
+            )
+        }
+
+        assertEquals(Instant.parse("2026-12-01T00:00:00Z"), SeasonalWindow.instantOf(yaml.get("date")))
+        assertEquals(Instant.parse("2026-12-01T18:30:00Z"), SeasonalWindow.instantOf(yaml.get("time")))
+        assertEquals(Instant.parse("2026-12-01T16:30:00Z"), SeasonalWindow.instantOf(yaml.get("offset")))
+        assertEquals(Instant.parse("2026-12-01T16:30:00Z"), SeasonalWindow.instantOf(yaml.get("quoted-offset")))
+        assertNull(SeasonalWindow.instantOf(yaml.get("quoted-time")))
+        assertNull(SeasonalWindow.instantOf(yaml.get("quoted-date")))
     }
 
     /** The crate of the crate file [text], loaded as `crates/[id].yml`. */

@@ -152,6 +152,20 @@ class DisplayService(
         }
     }
 
+    /**
+     * Removes the hologram of [anchor], whose stored row is removed, as the removal of the anchor at a block does: the
+     * display group of its crate at its block and each display Slate drew for that crate near the block are removed on
+     * the region thread owning the block, then the displays are drawn again through [reloadDisplays]. The world of
+     * [anchor] is looked up on the global region thread, and nothing is done when it is not loaded.
+     */
+    fun removeAnchorDisplay(anchor: CrateAnchor) {
+        scheduler.global {
+            val world = NamespacedKey.fromString(anchor.worldKey)?.let(Bukkit::getWorld) ?: return@global
+            removeDisplayGroupAt(CRATE_OWNER, anchor.crateId, Location(world, anchor.x + 0.5, anchor.y + 0.5, anchor.z + 0.5))
+            reloadDisplays()
+        }
+    }
+
     fun removeAllOwnedDisplays() {
         groups.keys.toList().forEach(::removeDisplayGroup)
         anchorDisplayGroups.clear()

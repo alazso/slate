@@ -620,6 +620,7 @@ messages:
         lore: "<gray>Use /sla anchor set [crate] while looking at a block.</gray>"
       tp_hotbar: "<green>Teleported to anchor for {crate}.</green>"
       remove_hotbar: "<green>Removed anchor for {crate}.</green>"
+      remove_confirm_shared: "<yellow>The world {world} has no folder on this server, but a server that shares the database may have it.</yellow> <gray>Removing the anchor of {crate} at {x}, {y}, {z} removes it for every server on the database. Shift-Right-click it again within {seconds}s to remove it.</gray>"
 
     editor:
       title: "<gold>{crate} Editor</gold>"

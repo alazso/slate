@@ -29,12 +29,18 @@ import so.alaz.slate.util.LogUtil
  *   - Slot 4: refresh tile (warms the anchor cache from storage)
  *   - Slots 10..34: anchor tiles; the lore of a tile whose world is missing on this server says so
  *      - Left-click: teleport to the anchor (must be online + scheduler available)
- *      - Shift-Right-click: remove the anchor, also when its world is not loaded or is missing on this server
+ *      - Shift-Right-click: remove the anchor and its hologram, also when its world is not loaded. An anchor whose
+ *        world is missing on this server is removed by a second Shift-Right-click on it within
+ *        [REMOVE_CONFIRM_WINDOW_MILLIS] of the first, which tells the player that every server sharing the database
+ *        loses the anchor.
  *   - Slots 48/49/50: prev/page/next
  *   - Slot 53: back
+ *
+ * [clock] gives the current time in milliseconds.
  */
 class AnchorManagerGui(
     private val backFactory: ((Player) -> SlateGui)? = { AdminPanelGui() },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : SlateGui(
     title = GuiTitle.message(MessageKeys.GUI_ANCHOR_MANAGER_TITLE),
     rows = 6,
@@ -42,6 +48,10 @@ class AnchorManagerGui(
     private var page: Int = 0
     private var anchors: List<CrateAnchor> = emptyList()
     private var missingWorlds: Set<String> = emptySet()
+
+    /** The anchor of a missing world whose removal a second Shift-Right-click confirms, or null. */
+    @Volatile
+    private var armedRemoval: ArmedRemoval? = null
 
     override suspend fun onBeforeOpen(player: Player) {
         val border = StaticSlot(blank())
@@ -121,20 +131,52 @@ class AnchorManagerGui(
             meta.lore(if (missing) lore + GuiText.lore(MessageKeys.GUI_ANCHOR_MANAGER_TILE_WORLD_MISSING, placeholders) else lore)
         }
         return StaticSlot(item) { context ->
-            handleAnchorClick(context, anchor)
+            handleAnchorClick(context, anchor, missing)
         }
     }
 
-    private fun handleAnchorClick(context: GuiClickContext, anchor: CrateAnchor) {
+    private fun handleAnchorClick(context: GuiClickContext, anchor: CrateAnchor, worldMissing: Boolean) {
         when (context.clickType) {
-            ClickType.SHIFT_RIGHT -> removeAnchor(context, anchor)
+            ClickType.SHIFT_RIGHT -> if (!worldMissing || confirmsRemoval(context.player, anchor)) removeAnchor(context, anchor)
             else -> teleport(context, anchor)
         }
     }
 
     /**
+     * Whether this Shift-Right-click on [anchor], whose world is missing on this server, confirms its removal: it is
+     * the second on [anchor] within [REMOVE_CONFIRM_WINDOW_MILLIS] of the first. Anchors are stored by world key for
+     * every server on the database, so the world may exist on another server that shares it. A click that does not
+     * confirm arms [anchor] and tells [player] that its removal removes it for every server on the database.
+     */
+    private fun confirmsRemoval(player: Player, anchor: CrateAnchor): Boolean {
+        val now = clock()
+        val armed = armedRemoval
+        if (armed != null && armed.anchor == anchor && now < armed.windowEnd) {
+            armedRemoval = null
+            return true
+        }
+        armedRemoval = ArmedRemoval(anchor, now + REMOVE_CONFIRM_WINDOW_MILLIS)
+        GuiSounds.click(player)
+        CommandMessages.dispatchForSender(player) {
+            CommandMessages.chat(
+                player,
+                MessageKeys.GUI_ANCHOR_MANAGER_REMOVE_CONFIRM_SHARED,
+                mapOf(
+                    "crate" to anchor.crateId,
+                    "world" to anchor.worldKey,
+                    "x" to anchor.x,
+                    "y" to anchor.y,
+                    "z" to anchor.z,
+                    "seconds" to REMOVE_CONFIRM_WINDOW_MILLIS / 1000,
+                ),
+            )
+        }
+        return false
+    }
+
+    /**
      * Removes the stored row of [anchor] by its world key and block, so an anchor whose world is not loaded or is
-     * missing on this server is removed as one whose world is loaded.
+     * missing on this server is removed as one whose world is loaded, then its hologram when its world is loaded.
      */
     private fun removeAnchor(context: GuiClickContext, anchor: CrateAnchor) {
         val service = SlateAPI.anchorService() ?: return
@@ -147,6 +189,7 @@ class AnchorManagerGui(
                     }
                 }
                 .getOrDefault(false)
+            if (removed) SlateAPI.displayService()?.removeAnchorDisplay(anchor)
             CommandMessages.dispatchForSender(context.player) {
                 if (removed) {
                     GuiSounds.success(context.player)
@@ -282,7 +325,15 @@ class AnchorManagerGui(
         }
     }
 
+    private data class ArmedRemoval(
+        val anchor: CrateAnchor,
+        val windowEnd: Long,
+    )
+
     companion object {
+        /** How long after a first Shift-Right-click on an anchor of a missing world a second one removes it. */
+        const val REMOVE_CONFIRM_WINDOW_MILLIS = 10_000L
+
         private val GRID_SLOTS = listOf(
             10, 11, 12, 13, 14, 15, 16,
             19, 20, 21, 22, 23, 24, 25,

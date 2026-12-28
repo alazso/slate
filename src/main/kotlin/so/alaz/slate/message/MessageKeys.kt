@@ -467,6 +467,7 @@ object MessageKeys {
     const val GUI_ANCHOR_MANAGER_EMPTY_LORE = "messages.gui.anchor_manager.empty.lore"
     const val GUI_ANCHOR_MANAGER_TP_HOTBAR = "messages.gui.anchor_manager.tp_hotbar"
     const val GUI_ANCHOR_MANAGER_REMOVE_HOTBAR = "messages.gui.anchor_manager.remove_hotbar"
+    const val GUI_ANCHOR_MANAGER_REMOVE_CONFIRM_SHARED = "messages.gui.anchor_manager.remove_confirm_shared"
 
     // ---- GUI: editor -----------------------------------------------------------------------
     const val GUI_EDITOR_TITLE = "messages.gui.editor.title"
